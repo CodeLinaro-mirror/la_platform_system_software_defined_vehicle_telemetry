@@ -21,7 +21,18 @@ package {
 rust_defaults {
     name: "libsdv_telemetry_sdk_client_rust_defaults",
     defaults: ["sdv_telemetry@rust_defaults"],
-    srcs: ["src/telemetry_service_rust_wrapper.rs"],
+    use_expansive_default_srcs: false,
+    crate_root: "src/telemetry_service_rust_wrapper.rs",
+    srcs: [
+        // keep-sorted start
+        "src/callbacks.rs",
+        "src/managers/metrics_config_manager.rs",
+        "src/managers/metrics_report_manager.rs",
+        "src/managers/mod.rs",
+        "src/status.rs",
+        "src/telemetry_service_rust_wrapper.rs",
+        // keep-sorted end
+    ],
     rustlibs: [
         // keep-sorted start
         "libbinder_rs",

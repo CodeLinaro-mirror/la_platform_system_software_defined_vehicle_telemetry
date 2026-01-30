@@ -27,8 +27,16 @@ sysprop_library {
 rust_defaults {
     name: "libsdv_telemetry_platform_abstraction_layer_core_defaults",
     defaults: ["sdv_telemetry@rust_defaults"],
+    use_expansive_default_srcs: false,
+    crate_root: "lib.rs",
     srcs: [
+        // keep-sorted start
         "lib.rs",
+        "resumed_at/mod.rs",
+        "resumed_at/resumed_at_storage.rs",
+        "resumed_at/vpm/mod.rs",
+        "resumed_at/vpm/power_state_listener.rs",
+        // keep-sorted end
     ],
     rustlibs: [
         // keep-sorted start

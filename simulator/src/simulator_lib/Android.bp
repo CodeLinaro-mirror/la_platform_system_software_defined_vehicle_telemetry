@@ -22,8 +22,24 @@ rust_defaults {
     name: "libsdv_telemetry_simulator_lib_defaults",
     defaults: ["sdv_telemetry_simulator@rust_defaults"],
     crate_name: "sdv_telemetry_simulator_lib",
+    use_expansive_default_srcs: false,
+    crate_root: "lib.rs",
     srcs: [
+        // keep-sorted start
+        "cli.rs",
+        "io.rs",
         "lib.rs",
+        "metrics_config_info.rs",
+        "metrics_configs_tracker.rs",
+        "output_strings.rs",
+        "protobuf_parsing.rs",
+        "publisher_config.rs",
+        "publisher_config_parser.rs",
+        "simulation_publisher.rs",
+        "simulator_errors.rs",
+        "telemetry_service_handler.rs",
+        "util.rs",
+        // keep-sorted end
     ],
     rustlibs: [
         // keep-sorted start

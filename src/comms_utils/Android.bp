@@ -21,8 +21,13 @@ package {
 rust_defaults {
     name: "libsdv_telemetry_comms_utils_defaults",
     defaults: ["sdv_telemetry@rust_defaults"],
+    use_expansive_default_srcs: false,
+    crate_root: "lib.rs",
     srcs: [
+        // keep-sorted start
         "lib.rs",
+        "service_name.rs",
+        // keep-sorted end
     ],
     rustlibs: [
         // keep-sorted start

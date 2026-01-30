@@ -47,8 +47,15 @@ rust_protobuf {
 rust_defaults {
     name: "libsdv_telemetry_test_utils_defaults",
     defaults: ["sdv_telemetry@rust_defaults"],
+    use_expansive_default_srcs: false,
+    crate_root: "lib.rs",
     srcs: [
+        // keep-sorted start
+        "downcast_matcher.rs",
         "lib.rs",
+        "match_unwrap.rs",
+        "msg_dyn_matcher.rs",
+        // keep-sorted end
     ],
     rustlibs: [
         // keep-sorted start

@@ -22,7 +22,13 @@ rust_binary {
     name: "sdv_telemetry_dt_publisher_for_fetch_last_message_e2e_test",
     visibility: ["//device/google/sdv"],
     defaults: ["sdv_telemetry@rust_defaults"],
-    srcs: ["publisher.rs"],
+    use_expansive_default_srcs: false,
+    crate_root: "publisher.rs",
+    srcs: [
+        // keep-sorted start
+        "publisher.rs",
+        // keep-sorted end
+    ],
     rustlibs: [
         // keep-sorted start
         "libanyhow",

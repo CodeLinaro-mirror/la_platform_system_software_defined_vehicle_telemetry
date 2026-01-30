@@ -21,7 +21,19 @@ package {
 rust_defaults {
     name: "libsdv_telemetry_sdk_configurable_publisher_registry_rust_defaults",
     defaults: ["sdv_telemetry@rust_defaults"],
-    srcs: ["lib.rs"],
+    use_expansive_default_srcs: false,
+    crate_root: "lib.rs",
+    srcs: [
+        // keep-sorted start
+        "codec.rs",
+        "lib.rs",
+        "publisher.rs",
+        "publisher_metadata.rs",
+        "publisher_name.rs",
+        "registration.rs",
+        "registry.rs",
+        // keep-sorted end
+    ],
     rustlibs: [
         // keep-sorted start
         "google.sdv.telemetry.configurable_publisher-V2-rust",

@@ -17,7 +17,13 @@ rust_binary {
     visibility: ["//system/software_defined_vehicle/telemetry/src/comms_stack_wrapper"],
     crate_name: "sdv_telemetry_comms_stack_wrapper_test_publisher",
     defaults: ["sdv_telemetry@rust_defaults"],
-    srcs: ["test_publisher.rs"],
+    use_expansive_default_srcs: false,
+    crate_root: "test_publisher.rs",
+    srcs: [
+        // keep-sorted start
+        "test_publisher.rs",
+        // keep-sorted end
+    ],
     rustlibs: [
         // keep-sorted start
         "libanyhow",

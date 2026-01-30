@@ -21,8 +21,13 @@ package {
 rust_defaults {
     name: "libsdv_telemetry_binder_utils_defaults",
     defaults: ["sdv_telemetry@rust_defaults"],
+    use_expansive_default_srcs: false,
+    crate_root: "lib.rs",
     srcs: [
+        // keep-sorted start
+        "binder_adapter.rs",
         "lib.rs",
+        // keep-sorted end
     ],
     rustlibs: [
         // keep-sorted start

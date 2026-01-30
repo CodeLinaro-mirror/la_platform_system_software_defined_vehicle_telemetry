@@ -21,8 +21,21 @@ package {
 rust_defaults {
     name: "libsdv_telemetry_expr_defaults",
     defaults: ["sdv_telemetry@rust_defaults"],
+    use_expansive_default_srcs: false,
+    crate_root: "lib.rs",
     srcs: [
+        // keep-sorted start
+        "dynamic_message.rs",
         "lib.rs",
+        "mock.rs",
+        "node.rs",
+        "node_error.rs",
+        "node_evaluation_context.rs",
+        "node_evaluation_state.rs",
+        "node_factory.rs",
+        "node_value.rs",
+        "node_value_type.rs",
+        // keep-sorted end
     ],
     rustlibs: [
         // keep-sorted start

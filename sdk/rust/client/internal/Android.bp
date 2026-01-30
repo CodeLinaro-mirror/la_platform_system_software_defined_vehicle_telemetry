@@ -84,8 +84,12 @@ rust_test {
     name: "sdv_mt_telemetry_unit_sdk_client_internal_rust_bindgen_test",
     defaults: ["sdv_telemetry@rust_defaults"],
     crate_name: "sdv_telemetry_sdk_client_internal_tests",
+    use_expansive_default_srcs: false,
+    crate_root: ":libsdv_telemetry_sdk_client_internal_rust_bindgen",
     srcs: [
+        // keep-sorted start
         ":libsdv_telemetry_sdk_client_internal_rust_bindgen",
+        // keep-sorted end
     ],
     test_options: {
         unit_test: true,
@@ -124,8 +128,12 @@ rust_test {
     name: "sdv_mt_telemetry_unit_sdk_client_internal_status_codes_rust_bindgen_test",
     defaults: ["sdv_telemetry@rust_defaults"],
     crate_name: "sdv_telemetry_sdk_client_internal_status_codes_tests",
+    use_expansive_default_srcs: false,
+    crate_root: ":libsdv_telemetry_sdk_client_internal_status_codes_rust_bindgen",
     srcs: [
+        // keep-sorted start
         ":libsdv_telemetry_sdk_client_internal_status_codes_rust_bindgen",
+        // keep-sorted end
     ],
     test_options: {
         unit_test: true,

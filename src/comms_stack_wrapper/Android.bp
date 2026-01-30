@@ -21,7 +21,24 @@ package {
 rust_defaults {
     name: "libsdv_telemetry_comms_stack_wrapper_defaults",
     defaults: ["sdv_telemetry@rust_defaults"],
-    srcs: ["lib.rs"],
+    use_expansive_default_srcs: false,
+    crate_root: "lib.rs",
+    srcs: [
+        // keep-sorted start
+        "comms_stack_accessor.rs",
+        "data_tunnel_message_stream.rs",
+        "data_tunnel_publisher.rs",
+        "data_tunnel_subscriber.rs",
+        "lib.rs",
+        "metadata/cache.rs",
+        "metadata/fetch.rs",
+        "metadata/generation.rs",
+        "metadata/generations.rs",
+        "metadata/mod.rs",
+        "sdv_rpc_client.rs",
+        "test_utils.rs",
+        // keep-sorted end
+    ],
     rustlibs: [
         // keep-sorted start
         "libanyhow",

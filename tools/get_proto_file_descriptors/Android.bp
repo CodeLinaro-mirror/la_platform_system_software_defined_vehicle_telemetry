@@ -15,7 +15,13 @@
 rust_defaults {
     name: "sdv_telemetry_get_proto_file_descriptors_defaults",
     defaults: ["sdv_telemetry@rust_defaults"],
-    srcs: ["src/main.rs"],
+    use_expansive_default_srcs: false,
+    crate_root: "src/main.rs",
+    srcs: [
+        // keep-sorted start
+        "src/main.rs",
+        // keep-sorted end
+    ],
     rustlibs: [
         // keep-sorted start
         "libanyhow",
