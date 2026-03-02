@@ -26,13 +26,14 @@ use sdv_comms::id::UnitIdentifier;
 use sdv_comms::rpc;
 use sdv_comms::sd::ServiceUnitDefinition;
 use sdv_comms::ContextRef;
-use sdv_config_provider::vsidl_provider_api::VsidlConfigProviderV1;
+use sdv_config_provider::vsidl_provider_api::VsidlConfigProvider;
 use sdv_status_rs::SdvStatusCode;
 use sdv_telemetry_service_publisher_accessor::{
     CancellationCallback, CreateSubscriptionOutcome, FetchLastMessageOutcome,
     GetMessageProviderOutcome, MessageId, NewMessageCallback, ServicePublisherAccessorError,
     ServicePublisherMessageProvider, ServicePublisherSubscription,
 };
+use std::time::Duration;
 use std::time::SystemTime;
 use tokio::select;
 use tokio_util::sync::{CancellationToken, DropGuard};
@@ -42,6 +43,7 @@ use crate::unit_identifier_to_string;
 const CREATE_SUBSCRIPTION_METHOD: &str = "CreateSubscription";
 const GET_LATEST_MESSAGE_METHOD: &str = "GetLatestMessage";
 const PROTO_ANY_FULL_NAME: &str = "google.protobuf.Any";
+const RPC_UNARY_CALL_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub(super) struct SdvRpcClient {
     ctx: future::Shared<BoxFuture<'static, ContextRef>>,
@@ -62,13 +64,12 @@ impl SdvRpcClient {
         config_descriptor: MessageDescriptor,
         message_descriptor: MessageDescriptor,
     ) -> Result<GetMessageProviderOutcome, ServicePublisherAccessorError> {
-        let client = rpc::Client::create(
-            self.ctx.clone().await,
-            unit_identifier.clone(),
-            &rpc::ClientOptions::default(),
-        )
-        .await
-        .map_err(ServicePublisherAccessorError::RpcFailedToConnect)?;
+        let mut client_options = rpc::ClientOptions::default();
+        client_options.set_timeout(RPC_UNARY_CALL_TIMEOUT);
+        let client =
+            rpc::Client::create(self.ctx.clone().await, unit_identifier.clone(), &client_options)
+                .await
+                .map_err(ServicePublisherAccessorError::RpcFailedToConnect)?;
 
         struct ServicePublisherMessageProviderImpl {
             client: rpc::Client,
@@ -128,6 +129,15 @@ impl SdvRpcClient {
         mut new_message_callback: NewMessageCallback,
         cancellation_callback: CancellationCallback,
     ) -> Result<CreateSubscriptionOutcome, ServicePublisherAccessorError> {
+        // Note: **No timeout** is set on this client.
+        //
+        // We set a general timeout, `RPC_UNARY_CALL_TIMEOUT` by default, on gRPC cals from the
+        // `client` in `get_latest_message()`, which is **only** used for unary gRPC calls.
+        //
+        // This `client` is used **only** for server-streaming calls, which gRPC treats as the
+        // timeout for receiving the whole stream (not the first message). Defining a general
+        // timeout for all server-streaming calls is tricky. Some server-streaming RPC calls might
+        // justifiably take a few seconds, even longer.
         let client = rpc::Client::create(
             self.ctx.clone().await,
             unit_identifier.clone(),
@@ -207,7 +217,7 @@ impl SdvRpcClient {
     }
 
     pub(super) async fn get_message_descriptor(
-        vsidl_provider: &dyn VsidlConfigProviderV1,
+        vsidl_provider: &dyn VsidlConfigProvider,
         service_unit_definition: &ServiceUnitDefinition,
     ) -> anyhow::Result<(MessageDescriptor, MessageDescriptor)> {
         let (create_subscription_req, create_subscription_res) = Self::get_descriptor_for_method(
@@ -246,11 +256,11 @@ impl SdvRpcClient {
     }
 
     async fn get_descriptor_for_method(
-        vsidl_provider: &dyn VsidlConfigProviderV1,
+        vsidl_provider: &dyn VsidlConfigProvider,
         service_unit_definition: &ServiceUnitDefinition,
         method_name: &str,
     ) -> anyhow::Result<Option<(MessageDescriptor, MessageDescriptor)>> {
-        let Some(rpc_descriptor) = vsidl_provider
+        let Ok(rpc_descriptor) = vsidl_provider
             .get_rpc_method_descriptor(
                 service_unit_definition.get_service_bundle_identity().get_fqin(),
                 &service_unit_definition.get_unit_type(),
