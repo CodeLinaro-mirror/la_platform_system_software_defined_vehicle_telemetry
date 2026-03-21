@@ -112,6 +112,7 @@ mod tests {
     use protobuf::MessageFull;
     use rand::RngCore;
     use sdv_comms::sd::{ServiceDiscoveryManager, ServiceUnitDefinition, UnitRegistrationArgs};
+    use sdv_telemetry_test_utils::match_unwrap;
     use sdv_telemetry_test_utils::{downcast_ref, parameterized_test};
     use std::str::FromStr;
 
@@ -153,9 +154,10 @@ mod tests {
             .collect::<Vec<_>>()
             .await;
 
-        let [ref service_unit] = service_units[..] else {
-            panic!("Expected exactly one service unit, but got: {service_units:?}");
-        };
+        let service_unit = match_unwrap!(
+            service_units[..],
+            [ref service_unit] => service_unit
+        );
         service_unit.to_owned()
     }
 
@@ -175,7 +177,7 @@ mod tests {
         expect_that!(
             result,
             some(ok(downcast_ref::<dyn PublishingStrategy, DataTunnelPublishingStrategy, _>(
-                pat!(&DataTunnelPublishingStrategy { message_count: 1, message_size: 2 })
+                pat!(&DataTunnelPublishingStrategy { message_count: 1, message_size: 2, .. })
             )))
         );
     }
@@ -228,6 +230,7 @@ mod tests {
                     pat!(&MessageMetadata {
                         file_descriptors: ref container_eq(file_descriptors),
                         message_full_name: ref eq(".my.package.MyMessage"),
+                        ..
                     }),
                 ))
             );
