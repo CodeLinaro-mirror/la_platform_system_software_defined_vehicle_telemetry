@@ -50,7 +50,7 @@ pub trait HashMapExtension<K: Eq + Hash, V> {
     /// in the entry.
     /// If the map already had this key present, nothing is updated, and Err that contains the
     /// existing entry is returned.
-    fn try_insert_value(&mut self, key: K, value: V) -> Result<&mut V, OccupiedEntry<K, V>>;
+    fn try_insert_value(&mut self, key: K, value: V) -> Result<&mut V, OccupiedEntry<'_, K, V>>;
 }
 
 /// Additional Vec functions that are either not available in the standard library, or hidden
@@ -133,7 +133,7 @@ impl<K: Eq + Hash, V> HashMapExtension<K, V> for HashMap<K, V> {
         processed_keys
     }
 
-    fn try_insert_value(&mut self, key: K, value: V) -> Result<&mut V, OccupiedEntry<K, V>> {
+    fn try_insert_value(&mut self, key: K, value: V) -> Result<&mut V, OccupiedEntry<'_, K, V>> {
         match self.entry(key) {
             Entry::Occupied(o) => Err(o),
             Entry::Vacant(v) => Ok(v.insert(value)),

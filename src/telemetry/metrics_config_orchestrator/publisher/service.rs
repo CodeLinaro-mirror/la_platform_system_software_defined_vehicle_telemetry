@@ -390,7 +390,7 @@ impl ServicePublisher {
     fn subscribe_to_availability_notifications(
         self: &Arc<Self>,
         from_pending_activation_state: bool,
-    ) -> BoxFuture<Option<ServicePublisherState>> {
+    ) -> BoxFuture<'_, Option<ServicePublisherState>> {
         async move {
             info!(
                 "Publisher {} activation wasn't able to discover the service. \
