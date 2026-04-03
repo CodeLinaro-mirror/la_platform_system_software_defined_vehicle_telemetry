@@ -34,7 +34,7 @@ impl ValueAggregator for MinAggregator {
     fn compute(&mut self, node_value: Option<NodeValue>) -> Result<NodeValue, AggregationError> {
         let node_value = node_value.expect("Aggregator should be provided with a value");
         if node_value.is_none() {
-            return Ok(NodeValue::None);
+            return Ok(self.current_min.clone().unwrap_or(NodeValue::None));
         }
 
         if !node_value.is_numeric() {
@@ -58,6 +58,10 @@ impl ValueAggregator for MinAggregator {
 
     fn reset(&mut self) {
         self.current_min = None;
+    }
+
+    fn default_value(&self) -> NodeValue {
+        NodeValue::None
     }
 }
 
@@ -103,8 +107,12 @@ mod tests {
     fn compute_with_none_value_ok() {
         let mut aggregator = MinAggregator::new();
         let res = aggregator.compute(Some(NodeValue::None)).unwrap();
-
         assert_eq!(res, NodeValue::None);
+
+        aggregator.compute(Some(4.into())).unwrap();
+
+        let res = aggregator.compute(Some(NodeValue::None)).unwrap();
+        assert_eq!(res, NodeValue::Int32(4));
     }
 
     #[test]
@@ -130,5 +138,11 @@ mod tests {
         aggregator.reset();
 
         assert_eq!(aggregator.current_min, None);
+    }
+
+    #[test]
+    fn default_value_none() {
+        let default_value = MinAggregator::new().default_value();
+        assert_eq!(default_value, NodeValue::None);
     }
 }
