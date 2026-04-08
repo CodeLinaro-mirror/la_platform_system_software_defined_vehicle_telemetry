@@ -90,15 +90,17 @@ impl Publisher for AggregationPublisher {
         self: Arc<Self>,
     ) -> OperationResult<'static, Option<Arc<dyn DynamicMessage>>, ServicePublisherAccessorError>
     {
-        let latest_message = match self.base.get_latest_message() {
-            Some(latest_message) => latest_message,
-            None => self.message_builder.build_default().into(),
-        };
+        let latest_message = self
+            .base
+            .get_latest_message()
+            .or_else(|| Some(self.message_builder.build_default().into()));
+
         if self.reset_on_get {
             self.base.reset_latest_message();
             self.message_builder.reset();
         }
-        Ok(Some(latest_message)).into()
+
+        Ok(latest_message).into()
     }
 
     fn as_aggregation_publisher(&self) -> Option<&AggregationPublisher> {
