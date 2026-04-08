@@ -48,7 +48,13 @@ fn create_comms_stack_accessor(
     // VM name. Do not use this string anywhere else, always retrieve the actual FQIN using
     // `ContextRef::get_self_fqin`!
     const SERVICE_FQIN: &str = "vm:com.google.sdv.telemetry.TelemetryService/default";
-    let fqin = ServiceFqin::from_str(SERVICE_FQIN).unwrap();
+    let fqin = match ServiceFqin::from_str(SERVICE_FQIN) {
+        Ok(fqin) => fqin,
+        Err(e) => {
+            error!("Failed to parse Service FQIN: {e:?}");
+            std::process::exit(1);
+        }
+    };
     dump_manager.set_self_fqin(fqin.to_string());
 
     // Make a shared future of ContextRef to avoid blocking Telemetry Service startup.
@@ -109,11 +115,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         TokioRuntime(tokio::runtime::Handle::current()),
         binder::BinderFeatures::default(),
     );
-    binder::add_service(
+    if let Err(e) = binder::add_service(
         &configurable_publisher_registry_descriptor,
         configurable_publisher_binder.as_binder(),
-    )
-    .expect("Failed to register service");
+    ) {
+        error!("Failed to register service: {e:?}");
+        std::process::exit(1);
+    }
 
     log::debug!("{STARTED_SUCCESSFULLY}");
     tracing::event!(tracing::Level::DEBUG, STARTED_SUCCESSFULLY);

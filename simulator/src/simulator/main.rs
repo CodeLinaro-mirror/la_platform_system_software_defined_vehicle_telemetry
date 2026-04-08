@@ -51,8 +51,13 @@ fn create_comms_publishing_strategy_factory() -> Box<dyn PublishingStrategyFacto
             // the actual VM name. Do not use this string anywhere else, always retrieve the actual
             // FQIN using `ContextRef::get_self_fqin`!
             const SERVICE_FQIN: &str = "vm:com.google.sdv.telemetry.Simulator/default";
-            let fqin = ServiceFqin::from_str(SERVICE_FQIN)
-                .expect("Service FQIN should be parsed successfully");
+            let fqin = match ServiceFqin::from_str(SERVICE_FQIN) {
+                Ok(fqin) => fqin,
+                Err(e) => {
+                    error!("Service FQIN should be parsed successfully: {e:?}");
+                    std::process::exit(1);
+                }
+            };
 
             wait_for_sdv_agents_and_create_context(fqin).await
         })

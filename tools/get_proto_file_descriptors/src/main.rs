@@ -80,7 +80,7 @@ fn main() -> anyhow::Result<()> {
             // `aprotoc` binary in `tools/out/bin` as an indicator.
             if fs::exists("tools/out/bin/aprotoc")? { "tools/out/bin/aprotoc" } else { "aprotoc" },
         ))
-        .include(proto_path.parent().unwrap())
+        .include(proto_path.parent().ok_or_else(|| anyhow::anyhow!("Invalid proto path"))?)
         .input(proto_path)
         .includes(args.include_paths)
         .file_descriptor_set()?;
