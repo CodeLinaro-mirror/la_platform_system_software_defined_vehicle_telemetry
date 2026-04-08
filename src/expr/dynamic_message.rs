@@ -16,6 +16,7 @@
 
 use log::warn;
 use protobuf::{reflect::MessageDescriptor, MessageDyn};
+use sdv_telemetry_utils::descriptor_utils::message_descriptor_eq;
 use std::fmt::Debug;
 use std::sync::Arc;
 
@@ -43,7 +44,7 @@ pub struct ProtobufConversionError {
 
 impl dyn DynamicMessage {
     pub fn equals(&self, other: &Self) -> bool {
-        if self.get_descriptor() != other.get_descriptor() {
+        if !message_descriptor_eq(self.get_descriptor(), other.get_descriptor()) {
             return false;
         }
 
@@ -83,6 +84,8 @@ mod tests {
     use googletest::{assert_that, matchers::eq};
     use protobuf::MessageFull;
     use sdv_telemetry_test_proto::test_message::{TestMessage, TestNestedMessage};
+    use sdv_telemetry_test_proto_bool_value::test_bool_value_1::BoolValue as TestBoolValue1;
+    use sdv_telemetry_test_proto_bool_value::test_bool_value_2::BoolValue as TestBoolValue2;
 
     use crate::mock::MockDynamicMessage;
 
@@ -122,6 +125,17 @@ mod tests {
         msg2.set_field_value(FIELD_1_NAME.to_owned(), NodeValue::Int32(1));
 
         assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), eq(false));
+    }
+
+    #[test]
+    fn equals_different_but_compatible_descriptors_succeeds() {
+        let mut msg1 = MockDynamicMessage::new(TestBoolValue1::descriptor());
+        msg1.set_field_value("value".to_owned(), NodeValue::Bool(true));
+
+        let mut msg2 = MockDynamicMessage::new(TestBoolValue2::descriptor());
+        msg2.set_field_value("value".to_owned(), NodeValue::Bool(true));
+
+        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), eq(true));
     }
 
     #[test]

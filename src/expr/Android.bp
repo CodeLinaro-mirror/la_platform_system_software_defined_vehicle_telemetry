@@ -75,6 +75,7 @@ rust_test {
         "liblazy_static",
         "libparking_lot",
         "libsdv_telemetry_test_proto",
+        "libsdv_telemetry_test_proto_bool_value",
         "libsdv_telemetry_test_utils",
         "libtokio",
         // keep-sorted end

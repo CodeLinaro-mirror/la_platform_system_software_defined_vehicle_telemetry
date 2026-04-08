@@ -18,6 +18,7 @@ use protobuf::reflect::{ReflectRepeatedMut, ReflectValueBox, RuntimeType as Prot
 use protobuf::well_known_types::any::Any;
 use protobuf::{MessageDyn, MessageFull};
 use sdv_telemetry_expr::{node_error::NodeEvaluationError, node_value::NodeValue};
+use sdv_telemetry_utils::descriptor_utils::message_descriptor_eq;
 use std::sync::Arc;
 
 /// Implementing type will be able to convert self into a ReflectValueBox.
@@ -228,10 +229,38 @@ impl ToReflectValueBox for Arc<dyn MessageDyn> {
     ) -> Result<ReflectValueBox, NodeEvaluationError> {
         match protobuf_type {
             ProtobufRuntimeType::Message(descriptor) if descriptor == &Any::descriptor() => {
-                Ok(ReflectValueBox::Message(Box::new(Any::pack_dyn(self.as_ref()).unwrap())))
+                Ok(ReflectValueBox::Message(Box::new(
+                    Any::pack_dyn(self.as_ref())
+                        .expect("Serializing protobuf message to bytes should succeed"),
+                )))
             }
             ProtobufRuntimeType::Message(descriptor) if descriptor == &self.descriptor_dyn() => {
                 Ok(ReflectValueBox::Message(self.as_ref().clone_box()))
+            }
+            ProtobufRuntimeType::Message(descriptor)
+                if message_descriptor_eq(descriptor, &self.descriptor_dyn()) =>
+            {
+                // The following is an unfortunate hack: While the message descriptors are "equal"
+                // (as in, they have the same full name and match the same message), `descriptor`
+                // and `self.descriptor_dyn()` are not referentially equal (otherwise, the match arm
+                // above would've matched). We cannot simply return
+                // `ReflectValueBox::Message(self.as_ref().clone_box())`, because the protobuf
+                // library `assert!`s that a field's message descriptor is referentially equal to
+                // the value when assigning a `ReflectValueBox::Message` value to a field. Hence, we
+                // need to ensure that the returned `ReflectValueBox::Message` contains a
+                // `MessageDyn` instance that references `descriptor`, not `self.descriptor_dyn()`.
+                // The only way to do that appears to be to convert the message to bytes and then
+                // re-parse the bytes with the other descriptor.
+                //
+                // The following does just that: `Any::pack_dyn` converts to bytes using
+                // `self.as_ref()` as the descriptor, and `Any::unpack_dyn` converts the bytes back
+                // to a `MessageDyn` using `descriptor` as the descriptor.
+                let message = Any::pack_dyn(self.as_ref())
+                    .expect("Serializing protobuf message to bytes should succeed")
+                    .unpack_dyn(descriptor)
+                    .expect("Deserializing protobuf message from bytes should succeed")
+                    .expect("Descriptors should have compatible names"); // This is an invariant checked by `message_descriptor_eq`
+                Ok(ReflectValueBox::Message(message))
             }
             _ => Err(NodeEvaluationError::ValueToProtoConversionError {
                 value: format!("{self:?}"),
@@ -282,6 +311,8 @@ mod tests {
     use protobuf::well_known_types::{any::Any, empty::Empty, wrappers::Int32Value};
     use protobuf::{Enum, EnumFull, Message, MessageFull};
     use sdv_telemetry_test_proto::test_message::{TestEnum, TestMessage, TestNestedMessage};
+    use sdv_telemetry_test_proto_bool_value::test_bool_value_1::BoolValue as TestBoolValue1;
+    use sdv_telemetry_test_proto_bool_value::test_bool_value_2::BoolValue as TestBoolValue2;
     use sdv_telemetry_test_utils::parameterized_test;
 
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
@@ -350,6 +381,11 @@ mod tests {
         msg_to_any: (&create_int32_value_arc(), ProtobufRuntimeType::Message(Any::descriptor()), ok(eq(&ReflectValueBox::Message(Box::new(Any::pack_dyn(&create_int32_value()).unwrap()))))),
         msg_to_different_msg: (&create_int32_value_arc(), ProtobufRuntimeType::Message(Empty::descriptor()), err(pat!(NodeEvaluationError::ValueToProtoConversionError { .. }))),
         msg_to_i32: (&create_int32_value_arc(), ProtobufRuntimeType::I32, err(pat!(NodeEvaluationError::ValueToProtoConversionError { .. }))),
+        msg_to_msg_different_but_compatible_descriptor: (
+            &(Arc::new(TestBoolValue1 { value: true, ..Default::default() }) as Arc<dyn MessageDyn>),
+            ProtobufRuntimeType::Message(TestBoolValue2::descriptor()),
+            ok(eq(&ReflectValueBox::Message(Box::new(TestBoolValue2 { value: true, ..Default::default() }))))
+        ),
 
         string_to_string: (&"kukkula", ProtobufRuntimeType::String, ok(eq(&ReflectValueBox::String("kukkula".to_owned())))),
         string_to_i32: (&"kukkula", ProtobufRuntimeType::I32, err(pat!(NodeEvaluationError::ValueToProtoConversionError { .. }))),
