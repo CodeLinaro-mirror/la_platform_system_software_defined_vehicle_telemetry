@@ -36,6 +36,7 @@ use sdv_telemetry_service_publisher_accessor::{
     GetMessageProviderOutcome, MessageId, NewMessageCallback, ServicePublisherAccessorError,
     ServicePublisherMessageProvider, ServicePublisherSubscription,
 };
+use sdv_telemetry_utils::descriptor_utils::message_descriptor_eq;
 use std::time::Duration;
 use std::time::SystemTime;
 use tokio::select;
@@ -341,7 +342,7 @@ fn get_either_or_ensure_equal(
             // `MessageDescriptor::proto`), which describe the actual message formats,
             // irrespective of the file they are in, as well as the "full name" (= package name
             // + message name).
-            if a.proto() == b.proto() && a.full_name() == b.full_name() {
+            if message_descriptor_eq(&a, &b) {
                 Ok(Some(a))
             } else {
                 Err(anyhow!("Conflicting RPC method descriptors"))

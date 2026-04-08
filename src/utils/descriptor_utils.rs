@@ -84,6 +84,21 @@ impl FileDescriptorsAndWkts {
     }
 }
 
+/// Compares two `MessageDescriptor`s for equality based on their proto definition and full name.
+///
+/// This is necessary because `MessageDescriptor` pointer equality only holds if they are from the
+/// exact same file and position, which might not be the case for dynamic descriptors.
+pub fn message_descriptor_eq(a: &MessageDescriptor, b: &MessageDescriptor) -> bool {
+    // We want to ensure that both `MessageDescriptor`s describe the same message. We MUST NOT
+    // compare the `MessageDescriptor`s directly, because they are only equal if the message is
+    // defined in the exact same file and position within that file.
+    //
+    // Instead, we need to compare the `DescriptorProto`s (returned by `MessageDescriptor::proto`),
+    // which describe the actual message formats, irrespective of the file they are in, as well as
+    // the "full name" (= package name + message name).
+    a.proto() == b.proto() && a.full_name() == b.full_name()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,9 +107,14 @@ mod tests {
     use googletest::matchers::{
         contains_substring, eq, err, len, none, ok, pat, pointwise, result_of_ref, some,
     };
+    use protobuf::reflect::MessageDescriptor;
+    use protobuf::well_known_types::wrappers::BoolValue as WktBoolValue;
+    use protobuf::well_known_types::wrappers::StringValue as WktStringValue;
     use protobuf::well_known_types::{api::Api, empty::Empty};
     use protobuf::MessageFull;
     use sdv_telemetry_test_proto::test_message::TestMessage;
+    use sdv_telemetry_test_proto_bool_value::test_bool_value_1::BoolValue as TestBoolValue1;
+    use sdv_telemetry_test_proto_bool_value::test_bool_value_2::BoolValue as TestBoolValue2;
     use sdv_telemetry_test_utils::parameterized_test;
 
     #[googletest::test]
@@ -205,5 +225,19 @@ mod tests {
             ".google.protobuf.Api",
             Some(Api::descriptor().full_name().to_owned()),
         ),
+    );
+
+    parameterized_test!(
+        #[googletest::test]
+        message_descriptor_eq_test,
+
+        |a: MessageDescriptor, b: MessageDescriptor, expected: bool| {
+            expect_that!(message_descriptor_eq(&a, &b), eq(expected));
+        },
+
+        same_structure_same_package1: (WktStringValue::descriptor(), WktStringValue::descriptor(), true),
+        same_structure_same_package2: (TestBoolValue1::descriptor(), TestBoolValue2::descriptor(), true),
+        same_structure_different_package: (TestBoolValue1::descriptor(), WktBoolValue::descriptor(), false),
+        different_structure_same_package: (WktBoolValue::descriptor(), WktStringValue::descriptor(), false),
     );
 }

@@ -15,6 +15,7 @@
 use protobuf::reflect::MessageDescriptor;
 use protobuf::well_known_types::any::Any;
 use protobuf::MessageFull;
+use sdv_telemetry_utils::descriptor_utils::message_descriptor_eq;
 use sdv_telemetry_utils::option_extension::OptionExtension;
 
 mod cache;
@@ -42,24 +43,12 @@ impl Metadata {
     pub(crate) fn get_config_descriptor_or_any(&self) -> MessageDescriptor {
         self.config_descriptor.clone().unwrap_or(Any::descriptor())
     }
-
-    fn message_descriptor_eq(a: &MessageDescriptor, b: &MessageDescriptor) -> bool {
-        // We want to ensure that both `MessageDescriptor`s describe the same message. We
-        // MUST NOT compare the `MessageDescriptor`s directly, because they are only equal
-        // if the message is defined in the exact same file and position within that file.
-        //
-        // Instead, we need to compare the `DescriptorProto`s (returned by
-        // `MessageDescriptor::proto`), which describe the actual message formats,
-        // irrespective of the file they are in, as well as the "full name" (= package name
-        // + message name).
-        a.proto() == b.proto() && a.full_name() == b.full_name()
-    }
 }
 
 impl PartialEq for Metadata {
     fn eq(&self, other: &Self) -> bool {
-        self.config_descriptor.eq_by(other.config_descriptor.as_ref(), Self::message_descriptor_eq)
-            && Self::message_descriptor_eq(&self.message_descriptor, &other.message_descriptor)
+        self.config_descriptor.eq_by(other.config_descriptor.as_ref(), message_descriptor_eq)
+            && message_descriptor_eq(&self.message_descriptor, &other.message_descriptor)
     }
 }
 

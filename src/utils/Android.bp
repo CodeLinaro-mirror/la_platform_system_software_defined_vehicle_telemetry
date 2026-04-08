@@ -66,6 +66,7 @@ rust_test {
         "libgoogletest_rust",
         "libsdv_telemetry_proto_rust",
         "libsdv_telemetry_test_proto",
+        "libsdv_telemetry_test_proto_bool_value",
         "libsdv_telemetry_test_utils",
         "libtempfile",
         // keep-sorted end

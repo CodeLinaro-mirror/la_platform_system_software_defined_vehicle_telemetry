@@ -12,12 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use protobuf::{
-    reflect::FieldDescriptor, reflect::MessageDescriptor, well_known_types::any::Any, MessageFull,
-};
+use protobuf::{reflect::FieldDescriptor, well_known_types::any::Any, MessageFull};
 use sdv_telemetry_expr::node::Node;
 use sdv_telemetry_expr::node_value_type::{NodeValueType, NodeValueTypeExtension};
 use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::field_assignment::Aggregated_field_value as AggregatedFieldValueProto;
+use sdv_telemetry_utils::descriptor_utils::message_descriptor_eq;
 use std::sync::Arc;
 
 use crate::metrics_config_orchestrator::message_builder::value_aggregator::{
@@ -199,27 +198,16 @@ impl ValueAggregatorFactoryImpl {
                 }
                 (Some(expected_descriptor), Some(actual_descriptor)) => {
                     // Either the message descriptors must be equal...
-                    Self::is_message_descriptor_equal(expected_descriptor, actual_descriptor)
+                    message_descriptor_eq(expected_descriptor, actual_descriptor)
                     // ... or the expected descriptor must be Any, which allows assignment of any
                     // actual descriptor.
-                    || Self::is_message_descriptor_equal(expected_descriptor, &Any::descriptor())
+                    || message_descriptor_eq(expected_descriptor, &Any::descriptor())
                 }
                 (None, Some(_)) => false,
             },
 
             _ => expected == actual,
         }
-    }
-
-    fn is_message_descriptor_equal(a: &MessageDescriptor, b: &MessageDescriptor) -> bool {
-        // We want to ensure that both `MessageDescriptor`s describe the same message. We MUST NOT
-        // compare the `MessageDescriptor`s directly, because they are only equal if the message is
-        // defined in the exact same file and position within that file.
-        //
-        // Instead, we need to compare the `DescriptorProto`s (returned by
-        // `MessageDescriptor::proto`), which describe the actual message formats, irrespective of
-        // the file they are in, as well as the "full name" (= package name + message name).
-        a.proto() == b.proto() && a.full_name() == b.full_name()
     }
 }
 
@@ -396,6 +384,7 @@ mod tests {
     use super::*;
 
     use protobuf::reflect::FileDescriptor;
+    use protobuf::reflect::MessageDescriptor;
     use protobuf::well_known_types::{timestamp::Timestamp, wrappers::BoolValue};
     use std::sync::LazyLock;
     use protobuf::Message;
