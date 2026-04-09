@@ -140,7 +140,7 @@ impl EdgeConditionCheckerImpl {
         }
 
         match &mut self.state {
-            EdgeDetectionState::WaitForEdge { ref mut previous_value } => {
+            EdgeDetectionState::WaitForEdge { previous_value } => {
                 // Extract previous value and save current value.
                 let (previous_value, current_value) = previous_value.take_and_insert(current_value);
                 let previous_value = match previous_value {
@@ -197,7 +197,7 @@ impl EdgeConditionCheckerImpl {
                 // Do not trigger now, trigger later.
                 Ok(false)
             }
-            EdgeDetectionState::MonitorGlitches {
+            &mut EdgeDetectionState::MonitorGlitches {
                 ref threshold,
                 ref mut previous_value,
                 timeout_abort_handle: _,

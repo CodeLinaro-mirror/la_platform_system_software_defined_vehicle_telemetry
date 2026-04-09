@@ -164,27 +164,31 @@ fn get_nested_field_type(
 ) -> Result<NodeValueType, NodeEvaluationError> {
     let field_name = &field_names[0];
     // look up field by name
-    if let Some(field_descriptor) = message_descriptor.field_by_name(field_name) {
-        if field_names.len() == 1 {
-            // final field in the chain, return its type
-            field_descriptor.runtime_field_type().get_node_value_type()
-        } else if let RuntimeFieldType::Singular(RuntimeType::Message(nested_msg_descriptor)) =
-            field_descriptor.runtime_field_type()
-        {
-            // intermediate field must be a singular Message field
-            get_nested_field_type(&nested_msg_descriptor, &field_names[1..])
-        } else {
-            // all other intermediate field type is wrong
-            Err(NodeEvaluationError::WrongNestedFieldType {
-                field_name: field_name.clone(),
-                e: "A non-terminal field must be a singular message".to_string(),
-            })
+    match message_descriptor.field_by_name(field_name) {
+        Some(field_descriptor) => {
+            if field_names.len() == 1 {
+                // final field in the chain, return its type
+                field_descriptor.runtime_field_type().get_node_value_type()
+            } else {
+                match field_descriptor.runtime_field_type() {
+                    RuntimeFieldType::Singular(RuntimeType::Message(nested_msg_descriptor)) => {
+                        // intermediate field must be a singular Message field
+                        get_nested_field_type(&nested_msg_descriptor, &field_names[1..])
+                    }
+                    _ => {
+                        // all other intermediate field type is wrong
+                        Err(NodeEvaluationError::WrongNestedFieldType {
+                            field_name: field_name.clone(),
+                            e: "A non-terminal field must be a singular message".to_string(),
+                        })
+                    }
+                }
+            }
         }
-    } else {
-        Err(NodeEvaluationError::FieldNotFound {
+        _ => Err(NodeEvaluationError::FieldNotFound {
             field_name: field_name.clone(),
             message_name: message_descriptor.full_name().to_string(),
-        })
+        }),
     }
 }
 

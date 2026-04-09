@@ -48,7 +48,7 @@ async fn wait_for_sdv_agents() {
 /// representation.
 #[macro_export]
 macro_rules! debug_format_service_unit_definition {
-    ($service_unit_definition:expr) => {
+    ($service_unit_definition:expr_2021) => {
         format_args!(
             "{{ self: {:?}, unit_identifier: {}, unit_type: {} }}",
             $service_unit_definition,
@@ -62,7 +62,7 @@ macro_rules! debug_format_service_unit_definition {
 /// hard to read. This helper macro converts a `UnitIdentifier` into a better debug representation.
 #[macro_export]
 macro_rules! debug_format_unit_identifier {
-    ($unit_identifier:expr) => {
+    ($unit_identifier:expr_2021) => {
         format_args!(
             "{{ sid: {}, fqin: {}, unit_name: {} }}",
             $unit_identifier.get_sid(),

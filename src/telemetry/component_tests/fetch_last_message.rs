@@ -109,7 +109,7 @@ fn create_mock_subscription() -> Box<dyn ServicePublisherSubscription> {
 
 fn expect_manual_trigger_service(
     service_publisher_accessor: &mut MockServicePublisherAccessor,
-) -> impl Fn() + Send + 'static {
+) -> impl Fn() + Send + 'static + use<> {
     let (tx, rx) = mpsc::unbounded_channel();
     let mut rx = UnboundedReceiverStream::new(rx);
 

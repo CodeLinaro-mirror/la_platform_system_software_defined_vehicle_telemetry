@@ -100,13 +100,14 @@ impl NodeValueExtension for NodeValue {
     }
 
     fn less_than(self, other: &NodeValue) -> Result<bool, AggregationError> {
-        if let NodeValue::Bool(res) = self.operate_sync(
+        match self.operate_sync(
             &Operator::RelationalOperator(RelationalOperator::LT.into()),
             move || other,
         )? {
-            Ok(res)
-        } else {
-            panic!("Relational operation LT should produce a boolean output");
+            NodeValue::Bool(res) => Ok(res),
+            _ => {
+                panic!("Relational operation LT should produce a boolean output");
+            }
         }
     }
 

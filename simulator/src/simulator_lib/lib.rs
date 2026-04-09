@@ -367,7 +367,7 @@ async fn parse_and_register_simulation_publishers(
     publisher_config_paths: &Vec<PathBuf>,
     publishing_strategy_factories: &mut [Box<dyn PublishingStrategyFactory>],
 ) -> anyhow::Result<
-    Vec<scopeguard::ScopeGuard<SimulationPublisher, impl FnOnce(SimulationPublisher)>>,
+    Vec<scopeguard::ScopeGuard<SimulationPublisher, impl FnOnce(SimulationPublisher) + use<>>>,
 > {
     let publishers =
         parse_simulation_publishers(publisher_config_paths, publishing_strategy_factories).await?;

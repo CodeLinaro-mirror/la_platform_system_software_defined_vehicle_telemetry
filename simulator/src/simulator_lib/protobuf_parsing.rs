@@ -218,7 +218,7 @@ fn remove_unused_child_nodes(node: &mut FieldNode, headers: &Vec<String>) -> boo
     if headers.contains(&node.csv_field_name) {
         return true;
     }
-    if let Some(ref mut message_field_info) = &mut node.message_field_info {
+    if let Some(message_field_info) = &mut node.message_field_info {
         message_field_info
             .children
             .retain_mut(|child_node| remove_unused_child_nodes(child_node, headers));

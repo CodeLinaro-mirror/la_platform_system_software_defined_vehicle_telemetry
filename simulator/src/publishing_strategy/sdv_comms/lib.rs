@@ -94,7 +94,7 @@ fn prepare_registration_args(
 }
 
 fn random_unit_name(rng: &mut (impl Rng + ?Sized)) -> String {
-    format!("random-{:016x}", rng.gen::<u64>())
+    format!("random-{:016x}", rng.r#gen::<u64>())
 }
 
 #[cfg(test)]

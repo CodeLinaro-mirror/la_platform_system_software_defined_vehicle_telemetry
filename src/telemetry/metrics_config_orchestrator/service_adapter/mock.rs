@@ -79,10 +79,11 @@ impl ServiceAdapter for MockServiceAdapter {
             return Ok(GetMessageProviderOutcome::GetNotSupported);
         }
 
-        if let Some(message_provider) = self.next_message_provider.lock().take() {
-            Ok(GetMessageProviderOutcome::Success(Box::new(message_provider)))
-        } else {
-            Ok(GetMessageProviderOutcome::NotRegistered)
+        match self.next_message_provider.lock().take() {
+            Some(message_provider) => {
+                Ok(GetMessageProviderOutcome::Success(Box::new(message_provider)))
+            }
+            _ => Ok(GetMessageProviderOutcome::NotRegistered),
         }
     }
 
@@ -268,12 +269,15 @@ impl ServiceMessageProvider for MockServiceMessageProvider {
         &self,
         _configuration: Option<&Any>,
     ) -> Result<Option<Box<dyn MessageDyn>>, ServicePublisherAccessorError> {
-        if let Some(err) = self.next_error.lock().take() {
-            Err(ServicePublisherAccessorError::MessageParsingFailed(err))
-        } else if let Some(message_provider) = &self.message_provider {
-            Ok(Some(message_provider()))
-        } else {
-            Ok(None)
+        match self.next_error.lock().take() {
+            Some(err) => Err(ServicePublisherAccessorError::MessageParsingFailed(err)),
+            _ => {
+                if let Some(message_provider) = &self.message_provider {
+                    Ok(Some(message_provider()))
+                } else {
+                    Ok(None)
+                }
+            }
         }
     }
 }
