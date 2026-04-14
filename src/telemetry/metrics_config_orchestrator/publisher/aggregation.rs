@@ -130,15 +130,13 @@ impl Publisher for AggregationPublisher {
                         let self_clone = self_reference.upgrade().expect(
                             "Callback should only be called when aggregation publisher is active",
                         );
-                        let eval_context =
-                            if let Some(latest_message) = self_clone.base.get_latest_message() {
-                                Cow::Owned(Arc::new(context.to_child_context(
-                                    self_clone.base.get_name().to_owned(),
-                                    latest_message,
-                                )))
-                            } else {
-                                Cow::Borrowed(&context)
-                            };
+                        let eval_context = match self_clone.base.get_latest_message() {
+                            Some(latest_message) => Cow::Owned(Arc::new(context.to_child_context(
+                                self_clone.base.get_name().to_owned(),
+                                latest_message,
+                            ))),
+                            _ => Cow::Borrowed(&context),
+                        };
                         let build_result =
                             Arc::clone(&self_clone.message_builder).build(&eval_context);
                         sender_clone

@@ -75,7 +75,7 @@ impl MetadataMutexGuard {
     /// Returns a stream of `MetadataGeneration`s that are updated whenever the metadata generation
     /// for the service changes. The stream always immediately yields the current metadata
     /// generation (if any).
-    pub(crate) fn subscribe(&self) -> impl Stream<Item = Option<MetadataGeneration>> {
+    pub(crate) fn subscribe(&self) -> impl Stream<Item = Option<MetadataGeneration>> + use<> {
         WatchStream::new(self.0.subscribe()).map(|generations| generations.get_owned())
     }
 
@@ -281,7 +281,7 @@ impl MetadataCache {
         &self,
         ctx: ContextRef,
         service_name: ServiceName,
-    ) -> anyhow::Result<impl Stream<Item = CurrentMetadataGenerations>> {
+    ) -> anyhow::Result<impl Stream<Item = CurrentMetadataGenerations> + use<>> {
         let vsidl_provider_clone = self.vsidl_provider.clone();
         let service_name_clone = service_name.clone();
 

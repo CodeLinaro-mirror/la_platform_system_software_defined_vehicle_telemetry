@@ -82,7 +82,7 @@ impl WrapAwaitWithTimeoutVisitor {
 
 impl VisitMut for WrapAwaitWithTimeoutVisitor {
     fn visit_expr_mut(&mut self, node: &mut Expr) {
-        if let Expr::Await(ref mut expr) = node {
+        if let Expr::Await(expr) = node {
             // First, visit whatever is being `await`ed.
             visit_mut::visit_expr_mut(self, &mut expr.base);
             // Then, apply the timeout.

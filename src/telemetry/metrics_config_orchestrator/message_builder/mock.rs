@@ -58,18 +58,21 @@ impl MessageBuilder for MockMessageBuilder {
             return (None, vec![error]).into();
         }
 
-        if let Some(async_result) = self.next_async_result.lock().take() {
-            async_result.into()
-        } else if let Some(result_callback) = self.result_callback.lock().as_ref() {
-            result_callback(context)
-        } else {
-            ValueHolder::Synchronous((
-                Some(Box::new(ProtobufDynamicMessage::new(Arc::new(TestMessage {
-                    int_field: 1,
-                    ..Default::default()
-                })))),
-                vec![],
-            ))
+        match self.next_async_result.lock().take() {
+            Some(async_result) => async_result.into(),
+            _ => {
+                if let Some(result_callback) = self.result_callback.lock().as_ref() {
+                    result_callback(context)
+                } else {
+                    ValueHolder::Synchronous((
+                        Some(Box::new(ProtobufDynamicMessage::new(Arc::new(TestMessage {
+                            int_field: 1,
+                            ..Default::default()
+                        })))),
+                        vec![],
+                    ))
+                }
+            }
         }
     }
 

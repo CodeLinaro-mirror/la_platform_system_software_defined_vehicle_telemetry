@@ -216,18 +216,20 @@ fn get_message_descriptor_tree_and_expected_headers_recursively(
         let field_name = base_name.clone() + field_descriptor.name().trim();
         let mut node = FieldNode::new(field_name.clone(), field_descriptor.clone());
 
-        if let RuntimeType::Message(nested_message_descriptor) =
-            field_descriptor.singular_runtime_type()
-        {
-            let (children, headers) = get_message_descriptor_tree_and_expected_headers_recursively(
-                &nested_message_descriptor,
-                field_name + ".",
-            )?;
-            expected_csv_headers.extend(headers);
+        match field_descriptor.singular_runtime_type() {
+            RuntimeType::Message(nested_message_descriptor) => {
+                let (children, headers) =
+                    get_message_descriptor_tree_and_expected_headers_recursively(
+                        &nested_message_descriptor,
+                        field_name + ".",
+                    )?;
+                expected_csv_headers.extend(headers);
 
-            node.set_message_field_info(children, nested_message_descriptor.clone());
-        } else {
-            expected_csv_headers.insert(field_name);
+                node.set_message_field_info(children, nested_message_descriptor.clone());
+            }
+            _ => {
+                expected_csv_headers.insert(field_name);
+            }
         }
         nodes.push(node);
     }
