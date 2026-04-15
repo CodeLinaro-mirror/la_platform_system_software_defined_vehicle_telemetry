@@ -15,9 +15,7 @@
 use log::trace;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
 use std::sync::{Arc, Weak};
-use tokio::sync::Mutex as AsyncMutex;
 
-use crate::metrics_config_orchestrator::async_event_processor::AsyncEventProcessor;
 use crate::metrics_config_orchestrator::subscription_manager::{
     Activatable, ActivationId, SubscriptionManager, SubscriptionManagerImpl,
 };
@@ -28,22 +26,10 @@ pub(super) struct BaseTrigger {
     name: String,
     metrics_config_uuid: MetricsConfigUuid,
 
-    pub(super) state: AsyncMutex<TriggerState>,
-
     // Manages trigger subscriptions. The first subscription activates the trigger, passing a
     // reference to the callback map. The last unsubscription deactivates the trigger.
     pub(super) subscription_manager:
         Box<dyn SubscriptionManager<TriggerSubscriber, Arc<NodeEvaluationContext>>>,
-}
-
-#[derive(strum_macros::Display)]
-#[strum(serialize_all = "title_case")]
-pub(super) enum TriggerState {
-    Inactive,
-    Active {
-        // Processor of incoming events.
-        _event_processor: AsyncEventProcessor,
-    },
 }
 
 impl BaseTrigger {
@@ -55,7 +41,6 @@ impl BaseTrigger {
         BaseTrigger {
             name,
             metrics_config_uuid,
-            state: TriggerState::Inactive.into(),
             subscription_manager: Box::new(SubscriptionManagerImpl::new(trigger)),
         }
     }

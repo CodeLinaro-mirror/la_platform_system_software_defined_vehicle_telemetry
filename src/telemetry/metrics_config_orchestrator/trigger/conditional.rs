@@ -24,9 +24,10 @@ use sdv_telemetry_utils::operation_result::OperationResult;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::mpsc;
+use tokio::sync::Mutex as AsyncMutex;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
-use super::base::{BaseTrigger, TriggerState};
+use super::base::BaseTrigger;
 use super::{Trigger, TriggerCallbackFn, TriggerSubscriber};
 use crate::metrics_config_orchestrator::async_event_processor::{
     AsyncEventHandler, AsyncEventProcessor,
@@ -91,8 +92,19 @@ pub(crate) enum ConditionType {
     IsFalse,
 }
 
+#[derive(strum_macros::Display)]
+#[strum(serialize_all = "title_case")]
+pub(super) enum ConditionalTriggerState {
+    Inactive,
+    Active {
+        // Processor of incoming events.
+        _event_processor: AsyncEventProcessor,
+    },
+}
+
 pub(crate) struct ConditionalTrigger {
     base: BaseTrigger,
+    state: AsyncMutex<ConditionalTriggerState>,
     condition_type: ConditionType,
     node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
     selector_expression: Arc<Node>,
@@ -140,7 +152,7 @@ impl DumpStateReporter for ConditionalTrigger {
         write!(
             writer,
             "[{}] '{}', conditional trigger of type {}, based on [{}] triggers",
-            self.base.state.blocking_lock(),
+            self.state.blocking_lock(),
             self.get_name(),
             self.condition_type,
             self.triggers
@@ -157,9 +169,9 @@ impl DumpStateReporter for ConditionalTrigger {
 impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for ConditionalTrigger {
     async fn activate(self: Arc<Self>, activation_id: ActivationId) {
         // Lock state mutex and hold it until the state transition is complete.
-        let mut state_lock = self.base.state.lock().await;
+        let mut state_lock = self.state.lock().await;
         assert!(
-            matches!(*state_lock, TriggerState::Inactive),
+            matches!(*state_lock, ConditionalTriggerState::Inactive),
             "Unable to activate trigger {}: it's in {} state",
             self.get_name(),
             state_lock
@@ -307,14 +319,14 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for ConditionalT
         );
 
         // Set the new state and release the mutex.
-        *state_lock = TriggerState::Active { _event_processor: event_processor };
+        *state_lock = ConditionalTriggerState::Active { _event_processor: event_processor };
     }
 
     async fn deactivate(&self) {
         // Lock state mutex and hold it until the state transition is complete.
-        let mut state_lock = self.base.state.lock().await;
+        let mut state_lock = self.state.lock().await;
         assert!(
-            matches!(*state_lock, TriggerState::Active { .. }),
+            matches!(*state_lock, ConditionalTriggerState::Active { .. }),
             "Unable to deactivate trigger {}: it's in {} state",
             self.get_name(),
             state_lock
@@ -325,7 +337,7 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for ConditionalT
         }
 
         // Set the new state and release the mutex.
-        *state_lock = TriggerState::Inactive;
+        *state_lock = ConditionalTriggerState::Inactive;
     }
 }
 
@@ -347,6 +359,7 @@ impl ConditionalTrigger {
                 metrics_config_uuid,
                 Weak::clone(me) as Weak<dyn Activatable<_, _>>,
             ),
+            state: ConditionalTriggerState::Inactive.into(),
             condition_type,
             node_evaluation_context_factory,
             selector_expression,
