@@ -22,12 +22,13 @@ use sdv_telemetry_proto_rust::expression::{
     function_leaf_node::Function_type as FunctionLeafNodeTypeProto,
     ConstantLeafNode, FieldLeafNode, FunctionLeafNode,
 };
+use std::fmt;
 
 use crate::{node_error::NodeEvaluationError, node_factory::DescriptorProvider};
 
 /// Used for compatibility type checking in expression nodes, such as
 /// operator-operand compatibility and protobuf field assignment compatibility.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum NodeValueType {
     Bool,
     Int,
@@ -39,6 +40,50 @@ pub enum NodeValueType {
     IntList,
     FloatList,
     MessageList { descriptor: Option<MessageDescriptor> },
+}
+
+impl fmt::Debug for NodeValueType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        struct DebugMessageDescriptor(MessageDescriptor);
+
+        impl fmt::Debug for DebugMessageDescriptor {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.debug_struct("MessageDescriptor")
+                    .field("full_name", &self.0.full_name())
+                    .field("proto", self.0.proto())
+                    .finish_non_exhaustive()
+            }
+        }
+
+        match self {
+            Self::Bool => write!(f, "Bool"),
+            Self::Int => write!(f, "Int"),
+            Self::Float => write!(f, "Float"),
+            Self::Message { descriptor } => f
+                .debug_struct("Message")
+                .field(
+                    "descriptor",
+                    &descriptor
+                        .as_ref()
+                        .map(|descriptor| DebugMessageDescriptor(descriptor.to_owned())),
+                )
+                .finish(),
+            Self::String => write!(f, "String"),
+            Self::ByteList => write!(f, "ByteList"),
+            Self::BoolList => write!(f, "BoolList"),
+            Self::IntList => write!(f, "IntList"),
+            Self::FloatList => write!(f, "FloatList"),
+            Self::MessageList { descriptor } => f
+                .debug_struct("MessageList")
+                .field(
+                    "descriptor",
+                    &descriptor
+                        .as_ref()
+                        .map(|descriptor| DebugMessageDescriptor(descriptor.to_owned())),
+                )
+                .finish(),
+        }
+    }
 }
 
 impl NodeValueType {

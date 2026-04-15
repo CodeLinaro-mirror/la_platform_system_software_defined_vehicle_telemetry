@@ -165,8 +165,10 @@ impl ValueAggregatorFactoryImpl {
         let value_type = aggregated_field_value.get_node_value_type(node_types)?;
 
         // check value type for compatibility if it's available
-        if value_type.as_ref().is_none_or(|value_type| Self::is_compatible(&field_type, value_type))
-        {
+        let Some(value_type) = value_type else {
+            return Ok(());
+        };
+        if Self::is_compatible(&field_type, &value_type) {
             Ok(())
         } else {
             Err(ValueAggregatorFactoryError::IncompatibleFieldAssignment {
