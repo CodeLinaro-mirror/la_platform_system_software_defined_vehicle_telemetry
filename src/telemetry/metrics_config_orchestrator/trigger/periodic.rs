@@ -15,6 +15,7 @@
 use async_trait::async_trait;
 use sdv_dump::DumpStateReporter;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
+use std::num::NonZero;
 use std::sync::{Arc, Weak};
 use tokio::select;
 use tokio::sync::Mutex as AsyncMutex;
@@ -40,27 +41,74 @@ pub(crate) struct PeriodicTrigger {
     base: BaseTrigger,
     state: AsyncMutex<PeriodicTriggerState>,
 
-    node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
+    parent_triggers: Vec<Arc<dyn Trigger>>,
     interval: Duration,
+    count: Option<NonZero<u32>>,
+
+    subscriber: TriggerSubscriber,
+    node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
 }
 
 impl PeriodicTrigger {
     pub(crate) fn new(
         name: String,
         metrics_config_uuid: MetricsConfigUuid,
+        parent_triggers: Vec<Arc<dyn Trigger>>,
         interval: Duration,
+        count: Option<NonZero<u32>>,
         node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
     ) -> Arc<Self> {
         Arc::new_cyclic(|me: &Weak<Self>| Self {
             base: BaseTrigger::new(
-                name,
+                name.clone(),
                 metrics_config_uuid,
                 Weak::clone(me) as Weak<dyn Activatable<_, _>>,
             ),
             state: PeriodicTriggerState::Inactive.into(),
-            node_evaluation_context_factory,
+            parent_triggers,
             interval,
+            count,
+            subscriber: TriggerSubscriber::PeriodicTrigger { name },
+            node_evaluation_context_factory,
         })
+    }
+
+    async fn run_periodic_sequence(
+        trigger_weak: Weak<PeriodicTrigger>,
+        interval: Duration,
+        count: Option<NonZero<u32>>,
+        cancellation_token: CancellationToken,
+        activation_id: ActivationId,
+    ) {
+        let mut timer = tokio::time::interval(interval);
+        timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
+
+        // Trigger first tick that returns immediately.
+        timer.tick().await;
+
+        let mut fired_count = 0;
+        loop {
+            select! {
+                biased;
+                _ = cancellation_token.cancelled() => {
+                    return;
+                }
+                _ = timer.tick() => {
+                    let Some(trigger) = trigger_weak.upgrade() else {
+                        return;
+                    };
+                    let context = Arc::new(trigger.node_evaluation_context_factory.create());
+                    trigger.base.fire_trigger(activation_id, context).await;
+
+                    if let Some(count) = count {
+                        fired_count += 1;
+                        if fired_count >= count.get() {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -123,35 +171,48 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for PeriodicTrig
             state_lock
         );
 
-        let interval = self.interval;
-
         let cancellation_token = CancellationToken::new();
-        let cancellation_token_clone = cancellation_token.clone();
-        let trigger_weak = Arc::downgrade(&self);
 
-        tokio::spawn(async move {
-            let mut timer = tokio::time::interval(interval);
-            timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        if self.parent_triggers.is_empty() {
+            tokio::spawn(Self::run_periodic_sequence(
+                Arc::downgrade(&self),
+                self.interval,
+                self.count,
+                cancellation_token.clone(),
+                activation_id,
+            ));
+        } else {
+            for parent in &self.parent_triggers {
+                let cancellation_token_clone = cancellation_token.clone();
+                let trigger_weak = Arc::downgrade(&self);
+                let interval = self.interval;
+                let count = self.count;
+                let subscriber = self.subscriber.clone();
 
-            // Trigger first tick that returns immediately.
-            timer.tick().await;
+                Arc::clone(parent)
+                    .subscribe(
+                        &subscriber,
+                        Box::new(move |_, compute_level, countdown_latch| {
+                            let cancellation_token_clone = cancellation_token_clone.clone();
+                            let trigger_weak = Weak::clone(&trigger_weak);
 
-            loop {
-                select! {
-                    biased;
-                    _ = cancellation_token_clone.cancelled() => {
-                        return;
-                    }
-                    _ = timer.tick() => {
-                        let Some(trigger) = trigger_weak.upgrade() else {
-                            return;
-                        };
-                        let context = Arc::new(trigger.node_evaluation_context_factory.create());
-                        trigger.base.fire_trigger(activation_id, context).await;
-                    }
-                }
+                            tokio::spawn(async move {
+                                countdown_latch.count_down(compute_level).await;
+
+                                Self::run_periodic_sequence(
+                                    trigger_weak,
+                                    interval,
+                                    count,
+                                    cancellation_token_clone,
+                                    activation_id,
+                                )
+                                .await;
+                            });
+                        }),
+                    )
+                    .await;
             }
-        });
+        }
 
         // Set the new state and release the mutex.
         *state_lock = PeriodicTriggerState::Active {
@@ -168,6 +229,10 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for PeriodicTrig
             self.get_name(),
             state_lock
         );
+
+        for parent in &self.parent_triggers {
+            parent.unsubscribe(&self.subscriber).await;
+        }
 
         // Set the new state and release the mutex.
         *state_lock = PeriodicTriggerState::Inactive;
@@ -188,7 +253,7 @@ mod tests {
         Activatable, SubscriptionManager,
     };
     use crate::metrics_config_orchestrator::trigger::mock::{
-        MockCallbackListener, MockSubscriptionManager,
+        MockCallbackListener, MockSubscriptionManager, MockTrigger,
     };
 
     lazy_static! {
@@ -197,25 +262,43 @@ mod tests {
     }
 
     const TRIGGER_NAME: &str = "trigger";
-    const INTERVAL: Duration = Duration::from_millis(300);
+    const PARENT_TRIGGER_NAME: &str = "parent_trigger";
+    const INTERVAL: Duration = Duration::from_millis(50);
     const ACTIVATION_ID: ActivationId = ActivationId::new(3);
 
-    fn create_valid_periodic_trigger() -> Arc<PeriodicTrigger> {
+    fn create_periodic_trigger_with_params(
+        parent_triggers: Vec<Arc<dyn Trigger>>,
+        count: Option<NonZero<u32>>,
+    ) -> Arc<PeriodicTrigger> {
         PeriodicTrigger::new(
             TRIGGER_NAME.to_owned(),
             *CONFIG_UUID,
+            parent_triggers,
             INTERVAL,
+            count,
             Arc::new(NodeEvaluationContextFactoryImpl::new(new_stub_pal())),
         )
     }
 
-    fn create_valid_periodic_trigger_with_mock_subscription_manager(
+    fn create_periodic_trigger_with_mock_subscription_manager_and_params(
+        parent_triggers: Vec<Arc<dyn Trigger>>,
+        count: Option<NonZero<u32>>,
     ) -> (Arc<PeriodicTrigger>, MockSubscriptionManager) {
-        let mut trigger = Arc::into_inner(create_valid_periodic_trigger()).unwrap();
+        let mut trigger =
+            Arc::into_inner(create_periodic_trigger_with_params(parent_triggers, count)).unwrap();
         let subscription_manager = MockSubscriptionManager::new();
         trigger.base.subscription_manager = Box::new(subscription_manager.clone());
 
         (Arc::new(trigger), subscription_manager)
+    }
+
+    fn create_valid_periodic_trigger() -> Arc<PeriodicTrigger> {
+        create_periodic_trigger_with_params(vec![], None)
+    }
+
+    fn create_valid_periodic_trigger_with_mock_subscription_manager(
+    ) -> (Arc<PeriodicTrigger>, MockSubscriptionManager) {
+        create_periodic_trigger_with_mock_subscription_manager_and_params(vec![], None)
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -379,5 +462,200 @@ mod tests {
 
         // Verify that there's no deadlock.
         notify.notified().await;
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn parent_fire_triggers_sequence() {
+        let parent_trigger = Arc::new(MockTrigger::new_for_subscriber(
+            PARENT_TRIGGER_NAME.to_owned(),
+            *CONFIG_UUID,
+            TriggerSubscriber::PeriodicTrigger { name: TRIGGER_NAME.to_owned() },
+        ));
+        let (trigger, subscription_manager) =
+            create_periodic_trigger_with_mock_subscription_manager_and_params(
+                vec![Arc::clone(&parent_trigger) as Arc<dyn Trigger>],
+                NonZero::new(1),
+            );
+        let callback_listener = Arc::new(MockCallbackListener::new());
+        subscription_manager
+            .subscribe_for_test(
+                TriggerSubscriber::MetricsConfigStart,
+                callback_listener.create_callback(),
+            )
+            .await;
+
+        Arc::clone(&trigger).activate(ACTIVATION_ID).await;
+        parent_trigger.fire().await;
+
+        let (activation_id, _context) = callback_listener.wait_for_callback_fired().await;
+        assert_eq!(activation_id, ACTIVATION_ID);
+        assert_eq!(callback_listener.get_fired_count(), 1);
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn sequence_respects_count() {
+        let parent_trigger = Arc::new(MockTrigger::new_for_subscriber(
+            PARENT_TRIGGER_NAME.to_owned(),
+            *CONFIG_UUID,
+            TriggerSubscriber::PeriodicTrigger { name: TRIGGER_NAME.to_owned() },
+        ));
+        let (trigger, subscription_manager) =
+            create_periodic_trigger_with_mock_subscription_manager_and_params(
+                vec![Arc::clone(&parent_trigger) as Arc<dyn Trigger>],
+                NonZero::new(2),
+            );
+        let callback_listener = Arc::new(MockCallbackListener::new());
+        subscription_manager
+            .subscribe_for_test(
+                TriggerSubscriber::MetricsConfigStart,
+                callback_listener.create_callback(),
+            )
+            .await;
+
+        Arc::clone(&trigger).activate(ACTIVATION_ID).await;
+        parent_trigger.fire().await;
+
+        callback_listener.wait_for_callback_fired().await;
+        callback_listener.wait_for_callback_fired().await;
+
+        // Sleep to make sure no extra firings happen
+        tokio::time::sleep(INTERVAL * 2).await;
+        assert_eq!(callback_listener.get_fired_count(), 2);
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn new_parent_fire_spawns_parallel_sequence() {
+        let parent_trigger = Arc::new(MockTrigger::new_for_subscriber(
+            PARENT_TRIGGER_NAME.to_owned(),
+            *CONFIG_UUID,
+            TriggerSubscriber::PeriodicTrigger { name: TRIGGER_NAME.to_owned() },
+        ));
+        let (trigger, subscription_manager) =
+            create_periodic_trigger_with_mock_subscription_manager_and_params(
+                vec![Arc::clone(&parent_trigger) as Arc<dyn Trigger>],
+                NonZero::new(2),
+            );
+        let callback_listener = Arc::new(MockCallbackListener::new());
+        subscription_manager
+            .subscribe_for_test(
+                TriggerSubscriber::MetricsConfigStart,
+                callback_listener.create_callback(),
+            )
+            .await;
+
+        Arc::clone(&trigger).activate(ACTIVATION_ID).await;
+        parent_trigger.fire().await;
+
+        // Wait for the first fire event
+        callback_listener.wait_for_callback_fired().await;
+
+        // Fire parent again
+        parent_trigger.fire().await;
+
+        // Wait for three more fire events
+        callback_listener.wait_for_callback_fired().await;
+        callback_listener.wait_for_callback_fired().await;
+        callback_listener.wait_for_callback_fired().await;
+
+        // Sleep to make sure no extra firings happen
+        tokio::time::sleep(INTERVAL * 2).await;
+        assert_eq!(callback_listener.get_fired_count(), 4);
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn sequence_creates_new_context_on_each_fire() {
+        let parent_trigger = Arc::new(MockTrigger::new_for_subscriber(
+            PARENT_TRIGGER_NAME.to_owned(),
+            *CONFIG_UUID,
+            TriggerSubscriber::PeriodicTrigger { name: TRIGGER_NAME.to_owned() },
+        ));
+        let (trigger, subscription_manager) =
+            create_periodic_trigger_with_mock_subscription_manager_and_params(
+                vec![Arc::clone(&parent_trigger) as Arc<dyn Trigger>],
+                NonZero::new(2),
+            );
+        let callback_listener = Arc::new(MockCallbackListener::new());
+        subscription_manager
+            .subscribe_for_test(
+                TriggerSubscriber::MetricsConfigStart,
+                callback_listener.create_callback(),
+            )
+            .await;
+
+        Arc::clone(&trigger).activate(ACTIVATION_ID).await;
+        parent_trigger.fire().await;
+
+        let (_, context1) = callback_listener.wait_for_callback_fired().await;
+        let (_, context2) = callback_listener.wait_for_callback_fired().await;
+
+        assert!(!Arc::ptr_eq(&context1, &context2), "Contexts should be different instances");
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn sequence_without_count_fires_until_deactivated() {
+        let parent_trigger = Arc::new(MockTrigger::new_for_subscriber(
+            PARENT_TRIGGER_NAME.to_owned(),
+            *CONFIG_UUID,
+            TriggerSubscriber::PeriodicTrigger { name: TRIGGER_NAME.to_owned() },
+        ));
+        let (trigger, subscription_manager) =
+            create_periodic_trigger_with_mock_subscription_manager_and_params(
+                vec![Arc::clone(&parent_trigger) as Arc<dyn Trigger>],
+                None,
+            );
+        let callback_listener = Arc::new(MockCallbackListener::new());
+        subscription_manager
+            .subscribe_for_test(
+                TriggerSubscriber::MetricsConfigStart,
+                callback_listener.create_callback(),
+            )
+            .await;
+
+        Arc::clone(&trigger).activate(ACTIVATION_ID).await;
+        parent_trigger.fire().await;
+
+        callback_listener.wait_for_callback_fired().await;
+        callback_listener.wait_for_callback_fired().await;
+        callback_listener.wait_for_callback_fired().await;
+
+        assert_eq!(callback_listener.get_fired_count(), 3);
+
+        // Deactivate the trigger
+        trigger.deactivate().await;
+
+        // Wait a bit to ensure no more firings happen
+        tokio::time::sleep(INTERVAL * 2).await;
+        assert_eq!(callback_listener.get_fired_count(), 3);
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn no_parent_trigger_respects_count() {
+        let (trigger, subscription_manager) =
+            create_periodic_trigger_with_mock_subscription_manager_and_params(
+                vec![],
+                NonZero::new(2),
+            );
+        let callback_listener = Arc::new(MockCallbackListener::new());
+        subscription_manager
+            .subscribe_for_test(
+                TriggerSubscriber::MetricsConfigStart,
+                callback_listener.create_callback(),
+            )
+            .await;
+
+        Arc::clone(&trigger).activate(ACTIVATION_ID).await;
+
+        callback_listener.wait_for_callback_fired().await;
+        callback_listener.wait_for_callback_fired().await;
+
+        // Sleep to make sure no extra firings happen
+        tokio::time::sleep(INTERVAL * 2).await;
+        assert_eq!(callback_listener.get_fired_count(), 2);
     }
 }

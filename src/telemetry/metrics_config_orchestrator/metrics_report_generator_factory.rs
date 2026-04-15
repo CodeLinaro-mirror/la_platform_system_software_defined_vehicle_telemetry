@@ -412,7 +412,9 @@ mod tests {
         let trigger = PeriodicTrigger::new(
             TRIGGER_NAME.to_owned(),
             *CONFIG_UUID,
+            vec![],
             Duration::ZERO,
+            None,
             node_evaluation_context_factory,
         );
 

@@ -138,6 +138,7 @@ impl MockTrigger {
     fn verify_subscriber(&self, subscriber: &TriggerSubscriber) {
         assert!(self.expected_subscribers.iter().any(|other| match subscriber {
             TriggerSubscriber::AggregationPublisher { name } => matches!(other, TriggerSubscriber::AggregationPublisher { name: other_name } if name == other_name),
+            TriggerSubscriber::PeriodicTrigger { name } => matches!(other, TriggerSubscriber::PeriodicTrigger { name: other_name } if name == other_name),
             TriggerSubscriber::ConditionalTrigger { name } => matches!(other, TriggerSubscriber::ConditionalTrigger { name: other_name } if name == other_name),
             TriggerSubscriber::MetricsConfigStart => matches!(other, TriggerSubscriber::MetricsConfigStart),
             TriggerSubscriber::MetricsConfigEnd => matches!(other, TriggerSubscriber::MetricsConfigEnd),

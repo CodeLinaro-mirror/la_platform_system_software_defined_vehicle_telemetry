@@ -300,7 +300,9 @@ impl TriggerFactoryImpl {
                     PeriodicTrigger::new(
                         name,
                         metrics_config_uuid,
+                        vec![],
                         interval,
+                        None,
                         node_evaluation_context_factory,
                     )
                 },
@@ -695,7 +697,9 @@ mod tests {
         let parent_trigger = PeriodicTrigger::new(
             PARENT_TRIGGER_NAME.to_owned(),
             *CONFIG_UUID,
+            vec![],
             INTERVAL,
+            None,
             node_evaluation_context_factory,
         );
 
