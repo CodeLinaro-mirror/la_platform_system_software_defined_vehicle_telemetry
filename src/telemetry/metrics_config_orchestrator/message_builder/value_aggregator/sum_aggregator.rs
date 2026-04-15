@@ -36,7 +36,7 @@ impl ValueAggregator for SumAggregator {
     fn compute(&mut self, node_value: Option<NodeValue>) -> Result<NodeValue, AggregationError> {
         let node_value = node_value.expect("Aggregator should be provided with a value");
         if node_value.is_none() {
-            return Ok(NodeValue::None);
+            return Ok(self.current_sum.clone());
         }
 
         self.current_sum =
@@ -49,6 +49,10 @@ impl ValueAggregator for SumAggregator {
 
     fn reset(&mut self) {
         self.current_sum = DEFAULT_SUM_VALUE;
+    }
+
+    fn default_value(&self) -> NodeValue {
+        DEFAULT_SUM_VALUE
     }
 }
 
@@ -88,8 +92,12 @@ mod tests {
     fn compute_with_none_value_ok() {
         let mut aggregator = SumAggregator::new();
         let res = aggregator.compute(Some(NodeValue::None)).unwrap();
+        assert_eq!(res, NodeValue::Int32(0));
 
-        assert_eq!(res, NodeValue::None);
+        aggregator.compute(Some(2.into())).unwrap();
+        aggregator.compute(Some(3.into())).unwrap();
+        let res = aggregator.compute(Some(NodeValue::None)).unwrap();
+        assert_eq!(res, NodeValue::Int64(5));
     }
 
     #[test]
@@ -114,5 +122,11 @@ mod tests {
         aggregator.reset();
 
         assert_eq!(aggregator.current_sum, DEFAULT_SUM_VALUE);
+    }
+
+    #[test]
+    fn default_value_zero() {
+        let default_value = SumAggregator::new().default_value();
+        assert_eq!(default_value, NodeValue::Int32(0));
     }
 }

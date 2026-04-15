@@ -24,20 +24,14 @@
   ],
   "sdv_telemetry_tests_presubmit": [
     // keep-sorted start block=yes
-    {
-      "name": "sdv_mt_proto_descriptor_generator_test"
-    },
+
+    // TODO: b/495172020 - Enable this test once IVI tests are supported in TEST_MAPPING.
+    // {
+    //   "name": "sdv_ivi_telemetry_unit_sdk_configurable_publisher_registry_java_test"
+    // },
+
     {
       "name": "sdv_mt_telemetry_lib_unit_test"
-    },
-    {
-      "name": "sdv_mt_telemetry_unit_clientlib_bindgen_test"
-    },
-    {
-      "name": "sdv_mt_telemetry_unit_clientlib_rust_wrapper_test"
-    },
-    {
-      "name": "sdv_mt_telemetry_unit_clientlib_status_codes_bindgen_test"
     },
     {
       "name": "sdv_mt_telemetry_unit_comms_stack_wrapper_test"
@@ -59,6 +53,21 @@
     },
     {
       "name": "sdv_mt_telemetry_unit_platform_abstraction_layer_test"
+    },
+    {
+      "name": "sdv_mt_telemetry_unit_sdk_client_internal_rust_bindgen_test"
+    },
+    {
+      "name": "sdv_mt_telemetry_unit_sdk_client_internal_status_codes_rust_bindgen_test"
+    },
+    {
+      "name": "sdv_mt_telemetry_unit_sdk_client_rust_test"
+    },
+    {
+      "name": "sdv_mt_telemetry_unit_sdk_configurable_publisher_registry_rust_test"
+    },
+    {
+      "name": "sdv_mt_telemetry_unit_sdk_descriptor_generator_java_test"
     },
     {
       "name": "sdv_mt_telemetry_unit_service_publisher_accessor_test"
@@ -100,6 +109,12 @@
   ],
   "sdv_telemetry_integration_tests_presubmit": [
     // keep-sorted start block=yes
+
+    // TODO: b/495172020 - Enable this test once IVI tests are supported in TEST_MAPPING.
+    // {
+    //   "name": "sdv_ivi_telemetry_integration_sdk_binder_accessor_java_test"
+    // },
+
     {
       "name": "sdv_mt_telemetry_integration_comms_stack_wrapper_test"
     },

@@ -29,13 +29,20 @@ impl CountAggregator {
 }
 
 impl ValueAggregator for CountAggregator {
-    fn compute(&mut self, _node_value: Option<NodeValue>) -> Result<NodeValue, AggregationError> {
+    fn compute(&mut self, node_value: Option<NodeValue>) -> Result<NodeValue, AggregationError> {
+        if node_value.is_some() {
+            panic!("Aggregator should be provided with no value")
+        }
         self.count += 1;
         Ok(NodeValue::Int32(self.count))
     }
 
     fn reset(&mut self) {
         self.count = 0;
+    }
+
+    fn default_value(&self) -> NodeValue {
+        NodeValue::Int32(0)
     }
 }
 
@@ -58,6 +65,13 @@ mod tests {
     }
 
     #[test]
+    #[should_panic]
+    fn compute_with_node_value_panics() {
+        let mut aggregator = CountAggregator::new();
+        aggregator.compute(Some(NodeValue::Bool(true))).unwrap();
+    }
+
+    #[test]
     fn reset_ok() {
         let mut aggregator = CountAggregator::new();
         aggregator.compute(None).unwrap();
@@ -65,5 +79,11 @@ mod tests {
         aggregator.reset();
 
         assert_eq!(aggregator.count, 0);
+    }
+
+    #[test]
+    fn default_value_zero() {
+        let default_value = CountAggregator::new().default_value();
+        assert_eq!(default_value, NodeValue::Int32(0));
     }
 }
