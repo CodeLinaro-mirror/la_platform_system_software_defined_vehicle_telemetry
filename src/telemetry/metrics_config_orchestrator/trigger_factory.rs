@@ -31,6 +31,7 @@ use sdv_telemetry_proto_rust::metrics_configuration::{
     PeriodicTrigger as PeriodicTriggerProto, Source as PublisherProto, Trigger as TriggerProto,
 };
 use sdv_telemetry_utils::duration_utils::try_into_duration;
+use std::num::NonZero;
 use std::{collections::HashMap, fmt::Debug, sync::Arc, time::Duration};
 
 use super::trigger::conditional::{
@@ -93,6 +94,8 @@ pub(crate) enum TriggerFactoryError {
     NoParentTriggers,
     #[error("Periodic trigger interval ({interval}) is invalid: {error:#}")]
     PeriodicTriggerInvalidDuration { interval: DurationProto, error: anyhow::Error },
+    #[error("Periodic trigger count must be positive")]
+    PeriodicTriggerInvalidCount,
     #[error("Source {source_name} has ON_DEMAND connection type and cannot be listened to")]
     UnableToListenToSourceOnDemand { source_name: String },
     #[error("Unknown condition type {condition_type:?}")]
@@ -133,7 +136,9 @@ pub(crate) struct TriggerFactoryImpl {
         dyn Fn(
                 String,
                 MetricsConfigUuid,
+                Vec<Arc<dyn Trigger>>,
                 Duration,
+                Option<NonZero<u32>>,
                 Arc<dyn NodeEvaluationContextFactory>,
             ) -> Arc<dyn Trigger>
             + Send
@@ -172,10 +177,25 @@ impl TriggerFactory for TriggerFactoryImpl {
                 )
             }
             TriggerTypeProto::PeriodicTrigger(periodic_trigger) => {
+                let triggers = periodic_trigger
+                    .trigger_names
+                    .iter()
+                    .map(|name| Arc::clone(&context.triggers[name]) as Arc<dyn Trigger>)
+                    .collect();
+
+                let count = periodic_trigger
+                    .count
+                    .map(|c| {
+                        NonZero::new(c).ok_or(TriggerFactoryError::PeriodicTriggerInvalidCount)
+                    })
+                    .transpose()?;
+
                 (self.periodic_trigger_new_func)(
                     trigger_name,
                     metrics_config_uuid,
+                    triggers,
                     Self::get_periodic_interval(periodic_trigger)?,
+                    count,
                     Arc::clone(&self.node_evaluation_context_factory),
                 )
             }
@@ -248,6 +268,9 @@ impl TriggerFactory for TriggerFactoryImpl {
             }
             TriggerTypeProto::PeriodicTrigger(periodic_trigger) => {
                 Self::get_periodic_interval(periodic_trigger)?;
+                if periodic_trigger.count == Some(0) {
+                    return Err(TriggerFactoryError::PeriodicTriggerInvalidCount);
+                }
             }
             TriggerTypeProto::ConditionalTrigger(conditional_trigger) => {
                 TriggerFactoryImpl::verify_has_parent_triggers(&conditional_trigger.trigger_names)?;
@@ -296,13 +319,18 @@ impl TriggerFactoryImpl {
             ),
             node_evaluation_context_factory,
             periodic_trigger_new_func: Box::new(
-                |name, metrics_config_uuid, interval, node_evaluation_context_factory| {
+                |name,
+                 metrics_config_uuid,
+                 parent_triggers,
+                 interval,
+                 count,
+                 node_evaluation_context_factory| {
                     PeriodicTrigger::new(
                         name,
                         metrics_config_uuid,
-                        vec![],
+                        parent_triggers,
                         interval,
-                        None,
+                        count,
                         node_evaluation_context_factory,
                     )
                 },
@@ -640,7 +668,9 @@ mod tests {
     }
 
     struct PeriodicTriggerData {
+        trigger_names: Vec<String>,
         interval: Duration,
+        count: Option<NonZero<u32>>,
     }
 
     fn create_factory() -> TriggerFactoryImpl {
@@ -665,11 +695,20 @@ mod tests {
         trigger
     }
 
-    fn create_valid_periodic_trigger() -> TriggerProto {
+    fn create_valid_periodic_trigger_with_params(
+        trigger_names: Vec<String>,
+        count: Option<u32>,
+    ) -> TriggerProto {
         let mut trigger = new_trigger(TRIGGER_NAME);
         let periodic_trigger = trigger.mut_periodic_trigger();
         periodic_trigger.interval = MessageField::some(try_into_proto_duration(&INTERVAL).unwrap());
+        periodic_trigger.trigger_names.extend(trigger_names);
+        periodic_trigger.count = count;
         trigger
+    }
+
+    fn create_valid_periodic_trigger() -> TriggerProto {
+        create_valid_periodic_trigger_with_params(vec![], None)
     }
 
     fn create_conditional_trigger_with_no_parent_triggers() -> TriggerProto {
@@ -764,8 +803,17 @@ mod tests {
             let data_holder = Arc::new(OnceLock::new());
             let data_holder_clone = Arc::clone(&data_holder);
             self.periodic_trigger_new_func = Box::new(
-                move |name, metrics_config_uuid, interval, _node_evaluation_context_factory| {
-                    assert!(data_holder_clone.set(PeriodicTriggerData { interval }).is_ok());
+                move |name,
+                      metrics_config_uuid,
+                      parent_triggers,
+                      interval,
+                      count,
+                      _node_evaluation_context_factory| {
+                    let trigger_names =
+                        parent_triggers.iter().map(|t| t.get_name().to_owned()).collect();
+                    assert!(data_holder_clone
+                        .set(PeriodicTriggerData { trigger_names, interval, count })
+                        .is_ok());
                     Arc::new(MockTrigger::new(name, metrics_config_uuid))
                 },
             );
@@ -933,6 +981,69 @@ mod tests {
         assert_eq!(res.get_metrics_config_uuid(), &*CONFIG_UUID);
         let data_holder_value = data_holder.get().unwrap();
         assert_eq!(data_holder_value.interval, INTERVAL);
+    }
+
+    #[test]
+    fn create_periodic_trigger_with_count_success() {
+        let mut factory = create_factory();
+        let data_holder = factory.capture_periodic_trigger();
+        let trigger = create_valid_periodic_trigger_with_params(vec![], Some(5));
+
+        let _res = factory.create_using_default_context(&trigger).unwrap();
+
+        let data_holder_value = data_holder.get().unwrap();
+        assert_eq!(data_holder_value.count, NonZero::new(5));
+    }
+
+    #[test]
+    fn create_periodic_trigger_with_parent_triggers_success() {
+        let mut factory = create_factory();
+        let data_holder = factory.capture_periodic_trigger();
+        let trigger =
+            create_valid_periodic_trigger_with_params(vec![PARENT_TRIGGER_NAME.to_owned()], None);
+
+        let parent_trigger =
+            Arc::new(MockTrigger::new(PARENT_TRIGGER_NAME.to_owned(), *CONFIG_UUID));
+
+        let _res = factory
+            .create_using_context_with(
+                &trigger,
+                None,
+                vec![],
+                None,
+                Some(vec![Arc::clone(&parent_trigger) as Arc<dyn Trigger>]),
+            )
+            .unwrap();
+
+        let data_holder_value = data_holder.get().unwrap();
+        assert_eq!(data_holder_value.trigger_names, vec![PARENT_TRIGGER_NAME.to_owned()]);
+    }
+
+    #[test]
+    fn create_periodic_trigger_with_parent_triggers_and_count_success() {
+        let mut factory = create_factory();
+        let data_holder = factory.capture_periodic_trigger();
+        let trigger = create_valid_periodic_trigger_with_params(
+            vec![PARENT_TRIGGER_NAME.to_owned()],
+            Some(5),
+        );
+
+        let parent_trigger =
+            Arc::new(MockTrigger::new(PARENT_TRIGGER_NAME.to_owned(), *CONFIG_UUID));
+
+        let _res = factory
+            .create_using_context_with(
+                &trigger,
+                None,
+                vec![],
+                None,
+                Some(vec![Arc::clone(&parent_trigger) as Arc<dyn Trigger>]),
+            )
+            .unwrap();
+
+        let data_holder_value = data_holder.get().unwrap();
+        assert_eq!(data_holder_value.trigger_names, vec![PARENT_TRIGGER_NAME.to_owned()]);
+        assert_eq!(data_holder_value.count, NonZero::new(5));
     }
 
     #[test]
@@ -1806,6 +1917,17 @@ mod tests {
         let result = factory.validate_using_default_context(&trigger);
 
         assert_matches!(&result, Err(TriggerFactoryError::PeriodicTriggerInvalidDuration { .. }));
+    }
+
+    #[test]
+    fn validate_periodic_trigger_invalid_count_fails() {
+        let factory = create_factory();
+        let mut trigger = create_valid_periodic_trigger();
+        trigger.mut_periodic_trigger().count = Some(0);
+
+        let err = factory.validate_using_default_context(&trigger).unwrap_err();
+
+        assert_matches!(&err, TriggerFactoryError::PeriodicTriggerInvalidCount);
     }
 
     #[test]
