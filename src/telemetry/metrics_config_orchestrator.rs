@@ -817,6 +817,13 @@ impl MetricsConfigOrchestratorImpl {
                     (
                         DependencyContainer::Trigger { trigger_proto },
                         match &trigger_proto.trigger_type {
+                            Some(TriggerTypeProto::PeriodicTrigger(periodic_trigger)) => {
+                                periodic_trigger
+                                    .trigger_names
+                                    .iter()
+                                    .map(|name| (TRIGGER, name.as_str()))
+                                    .collect()
+                            }
                             Some(TriggerTypeProto::DataTrigger(data_trigger)) => {
                                 vec![(SOURCE, data_trigger.source_name.as_str())]
                             }
@@ -1650,6 +1657,41 @@ mod tests {
         config
     }
 
+    fn create_config_with_periodic_trigger_cycle() -> MetricsConfigProto {
+        // The cycle is:
+        // DataTrigger <- PeriodicTrigger <- AggregationPublisher
+        //       L_______________________________________^
+        let mut trigger1 = TriggerProto::new();
+        DATA_TRIGGER_NAME.clone_into(&mut trigger1.name);
+        let mut trigger2 = TriggerProto::new();
+        SOME_TRIGGER_NAME.clone_into(&mut trigger2.name);
+        let mut publisher = SourceProto::new();
+        AGGREGATION_PUBLISHER_NAME.clone_into(&mut publisher.name);
+
+        let mut data_trigger = DataTriggerProto::new();
+        data_trigger.source_name.clone_from(&publisher.name);
+        trigger1.set_data_trigger(data_trigger);
+
+        let mut periodic_trigger = PeriodicTriggerProto::new();
+        periodic_trigger.trigger_names.push(trigger1.name.clone());
+        trigger2.set_periodic_trigger(periodic_trigger);
+
+        let mut aggregation_publisher = Aggregator::new();
+        aggregation_publisher.trigger_names.push(trigger2.name.clone());
+        let mut proto_message_builder = ProtoMessageBuilder::new();
+        proto_message_builder.message_type = TEST_MESSAGE_TYPE_NAME.to_string();
+        aggregation_publisher.message_builder = protobuf::MessageField::some(proto_message_builder);
+        publisher.set_aggregator(aggregation_publisher);
+
+        let mut config = MetricsConfigProto::new();
+        config.uuid = CONFIG_UUID.to_string();
+        config.descriptor_protos = create_test_file_descriptor_protos();
+        config.sources.push(publisher);
+        config.triggers.push(trigger1);
+        config.triggers.push(trigger2);
+        config
+    }
+
     fn create_config_with_invalid_aggregation_publisher_trigger() -> MetricsConfigProto {
         let mut publisher = SourceProto::new();
         AGGREGATION_PUBLISHER_NAME.clone_into(&mut publisher.name);
@@ -2125,6 +2167,18 @@ mod tests {
     async fn initialize_config_publisher_trigger_cycle_fails() {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
         let config = create_config_with_publisher_trigger_cycle();
+
+        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+
+        assert_matches!(&err, MetricsConfigOrchestratorError::CycledSourcesTriggers);
+        assert_eq!(orchestrator.configs.lock().len(), 0);
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn initialize_config_periodic_trigger_cycle_fails() {
+        let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
+        let config = create_config_with_periodic_trigger_cycle();
 
         let err = orchestrator.initialize_config(&config).await.unwrap_err();
 

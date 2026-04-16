@@ -100,6 +100,24 @@ message PeriodicTrigger {
   // Required.
   // The interval between polls.
   google.protobuf.Duration interval = 1;
+
+  // Optional.
+  // The names of the triggers that specify when the periodic sequence should be started.
+  //
+  // A new parallel sequence is started any time any of these triggers fire.
+  // If empty, the sequence is started once after periodic trigger's activation. This activation
+  // takes place:
+  // * immediately when the metrics configuration is activated and start trigger is not set,
+  // * immediately when the metrics configuration is activated and start trigger is set, and start
+  //   trigger is either this periodic trigger or it depends on this periodic trigger (possibly,
+  //   transitively),
+  // * after start trigger fires, otherwise.
+  repeated string trigger_names = 2;
+
+  // Optional.
+  // The number of times to trigger.
+  // If not set, the trigger fires until deactivated. If set, count must be positive.
+  optional uint32 count = 3;
 }
 
 // Listens to other triggers, when they fire evaluates selector expression

@@ -17,9 +17,10 @@ use sdv_dump::DumpStateReporter;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
 use std::sync::{Arc, Weak};
 use tokio::sync::mpsc;
+use tokio::sync::Mutex as AsyncMutex;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
-use super::base::{BaseTrigger, TriggerState};
+use super::base::BaseTrigger;
 use super::Trigger;
 use crate::metrics_config_orchestrator::async_event_processor::{
     AsyncEventHandler, AsyncEventProcessor,
@@ -29,8 +30,20 @@ use crate::metrics_config_orchestrator::trigger::{TriggerCallbackFn, TriggerSubs
 use crate::metrics_config_orchestrator::Publisher;
 use crate::metrics_config_uuid::MetricsConfigUuid;
 
+#[derive(strum_macros::Display)]
+#[strum(serialize_all = "title_case")]
+pub(super) enum DataTriggerState {
+    Inactive,
+    Active {
+        // Processor of incoming events.
+        _event_processor: AsyncEventProcessor,
+    },
+}
+
 pub(crate) struct DataTrigger {
     base: BaseTrigger,
+    state: AsyncMutex<DataTriggerState>,
+
     publisher: Arc<dyn Publisher>,
 }
 
@@ -73,7 +86,7 @@ impl DumpStateReporter for DataTrigger {
         write!(
             writer,
             "[{}] '{}', data trigger on publisher {}",
-            self.base.state.blocking_lock(),
+            self.state.blocking_lock(),
             self.get_name(),
             self.publisher.get_name(),
         )?;
@@ -85,9 +98,9 @@ impl DumpStateReporter for DataTrigger {
 impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for DataTrigger {
     async fn activate(self: Arc<Self>, activation_id: ActivationId) {
         // Lock state mutex and hold it until the state transition is complete.
-        let mut state_lock = self.base.state.lock().await;
+        let mut state_lock = self.state.lock().await;
         assert!(
-            matches!(*state_lock, TriggerState::Inactive),
+            matches!(*state_lock, DataTriggerState::Inactive),
             "Unable to activate trigger {}: it's in {} state",
             self.get_name(),
             state_lock
@@ -124,14 +137,14 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for DataTrigger 
         );
 
         // Set the new state and release the mutex.
-        *state_lock = TriggerState::Active { _event_processor: event_processor };
+        *state_lock = DataTriggerState::Active { _event_processor: event_processor };
     }
 
     async fn deactivate(&self) {
         // Lock state mutex and hold it until the state transition is complete.
-        let mut state_lock = self.base.state.lock().await;
+        let mut state_lock = self.state.lock().await;
         assert!(
-            matches!(*state_lock, TriggerState::Active { .. }),
+            matches!(*state_lock, DataTriggerState::Active { .. }),
             "Unable to deactivate trigger {}: it's in {} state",
             self.get_name(),
             state_lock
@@ -140,7 +153,7 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for DataTrigger 
         self.publisher.unsubscribe(self.get_name()).await;
 
         // Set the new state and release the mutex.
-        *state_lock = TriggerState::Inactive;
+        *state_lock = DataTriggerState::Inactive;
     }
 }
 
@@ -156,6 +169,7 @@ impl DataTrigger {
                 metrics_config_uuid,
                 Weak::clone(me) as Weak<dyn Activatable<_, _>>,
             ),
+            state: DataTriggerState::Inactive.into(),
             publisher,
         })
     }

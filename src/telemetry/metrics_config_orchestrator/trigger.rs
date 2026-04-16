@@ -70,6 +70,10 @@ pub(crate) enum TriggerSubscriber {
     AggregationPublisher {
         name: String,
     },
+    #[strum(to_string = "Periodic Trigger {name}")]
+    PeriodicTrigger {
+        name: String,
+    },
     #[strum(to_string = "Conditional Trigger {name}")]
     ConditionalTrigger {
         name: String,
@@ -87,11 +91,12 @@ impl ComputeOrder for TriggerSubscriber {
     fn compute_order(&self) -> u32 {
         match self {
             Self::MetricsConfigStart => 0,
-            Self::AggregationPublisher { .. } => 1,
-            Self::ConditionalTrigger { .. } => 2,
-            Self::MetricsReportGenerator { .. } => 2,
-            Self::MetricsConfigEnd => 3,
-            Self::MetricsConfigFinish => 3,
+            Self::PeriodicTrigger { .. } => 1,
+            Self::AggregationPublisher { .. } => 2,
+            Self::ConditionalTrigger { .. } => 3,
+            Self::MetricsReportGenerator { .. } => 3,
+            Self::MetricsConfigEnd => 4,
+            Self::MetricsConfigFinish => 4,
         }
     }
 }
