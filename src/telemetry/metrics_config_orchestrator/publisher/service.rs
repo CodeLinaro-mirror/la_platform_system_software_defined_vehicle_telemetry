@@ -15,6 +15,7 @@
  */
 
 use async_trait::async_trait;
+use futures::future;
 use futures::{FutureExt, future::BoxFuture};
 use log::{info, warn};
 use parking_lot::Mutex;
@@ -24,10 +25,8 @@ use sdv_telemetry_expr::dynamic_message::DynamicMessage;
 use sdv_telemetry_service_publisher_accessor::{
     AvailabilityCallbackRegistration, MessageId, ServicePublisherAccessorError, SubSamplingInterval,
 };
+use sdv_telemetry_utils::collection_extension::HashMapExtension;
 use sdv_telemetry_utils::countdown_latch::{Level, MultiLevelCountdownLatch};
-use sdv_telemetry_utils::{
-    collection_extension::HashMapExtension, operation_result::OperationResult,
-};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use std::{collections::HashMap, mem};
@@ -172,10 +171,10 @@ impl Publisher for ServicePublisher {
 
     fn get_latest_message(
         self: Arc<Self>,
-    ) -> OperationResult<'static, Option<Arc<dyn DynamicMessage>>, ServicePublisherAccessorError>
+    ) -> BoxFuture<'static, Result<Option<Arc<dyn DynamicMessage>>, ServicePublisherAccessorError>>
     {
         if let Some(message) = self.base.get_latest_message() {
-            return Ok(Some(message)).into();
+            return future::ready(Ok(Some(message))).boxed();
         }
 
         async move {
@@ -194,7 +193,6 @@ impl Publisher for ServicePublisher {
             }))
         }
         .boxed()
-        .into()
     }
 
     fn as_aggregation_publisher(&self) -> Option<&super::aggregation::AggregationPublisher> {
@@ -1733,8 +1731,14 @@ mod tests {
         service_adapter.publish_new_message(&msg).await;
 
         let received_message = rx.await.to_protobuf().unwrap();
-        let latest_message =
-            publisher.get_latest_message().unwrap_sync().unwrap().unwrap().to_protobuf().unwrap();
+        let latest_message = publisher
+            .get_latest_message()
+            .now_or_never()
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .to_protobuf()
+            .unwrap();
         assert!(
             Arc::ptr_eq(&received_message, &msg),
             "Expected {received_message:?} to equal {msg:?}"
@@ -1777,8 +1781,14 @@ mod tests {
         service_adapter.publish_new_message(&msg).await;
 
         let received_message = rx.await.to_protobuf().unwrap();
-        let latest_message =
-            publisher.get_latest_message().unwrap_sync().unwrap().unwrap().to_protobuf().unwrap();
+        let latest_message = publisher
+            .get_latest_message()
+            .now_or_never()
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .to_protobuf()
+            .unwrap();
         assert!(
             Arc::ptr_eq(&received_message, &msg),
             "Expected {received_message:?} to equal {msg:?}"
@@ -1799,7 +1809,6 @@ mod tests {
 
         let latest_message = Arc::clone(&publisher)
             .get_latest_message()
-            .unwrap_async()
             .await
             .unwrap()
             .unwrap()
@@ -1819,7 +1828,7 @@ mod tests {
         service_adapter.set_next_message_provider(message_provider);
         let publisher = ServicePublisherBuilder::new(service_adapter).build_and_activate().await;
 
-        let err = publisher.get_latest_message().unwrap_async().await.unwrap_err();
+        let err = publisher.get_latest_message().await.unwrap_err();
 
         assert!(err.to_string().contains(ERROR_STRING), "Unexpected error: {err:?}");
     }
@@ -1832,8 +1841,7 @@ mod tests {
             .with_connection_type(ConnectionType::Subscription)
             .build();
 
-        let latest_message =
-            Arc::clone(&publisher).get_latest_message().unwrap_async().await.unwrap();
+        let latest_message = Arc::clone(&publisher).get_latest_message().await.unwrap();
 
         assert!(latest_message.is_none());
     }
@@ -1848,8 +1856,7 @@ mod tests {
             .build_and_activate()
             .await;
 
-        let latest_message =
-            Arc::clone(&publisher).get_latest_message().unwrap_async().await.unwrap();
+        let latest_message = Arc::clone(&publisher).get_latest_message().await.unwrap();
 
         assert!(latest_message.is_none());
     }
@@ -1863,8 +1870,7 @@ mod tests {
             .build_and_activate()
             .await;
 
-        let latest_message =
-            Arc::clone(&publisher).get_latest_message().unwrap_async().await.unwrap();
+        let latest_message = Arc::clone(&publisher).get_latest_message().await.unwrap();
 
         assert!(latest_message.is_none());
     }
@@ -1880,8 +1886,7 @@ mod tests {
             .build_and_activate()
             .await;
 
-        let latest_message =
-            Arc::clone(&publisher).get_latest_message().unwrap_async().await.unwrap();
+        let latest_message = Arc::clone(&publisher).get_latest_message().await.unwrap();
 
         assert!(latest_message.is_none());
     }
@@ -1897,8 +1902,7 @@ mod tests {
             .build_and_activate()
             .await;
 
-        let latest_message =
-            Arc::clone(&publisher).get_latest_message().unwrap_async().await.unwrap();
+        let latest_message = Arc::clone(&publisher).get_latest_message().await.unwrap();
 
         assert!(latest_message.is_none());
     }

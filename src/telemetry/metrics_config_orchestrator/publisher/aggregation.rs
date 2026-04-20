@@ -13,6 +13,8 @@
 // limitations under the License.
 
 use async_trait::async_trait;
+use futures::FutureExt;
+use futures::future;
 use futures::future::BoxFuture;
 use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::dynamic_message::DynamicMessage;
@@ -21,7 +23,6 @@ use sdv_telemetry_service_publisher_accessor::ServicePublisherAccessorError;
 use sdv_telemetry_utils::{
     collection_extension::HashMapExtension,
     countdown_latch::{Level, MultiLevelCountdownLatch},
-    operation_result::OperationResult,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -88,7 +89,7 @@ impl Publisher for AggregationPublisher {
 
     fn get_latest_message(
         self: Arc<Self>,
-    ) -> OperationResult<'static, Option<Arc<dyn DynamicMessage>>, ServicePublisherAccessorError>
+    ) -> BoxFuture<'static, Result<Option<Arc<dyn DynamicMessage>>, ServicePublisherAccessorError>>
     {
         let latest_message = self
             .base
@@ -102,7 +103,7 @@ impl Publisher for AggregationPublisher {
             self.message_builder.reset();
         }
 
-        Ok(latest_message).into()
+        future::ready(Ok(latest_message)).boxed()
     }
 
     fn as_aggregation_publisher(&self) -> Option<&AggregationPublisher> {
@@ -454,7 +455,7 @@ mod tests {
     async fn get_latest_message_returns_default_when_none() {
         let (publisher, message_builder) = create_active_aggregation_publisher(vec![]).await;
 
-        let result = Arc::clone(&publisher).get_latest_message().unwrap_sync().unwrap();
+        let result = Arc::clone(&publisher).get_latest_message().now_or_never().unwrap().unwrap();
 
         assert!(result.is_some(), "Expected a default message, but got None");
         assert_eq!(message_builder.get_num_build_default_calls(), 1);
@@ -486,12 +487,14 @@ mod tests {
 
         let msg1 = Arc::clone(&publisher)
             .get_latest_message()
-            .unwrap_sync()
+            .now_or_never()
+            .unwrap()
             .expect("Message retrieval should be successful");
 
         let msg2 = publisher
             .get_latest_message()
-            .unwrap_sync()
+            .now_or_never()
+            .unwrap()
             .expect("Message retrieval should be successful");
 
         assert!(msg1.is_some(), "Expected a message, but got None");
@@ -527,12 +530,14 @@ mod tests {
 
         let msg1 = Arc::clone(&publisher)
             .get_latest_message()
-            .unwrap_sync()
+            .now_or_never()
+            .unwrap()
             .expect("Message retrieval should be successful");
 
         let msg2 = publisher
             .get_latest_message()
-            .unwrap_sync()
+            .now_or_never()
+            .unwrap()
             .expect("Message retrieval should be successful");
 
         assert!(msg1.is_some(), "Expected a message, but got None");
@@ -616,7 +621,8 @@ mod tests {
             rx.await.to_protobuf().unwrap(),
             Arc::clone(&publisher)
                 .get_latest_message()
-                .unwrap_sync()
+                .now_or_never()
+                .unwrap()
                 .unwrap()
                 .unwrap()
                 .to_protobuf()
@@ -746,7 +752,14 @@ mod tests {
 
         let messages = [
             rx.await.to_protobuf().unwrap(),
-            publisher.get_latest_message().unwrap_sync().unwrap().unwrap().to_protobuf().unwrap(),
+            publisher
+                .get_latest_message()
+                .now_or_never()
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .to_protobuf()
+                .unwrap(),
         ];
         for message in messages {
             let test_message =
@@ -870,7 +883,7 @@ mod tests {
         sleep(Duration::from_millis(50)).await;
 
         // First get should return the message
-        let outcome = Arc::clone(&publisher).get_latest_message().unwrap_sync().unwrap();
+        let outcome = Arc::clone(&publisher).get_latest_message().now_or_never().unwrap().unwrap();
         assert!(outcome.is_some());
         let message = outcome.unwrap();
         let protobuf = message.to_protobuf().unwrap();
@@ -879,7 +892,7 @@ mod tests {
         assert_eq!(test_message.int_field, 42);
 
         // Second get should return a default message because it was reset
-        let outcome2 = Arc::clone(&publisher).get_latest_message().unwrap_sync().unwrap();
+        let outcome2 = Arc::clone(&publisher).get_latest_message().now_or_never().unwrap().unwrap();
         assert!(outcome2.is_some());
         let message2 = outcome2.unwrap();
         let protobuf2 = message2.to_protobuf().unwrap();

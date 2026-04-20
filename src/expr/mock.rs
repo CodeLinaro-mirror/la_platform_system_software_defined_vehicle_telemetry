@@ -14,6 +14,8 @@
 
 #![cfg(any(test, feature = "test_utils"))]
 
+use futures::FutureExt;
+use futures::future;
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
 use protobuf::MessageFull;
@@ -23,7 +25,6 @@ use sdv_telemetry_proto_rust::expression::combination_node::{
     RoundingOperator,
 };
 use sdv_telemetry_test_proto::test_message::{TestMessage, TestNestedMessage};
-use sdv_telemetry_utils::operation_result::OperationResult;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::LazyLock;
@@ -188,7 +189,7 @@ impl DynamicMessage for MockDynamicMessage {
 
 pub struct MockMessageProvider {
     next_result: Mutex<
-        Option<OperationResult<'static, Option<Arc<dyn DynamicMessage>>, MessageProviderError>>,
+        Option<BoxFuture<'static, Result<Option<Arc<dyn DynamicMessage>>, MessageProviderError>>>,
     >,
     return_default_message: bool,
 }
@@ -210,23 +211,9 @@ impl MockMessageProvider {
         res
     }
 
-    pub fn set_next_async_result(
+    pub fn set_next_result(
         &self,
-        future: BoxFuture<'static, Result<Option<Arc<dyn DynamicMessage>>, MessageProviderError>>,
-    ) {
-        self.set_next_result(OperationResult::Asynchronous(future));
-    }
-
-    pub fn set_next_sync_result(
-        &self,
-        result: Result<Option<Arc<dyn DynamicMessage>>, MessageProviderError>,
-    ) {
-        self.set_next_result(OperationResult::Synchronous(result));
-    }
-
-    fn set_next_result(
-        &self,
-        result: OperationResult<'static, Option<Arc<dyn DynamicMessage>>, MessageProviderError>,
+        result: BoxFuture<'static, Result<Option<Arc<dyn DynamicMessage>>, MessageProviderError>>,
     ) {
         self.next_result.lock().replace(result);
     }
@@ -236,13 +223,14 @@ impl MessageProvider for MockMessageProvider {
     fn get_message(
         &self,
         _publisher_name: &str,
-    ) -> OperationResult<'static, Option<Arc<dyn DynamicMessage>>, MessageProviderError> {
+    ) -> BoxFuture<'static, Result<Option<Arc<dyn DynamicMessage>>, MessageProviderError>> {
         self.next_result.lock().take().unwrap_or_else(|| {
-            OperationResult::Synchronous(if self.return_default_message {
-                Ok(Some(Arc::<MockDynamicMessage>::clone(&*TEST_DYNAMIC_MESSAGE)))
+            future::ready(if self.return_default_message {
+                Ok(Some(Arc::clone(&*TEST_DYNAMIC_MESSAGE) as Arc<dyn DynamicMessage>))
             } else {
                 Err(MessageProviderError::InvalidPublisherName)
             })
+            .boxed()
         })
     }
 }

@@ -14,11 +14,11 @@
 
 use aggregation::AggregationPublisher;
 use async_trait::async_trait;
+use futures::future::BoxFuture;
 use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::dynamic_message::DynamicMessage;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
 use sdv_telemetry_service_publisher_accessor::ServicePublisherAccessorError;
-use sdv_telemetry_utils::operation_result::OperationResult;
 use std::marker::{Send, Sync};
 use std::sync::Arc;
 
@@ -46,7 +46,7 @@ pub(crate) trait Publisher: DumpStateReporter + Send + Sync {
 
     fn get_latest_message(
         self: Arc<Self>,
-    ) -> OperationResult<'static, Option<Arc<dyn DynamicMessage>>, ServicePublisherAccessorError>;
+    ) -> BoxFuture<'static, Result<Option<Arc<dyn DynamicMessage>>, ServicePublisherAccessorError>>;
 
     fn as_aggregation_publisher(&self) -> Option<&AggregationPublisher>;
 

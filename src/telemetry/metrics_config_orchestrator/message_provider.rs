@@ -12,9 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use futures::FutureExt;
+use futures::TryFutureExt;
+use futures::future;
+use futures::future::BoxFuture;
 use sdv_telemetry_expr::node_factory::MessageProvider;
 use sdv_telemetry_expr::{dynamic_message::DynamicMessage, node_error::MessageProviderError};
-use sdv_telemetry_utils::operation_result::OperationResult;
 use std::sync::{Arc, OnceLock};
 
 use crate::metrics_config_orchestrator::MetricsConfig;
@@ -27,15 +30,15 @@ impl MessageProvider for MessageProviderImpl {
     fn get_message(
         &self,
         publisher_name: &str,
-    ) -> OperationResult<'static, Option<Arc<dyn DynamicMessage>>, MessageProviderError> {
+    ) -> BoxFuture<'static, Result<Option<Arc<dyn DynamicMessage>>, MessageProviderError>> {
         self.metrics_config
             .get()
             .expect("Metrics Config should be set")
             .publishers
             .get(publisher_name)
             .map_or_else(
-                move || Err(MessageProviderError::InvalidPublisherName).into(),
-                move |publisher| Arc::clone(publisher).get_latest_message().err_into(),
+                move || future::ready(Err(MessageProviderError::InvalidPublisherName)).boxed(),
+                move |publisher| Arc::clone(publisher).get_latest_message().err_into().boxed(),
             )
     }
 }
@@ -108,7 +111,8 @@ mod tests {
         metrics_config.publishers.insert(PUBLISHER_NAME.to_owned(), Arc::new(publisher));
         let message_provider = create_message_provider(metrics_config);
 
-        let res = message_provider.get_message(PUBLISHER_NAME).unwrap_sync().unwrap().unwrap();
+        let res =
+            message_provider.get_message(PUBLISHER_NAME).now_or_never().unwrap().unwrap().unwrap();
 
         assert!(Arc::ptr_eq(&res, &msg), "Expected {res:?} to equal {msg:?}");
     }
@@ -120,7 +124,7 @@ mod tests {
         metrics_config.publishers.insert(PUBLISHER_NAME.to_owned(), Arc::new(publisher));
         let message_provider = create_message_provider(metrics_config);
 
-        let res = message_provider.get_message(PUBLISHER_NAME).unwrap_sync().unwrap();
+        let res = message_provider.get_message(PUBLISHER_NAME).now_or_never().unwrap().unwrap();
 
         assert!(res.is_none());
     }
@@ -128,7 +132,8 @@ mod tests {
     #[test]
     fn get_message_publisher_not_found_returns_error() {
         let message_provider = create_message_provider(create_metrics_config());
-        let err = message_provider.get_message(PUBLISHER_NAME).unwrap_sync().err().unwrap();
+        let err =
+            message_provider.get_message(PUBLISHER_NAME).now_or_never().unwrap().err().unwrap();
 
         assert_matches!(&err, MessageProviderError::InvalidPublisherName);
     }
@@ -143,7 +148,8 @@ mod tests {
         metrics_config.publishers.insert(PUBLISHER_NAME.to_owned(), Arc::new(publisher));
         let message_provider = create_message_provider(metrics_config);
 
-        let err = message_provider.get_message(PUBLISHER_NAME).unwrap_sync().err().unwrap();
+        let err =
+            message_provider.get_message(PUBLISHER_NAME).now_or_never().unwrap().err().unwrap();
 
         assert_eq!(
             err.to_string(),

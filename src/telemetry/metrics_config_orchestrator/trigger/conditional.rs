@@ -13,6 +13,7 @@
 // limitations under the License.
 
 use async_trait::async_trait;
+use futures::future::BoxFuture;
 use log::error;
 use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::{
@@ -20,7 +21,6 @@ use sdv_telemetry_expr::{
     node_value::NodeValue,
 };
 use sdv_telemetry_utils::countdown_latch::{Level, MultiLevelCountdownLatch};
-use sdv_telemetry_utils::operation_result::OperationResult;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::Mutex as AsyncMutex;
@@ -280,7 +280,7 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for ConditionalT
         #[async_trait]
         impl
             AsyncEventHandler<(
-                OperationResult<'static, NodeValue, NodeEvaluationError>,
+                BoxFuture<'static, Result<NodeValue, NodeEvaluationError>>,
                 Arc<NodeEvaluationContext>,
                 Level,
                 MultiLevelCountdownLatch,
@@ -289,7 +289,7 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for ConditionalT
             async fn handle(
                 &mut self,
                 (evaluation_result, context, compute_order, countdown_latch): (
-                    OperationResult<'static, NodeValue, NodeEvaluationError>,
+                    BoxFuture<'static, Result<NodeValue, NodeEvaluationError>>,
                     Arc<NodeEvaluationContext>,
                     Level,
                     MultiLevelCountdownLatch,
@@ -374,11 +374,11 @@ impl ConditionalTrigger {
     async fn on_new_message(
         &self,
         activation_id: ActivationId,
-        evaluation_result: OperationResult<'static, NodeValue, NodeEvaluationError>,
+        evaluation_result: BoxFuture<'static, Result<NodeValue, NodeEvaluationError>>,
         context: Arc<NodeEvaluationContext>,
         condition_checker: &mut dyn ConditionChecker,
     ) {
-        let node_value = match evaluation_result.into_future().await {
+        let node_value = match evaluation_result.await {
             Ok(node_value) => node_value,
             Err(err) => {
                 let trigger_name = self.get_name().to_owned();
@@ -414,11 +414,7 @@ impl ConditionalTrigger {
             FirstValuePolicy::Skip => EvaluatedFirstValuePolicy::Skip,
             FirstValuePolicy::FireTrigger => EvaluatedFirstValuePolicy::FireTrigger,
             FirstValuePolicy::CompareTo { node } => {
-                match node
-                    .evaluate(self.node_evaluation_context_factory.create().into())
-                    .into_future()
-                    .await
-                {
+                match node.evaluate(self.node_evaluation_context_factory.create().into()).await {
                     Ok(NodeValue::None) => EvaluatedFirstValuePolicy::Skip,
                     Ok(value) => EvaluatedFirstValuePolicy::CompareTo { value },
                     Err(err) => {
@@ -660,11 +656,13 @@ mod tests {
         })));
 
         // Set the first message and fire the first parent trigger.
-        message_provider.set_next_sync_result(Ok(Some(msg1)));
+        message_provider
+            .set_next_result(future::ready(Ok(Some(msg1 as Arc<dyn DynamicMessage>))).boxed());
         parent_trigger1.fire().await;
 
         // Set a different message and fire the second parent trigger.
-        message_provider.set_next_sync_result(Ok(Some(msg2)));
+        message_provider
+            .set_next_result(future::ready(Ok(Some(msg2 as Arc<dyn DynamicMessage>))).boxed());
         parent_trigger2.fire().await;
 
         // Wait for trigger to fire once.
@@ -754,7 +752,8 @@ mod tests {
             value: 1,
             ..Default::default()
         })));
-        message_provider.set_next_sync_result(Ok(Some(msg)));
+        message_provider
+            .set_next_result(future::ready(Ok(Some(msg as Arc<dyn DynamicMessage>))).boxed());
         parent_trigger.fire_with_context(Arc::clone(&parent_context)).await;
 
         let child_context1 = callback_listener1.wait_for_callback_fired().await;
@@ -778,7 +777,9 @@ mod tests {
 
             let mut ctx_to_msg_map = HashMap::new();
             for msg in messages {
-                message_provider.set_next_sync_result(Ok(msg.map(|msg| Arc::new(ProtobufDynamicMessage::new(Arc::clone(msg))) as Arc<dyn DynamicMessage>)));
+                message_provider.set_next_result(future::ready(Ok(
+                    msg.map(|msg| Arc::new(ProtobufDynamicMessage::new(Arc::clone(msg))) as Arc<dyn DynamicMessage>)
+                )).boxed());
 
                 let context = NodeEvaluationContext::new(None);
                 if let Some(msg) = msg {
@@ -877,9 +878,9 @@ mod tests {
 
             Arc::clone(&trigger).activate(ACTIVATION_ID).await;
 
-            message_provider.set_next_sync_result(Ok(Some(
+            message_provider.set_next_result(future::ready(Ok(Some(
                 Arc::new(ProtobufDynamicMessage::new(Arc::clone(message))) as Arc<dyn DynamicMessage>
-            )));
+            ))).boxed());
             parent_trigger.fire().await;
 
             let _ = timeout(Duration::from_millis(100), callback_listener.wait_for_callback_fired()).await;
@@ -919,9 +920,9 @@ mod tests {
                 }
             },
             |message_provider| {
-                message_provider.set_next_sync_result(Ok(Some(
+                message_provider.set_next_result(future::ready(Ok(Some(
                     Arc::new(ProtobufDynamicMessage::new(Arc::clone(&*INT_2_MSG))) as Arc<dyn DynamicMessage>
-                )));
+                ))).boxed());
             },
             // 2 -> 1, falling edge
             &INT_1_MSG,
@@ -935,9 +936,9 @@ mod tests {
                 }
             },
             |message_provider| {
-                message_provider.set_next_sync_result(Ok(Some(
+                message_provider.set_next_result(future::ready(Ok(Some(
                     Arc::new(ProtobufDynamicMessage::new(Arc::clone(&*INT_1_MSG))) as Arc<dyn DynamicMessage>
-                )));
+                ))).boxed());
             },
             // 1 -> 1, no falling edge
             &INT_1_MSG,
@@ -952,7 +953,7 @@ mod tests {
             },
             // no initial message
             |message_provider| {
-                message_provider.set_next_sync_result(Ok(None));
+                message_provider.set_next_result(future::ready(Ok(None)).boxed());
             },
             // the FirstValuePolicy should fallback to Skip
             &INT_1_MSG,
@@ -999,7 +1000,7 @@ mod tests {
             setup_active_conditional_trigger(ConditionType::IsTrue).await;
 
         let msg = Arc::new(Int32Value { value: 1, ..Default::default() });
-        message_provider.set_next_async_result(
+        message_provider.set_next_result(
             future::ready(Ok(Some(
                 Arc::new(ProtobufDynamicMessage::new(msg)) as Arc<dyn DynamicMessage>
             )))
@@ -1079,9 +1080,12 @@ mod tests {
 
         Arc::clone(&trigger).activate(ACTIVATION_ID).await;
 
-        message_provider.set_next_sync_result(Err(MessageProviderError::MessageRetrievalError {
-            e: ServicePublisherAccessorError::MessageRetrievalFailed(anyhow!(ERROR_MESSAGE)),
-        }));
+        message_provider.set_next_result(
+            future::ready(Err(MessageProviderError::MessageRetrievalError {
+                e: ServicePublisherAccessorError::MessageRetrievalFailed(anyhow!(ERROR_MESSAGE)),
+            }))
+            .boxed(),
+        );
 
         parent_trigger.fire().await;
 
@@ -1122,11 +1126,12 @@ mod tests {
             None,
         );
 
-        initial_node_message_provider.set_next_sync_result(Err(
-            MessageProviderError::MessageRetrievalError {
+        initial_node_message_provider.set_next_result(
+            future::ready(Err(MessageProviderError::MessageRetrievalError {
                 e: ServicePublisherAccessorError::MessageRetrievalFailed(anyhow!(ERROR_MESSAGE)),
-            },
-        ));
+            }))
+            .boxed(),
+        );
 
         let (tx, rx) = oneshot_callback();
         let mut trigger = Arc::into_inner(trigger).unwrap();

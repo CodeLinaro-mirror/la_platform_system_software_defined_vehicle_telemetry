@@ -12,8 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use futures::FutureExt;
+use futures::TryFutureExt;
+use futures::future;
+use futures::future::BoxFuture;
 use sdv_telemetry_proto_rust::expression::combination_node::Operator as OperatorProto;
-use sdv_telemetry_utils::operation_result::OperationResult;
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
@@ -22,7 +25,6 @@ use std::sync::Arc;
 use crate::node_error::NodeEvaluationError;
 use crate::node_evaluation_context::NodeEvaluationContext;
 use crate::node_evaluation_state::NodeEvaluationState;
-use crate::node_evaluation_state_ext::WithNodeEvaluationState;
 use crate::node_factory::MessageProvider;
 use crate::node_value::{NodeValue, OperationState};
 use crate::node_value_type::OperatorProtoExtension;
@@ -87,9 +89,9 @@ impl Node {
     pub fn evaluate(
         self: &Arc<Self>,
         context: Arc<NodeEvaluationContext>,
-    ) -> OperationResult<'static, NodeValue, NodeEvaluationError> {
+    ) -> BoxFuture<'static, Result<NodeValue, NodeEvaluationError>> {
         let state = Arc::new(NodeEvaluationState::new(context));
-        self.evaluate_with_state(state).map_ok(|(value, _state)| value)
+        self.evaluate_with_state(state).map_ok(|(value, _state)| value).boxed()
     }
 
     /// Evaluate AST recursively and use cached messages from the state
@@ -97,11 +99,12 @@ impl Node {
     pub fn evaluate_with_state(
         self: &Arc<Self>,
         state: Arc<NodeEvaluationState>,
-    ) -> OperationResult<'static, (NodeValue, Arc<NodeEvaluationState>), NodeEvaluationError> {
+    ) -> BoxFuture<'static, Result<(NodeValue, Arc<NodeEvaluationState>), NodeEvaluationError>>
+    {
         match self.as_ref() {
             Node::ConstantLeaf { value } => {
                 // Base case of recursion: node is a leaf node, return value
-                Ok(value.clone()).with_state(state).into()
+                future::ready(Ok((value.clone(), state))).boxed()
             }
             Node::FieldLeaf { message_provider, publisher_name, .. } => {
                 // Base case of recursion: node is a leaf node, return value
@@ -111,18 +114,21 @@ impl Node {
                         message_provider.get_message(publisher_name)
                     })
                     .err_into()
-                    .and_then_sync(move |maybe_msg| {
+                    .and_then(move |maybe_msg| {
                         let Node::FieldLeaf { fields, .. } = self_clone.as_ref() else {
                             panic!("Captured node is not a field leaf node: {self_clone:?}");
                         };
 
-                        maybe_msg
-                            .map_or_else(
-                                || Ok(NodeValue::None),
-                                |msg| NodeValue::extract_value(msg, fields),
-                            )
-                            .with_state(state)
+                        future::ready(
+                            maybe_msg
+                                .map_or_else(
+                                    || Ok(NodeValue::None),
+                                    |msg| NodeValue::extract_value(msg, fields),
+                                )
+                                .map(|value| (value, state)),
+                        )
                     })
+                    .boxed()
             }
             Node::Combination { left, .. } => {
                 // evaluate left branch recursively
@@ -130,7 +136,7 @@ impl Node {
                 left
                     .as_ref()
                     .expect(
-                        "Incorrect Node! Node construction should have verified that \
+                    "Incorrect Node! Node construction should have verified that \
                         every non-leaf Node has a left child, but evaluate() encountered \
                         a node without left child",
                     )
@@ -144,9 +150,7 @@ impl Node {
                         // If binary operator, then [left] <operator> [right]
                         // The function short-circuits if possible.
                         match NodeValue::operate(Cow::Owned(left_value), operator) {
-                            Ok(OperationState::Finished(result)) => {
-                               Ok(result).with_state(state).into()
-                            },
+                            Ok(OperationState::Finished(result)) => future::ready(Ok((result, state))).boxed(),
                             Ok(OperationState::RightOperandRequired(operate)) => {
                                 right
                                     .as_ref()
@@ -166,12 +170,16 @@ impl Node {
                                     })
                                     .evaluate_with_state(state)
                                     .and_then(move |(right_value, state)| {
-                                        operate(&right_value).with_state(state).into()
+                                        future::ready(
+                                            operate(&right_value).map(|value| (value, state))
+                                        )
                                     })
-                            },
-                            Err(err) => Err(err).into()
+                                    .boxed()
+                            }
+                            Err(err) => future::ready(Err(err)).boxed(),
                         }
                     })
+                    .boxed()
             }
             Node::FunctionLeaf { function } => match function {
                 FunctionType::GetCurrentTimestamp { time_source } => {
@@ -184,7 +192,7 @@ impl Node {
                             state.get_context().monotonic_time_since_boot_or_resume
                         }
                     };
-                    Ok(NodeValue::Int64(timestamp.0)).with_state(state).into()
+                    future::ready(Ok((NodeValue::Int64(timestamp.0), state))).boxed()
                 }
             },
         }
@@ -248,6 +256,7 @@ mod tests {
     use super::*;
 
     use futures::FutureExt;
+    use futures::future;
     use protobuf::MessageFull;
     use sdv_telemetry_proto_rust::expression::combination_node::{
         Operator as OperatorProto, RelationalOperator,
@@ -315,7 +324,10 @@ mod tests {
         // assert that evaluated_result[i] == expected_result[i] for all index i
         for (rust_node, expected_val_ref) in nodes.iter().zip(expected_results.iter()) {
             // action + assertion
-            assert_eq!(rust_node.evaluate(Arc::clone(&context)).unwrap_sync()?, *expected_val_ref);
+            assert_eq!(
+                rust_node.evaluate(Arc::clone(&context)).now_or_never().unwrap()?,
+                *expected_val_ref
+            );
         }
         Ok(())
     }
@@ -383,7 +395,10 @@ mod tests {
         let context = Arc::new(create_node_evaluation_context());
         // assert that evaluated_result[i] == expected_result[i]  for all index i
         for (rust_node, expected_val_ref) in nodes.iter().zip(expected_results.iter()) {
-            assert_eq!(rust_node.evaluate(Arc::clone(&context)).unwrap_sync()?, *expected_val_ref);
+            assert_eq!(
+                rust_node.evaluate(Arc::clone(&context)).now_or_never().unwrap()?,
+                *expected_val_ref
+            );
         }
         Ok(())
     }
@@ -431,7 +446,10 @@ mod tests {
         let context = Arc::new(create_node_evaluation_context());
         // assert that evaluated_result[i] == expected_result[i]  for all index i
         for (rust_node, expected_val_ref) in nodes.iter().zip(expected_results.iter()) {
-            assert_eq!(rust_node.evaluate(Arc::clone(&context)).unwrap_sync()?, *expected_val_ref);
+            assert_eq!(
+                rust_node.evaluate(Arc::clone(&context)).now_or_never().unwrap()?,
+                *expected_val_ref
+            );
         }
         Ok(())
     }
@@ -456,7 +474,10 @@ mod tests {
         let context = Arc::new(create_node_evaluation_context());
         // assert that evaluated_result[i] == expected_result[i]  for all index i
         for (rust_node, expected_val_ref) in nodes.iter().zip(expected_results.iter()) {
-            assert_eq!(rust_node.evaluate(Arc::clone(&context)).unwrap_sync()?, *expected_val_ref);
+            assert_eq!(
+                rust_node.evaluate(Arc::clone(&context)).now_or_never().unwrap()?,
+                *expected_val_ref
+            );
         }
         Ok(())
     }
@@ -508,7 +529,10 @@ mod tests {
         let context = Arc::new(create_node_evaluation_context());
         // assert that evaluated_result[i] == expected_result[i] for all index i
         for (rust_node, expected_val_ref) in nodes.iter().zip(expected_results.iter()) {
-            assert_eq!(rust_node.evaluate(Arc::clone(&context)).unwrap_sync()?, *expected_val_ref);
+            assert_eq!(
+                rust_node.evaluate(Arc::clone(&context)).now_or_never().unwrap()?,
+                *expected_val_ref
+            );
         }
         Ok(())
     }
@@ -558,7 +582,10 @@ mod tests {
         let context = Arc::new(create_node_evaluation_context());
         // assert that evaluated_result[i] == expected_result[i]  for all index i
         for (rust_node, expected_val_ref) in nodes.iter().zip(expected_results.iter()) {
-            assert_eq!(rust_node.evaluate(Arc::clone(&context)).unwrap_sync()?, *expected_val_ref);
+            assert_eq!(
+                rust_node.evaluate(Arc::clone(&context)).now_or_never().unwrap()?,
+                *expected_val_ref
+            );
         }
         Ok(())
     }
@@ -575,7 +602,7 @@ mod tests {
 
         let context = Arc::new(create_node_evaluation_context());
         // expr is "0 < True"
-        let err = lt_node.evaluate(context).unwrap_sync().unwrap_err();
+        let err = lt_node.evaluate(context).now_or_never().unwrap().unwrap_err();
 
         // 0 cannot be less than True
         assert_matches!(&err, NodeEvaluationError::ComparisonOperatorIncomptaibleOperands);
@@ -590,7 +617,7 @@ mod tests {
         });
 
         let context = Arc::new(create_node_evaluation_context());
-        let err = node.evaluate(context).unwrap_sync().unwrap_err();
+        let err = node.evaluate(context).now_or_never().unwrap().unwrap_err();
 
         assert_matches!(&err, NodeEvaluationError::MessageProviderError { .. });
     }
@@ -598,7 +625,7 @@ mod tests {
     #[test]
     fn evaluate_no_provided_message_returns_none() {
         let message_provider = Arc::new(MockMessageProvider::new());
-        message_provider.set_next_sync_result(Ok(None));
+        message_provider.set_next_result(future::ready(Ok(None)).boxed());
         let node = Arc::new(Node::FieldLeaf {
             publisher_name: String::default(),
             fields: vec![],
@@ -606,7 +633,7 @@ mod tests {
         });
 
         let context = Arc::new(create_node_evaluation_context());
-        let res = node.evaluate(context).unwrap_sync().unwrap();
+        let res = node.evaluate(context).now_or_never().unwrap().unwrap();
 
         assert_eq!(res, NodeValue::None);
     }
@@ -625,7 +652,7 @@ mod tests {
             Arc::<MockDynamicMessage>::clone(&msg),
         ));
 
-        let res = node.evaluate(context).unwrap_sync().unwrap();
+        let res = node.evaluate(context).now_or_never().unwrap().unwrap();
         let res_msg = match_unwrap!(res, NodeValue::Message(res_msg) => res_msg);
         assert!(Arc::ptr_eq(&res_msg, &(msg as Arc<dyn DynamicMessage>)));
     }
@@ -634,33 +661,8 @@ mod tests {
     fn evaluate_caches_synchronous_provider_message() {
         let message_provider = Arc::new(MockMessageProvider::new());
         let msg = Arc::new(MockDynamicMessage::new(TestMessage::descriptor()));
-        message_provider.set_next_sync_result(Ok(Some(msg)));
-        let node1 = Arc::new(Node::FieldLeaf {
-            publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
-            fields: vec![],
-            message_provider: Arc::<MockMessageProvider>::clone(&message_provider),
-        });
-        let node2 = Arc::new(Node::FieldLeaf {
-            publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
-            fields: vec![],
-            message_provider,
-        });
-        let node3 = Arc::new(Node::Combination {
-            operator: OP_EQ.clone(),
-            left: Some(node1),
-            right: Some(node2),
-        });
-
-        let res = node3.evaluate(Arc::new(create_node_evaluation_context())).unwrap_sync().unwrap();
-        assert_matches!(&res, NodeValue::Bool(value) if *value);
-    }
-
-    #[tokio::test]
-    async fn evaluate_caches_asynchronous_provider_message() {
-        let message_provider = Arc::new(MockMessageProvider::new());
-        let msg = Arc::new(MockDynamicMessage::new(TestMessage::descriptor()));
         message_provider
-            .set_next_async_result(async { Ok(Some(msg as Arc<dyn DynamicMessage>)) }.boxed());
+            .set_next_result(future::ready(Ok(Some(msg as Arc<dyn DynamicMessage>))).boxed());
         let node1 = Arc::new(Node::FieldLeaf {
             publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
             fields: vec![],
@@ -679,9 +681,35 @@ mod tests {
 
         let res = node3
             .evaluate(Arc::new(create_node_evaluation_context()))
-            .unwrap_async()
-            .await
+            .now_or_never()
+            .unwrap()
             .unwrap();
+        assert_matches!(&res, NodeValue::Bool(value) if *value);
+    }
+
+    #[tokio::test]
+    async fn evaluate_caches_asynchronous_provider_message() {
+        let message_provider = Arc::new(MockMessageProvider::new());
+        let msg = Arc::new(MockDynamicMessage::new(TestMessage::descriptor()));
+        message_provider
+            .set_next_result(future::ready(Ok(Some(msg as Arc<dyn DynamicMessage>))).boxed());
+        let node1 = Arc::new(Node::FieldLeaf {
+            publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+            fields: vec![],
+            message_provider: Arc::<MockMessageProvider>::clone(&message_provider),
+        });
+        let node2 = Arc::new(Node::FieldLeaf {
+            publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+            fields: vec![],
+            message_provider,
+        });
+        let node3 = Arc::new(Node::Combination {
+            operator: OP_EQ.clone(),
+            left: Some(node1),
+            right: Some(node2),
+        });
+
+        let res = node3.evaluate(Arc::new(create_node_evaluation_context())).await.unwrap();
         assert_matches!(&res, NodeValue::Bool(value) if *value);
     }
 
@@ -692,7 +720,7 @@ mod tests {
         });
 
         let context = Arc::new(create_node_evaluation_context());
-        let res = timestamp_node.evaluate(Arc::clone(&context)).unwrap_sync().unwrap();
+        let res = timestamp_node.evaluate(Arc::clone(&context)).now_or_never().unwrap().unwrap();
 
         assert_eq!(res, NodeValue::Int64(context.unix_timestamp.0));
     }
@@ -708,7 +736,7 @@ mod tests {
             SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_micros(),
         )
         .unwrap();
-        let result = timestamp_node.evaluate(context).unwrap_sync();
+        let result = timestamp_node.evaluate(context).now_or_never().unwrap();
 
         let actual_timestamp = match_unwrap!(
             result,
@@ -726,7 +754,7 @@ mod tests {
         });
 
         let context = Arc::new(create_node_evaluation_context());
-        let res = timestamp_node.evaluate(Arc::clone(&context)).unwrap_sync().unwrap();
+        let res = timestamp_node.evaluate(Arc::clone(&context)).now_or_never().unwrap().unwrap();
 
         assert_eq!(res, NodeValue::Int64(context.monotonic_time_since_boot.0));
     }
@@ -740,7 +768,7 @@ mod tests {
         });
 
         let context = Arc::new(create_node_evaluation_context());
-        let res = timestamp_node.evaluate(Arc::clone(&context)).unwrap_sync().unwrap();
+        let res = timestamp_node.evaluate(Arc::clone(&context)).now_or_never().unwrap().unwrap();
 
         assert_eq!(res, NodeValue::Int64(context.monotonic_time_since_boot_or_resume.0));
     }
@@ -749,8 +777,8 @@ mod tests {
     #[tokio::test]
     async fn evaluate_asynchronous_provider_left_node_propagates_error() {
         let message_provider = Arc::new(MockMessageProvider::new());
-        message_provider.set_next_async_result(
-            async { Err(MessageProviderError::InvalidPublisherName) }.boxed(),
+        message_provider.set_next_result(
+            future::ready(Err(MessageProviderError::InvalidPublisherName)).boxed(),
         );
         let field_node = Arc::new(Node::FieldLeaf {
             publisher_name: String::default(),
@@ -765,7 +793,7 @@ mod tests {
         });
 
         let context = Arc::new(create_node_evaluation_context());
-        let err = combination_node.evaluate(context).unwrap_async().await.unwrap_err();
+        let err = combination_node.evaluate(context).await.unwrap_err();
 
         assert_matches!(
             &err,
@@ -778,8 +806,8 @@ mod tests {
     #[tokio::test]
     async fn evaluate_asynchronous_provider_right_node_propagates_error() {
         let message_provider = Arc::new(MockMessageProvider::new());
-        message_provider.set_next_async_result(
-            async { Err(MessageProviderError::InvalidPublisherName) }.boxed(),
+        message_provider.set_next_result(
+            future::ready(Err(MessageProviderError::InvalidPublisherName)).boxed(),
         );
         let field_node = Arc::new(Node::FieldLeaf {
             publisher_name: String::default(),
@@ -794,7 +822,7 @@ mod tests {
         });
 
         let context = Arc::new(create_node_evaluation_context());
-        let err = combination_node.evaluate(context).unwrap_async().await.unwrap_err();
+        let err = combination_node.evaluate(context).await.unwrap_err();
 
         assert_matches!(
             &err,
@@ -807,8 +835,8 @@ mod tests {
     #[tokio::test]
     async fn evaluate_asynchronous_provider_result_success() {
         let left_message_provider = Arc::new(MockMessageProvider::new());
-        left_message_provider.set_next_async_result(
-            async { Ok(Some(Arc::clone(&TEST_DYNAMIC_MESSAGE) as Arc<dyn DynamicMessage>)) }
+        left_message_provider.set_next_result(
+            future::ready(Ok(Some(Arc::clone(&TEST_DYNAMIC_MESSAGE) as Arc<dyn DynamicMessage>)))
                 .boxed(),
         );
         let left_field_node = Arc::new(Node::FieldLeaf {
@@ -817,8 +845,8 @@ mod tests {
             message_provider: left_message_provider,
         });
         let right_message_provider = Arc::new(MockMessageProvider::new());
-        right_message_provider.set_next_async_result(
-            async { Ok(Some(Arc::clone(&TEST_DYNAMIC_MESSAGE) as Arc<dyn DynamicMessage>)) }
+        right_message_provider.set_next_result(
+            future::ready(Ok(Some(Arc::clone(&TEST_DYNAMIC_MESSAGE) as Arc<dyn DynamicMessage>)))
                 .boxed(),
         );
         let right_field_node = Arc::new(Node::FieldLeaf {
@@ -833,7 +861,7 @@ mod tests {
         });
 
         let context = Arc::new(create_node_evaluation_context());
-        let res = combination_node.evaluate(context).unwrap_async().await.unwrap();
+        let res = combination_node.evaluate(context).await.unwrap();
 
         assert_eq!(&res, &NodeValue::Bool(true));
     }

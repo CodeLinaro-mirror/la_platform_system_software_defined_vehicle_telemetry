@@ -14,8 +14,8 @@
 
 use dashmap::{DashMap, mapref::entry::Entry as DashMapEntry};
 use futures::FutureExt;
+use futures::TryFutureExt;
 use futures::future::{self, BoxFuture};
-use sdv_telemetry_utils::operation_result::OperationResult;
 use std::sync::Arc;
 
 use crate::dynamic_message::DynamicMessage;
@@ -53,38 +53,36 @@ impl NodeEvaluationState {
         publisher_name: &str,
         message_factory: impl FnOnce(
             &str,
-        ) -> OperationResult<
+        ) -> BoxFuture<
             'static,
-            Option<Arc<dyn DynamicMessage>>,
-            MessageProviderError,
+            Result<Option<Arc<dyn DynamicMessage>>, MessageProviderError>,
         >,
-    ) -> OperationResult<'static, Option<Arc<dyn DynamicMessage>>, Arc<MessageProviderError>> {
+    ) -> BoxFuture<'static, Result<Option<Arc<dyn DynamicMessage>>, Arc<MessageProviderError>>>
+    {
         if let Some(msg) = self.context.get_message(publisher_name) {
-            return Ok(Some(Arc::clone(msg))).into();
+            return future::ready(Ok(Some(Arc::clone(msg)))).boxed();
         }
 
         match self.sync_message_cache.entry(publisher_name.to_owned()) {
-            DashMapEntry::Occupied(o) => Ok(o.get().as_ref().map(Arc::clone)).into(),
+            DashMapEntry::Occupied(o) => {
+                future::ready(Ok(o.get().as_ref().map(Arc::clone))).boxed()
+            }
             DashMapEntry::Vacant(v_sync) => {
                 match self.async_message_cache.entry(publisher_name.to_owned()) {
-                    DashMapEntry::Occupied(o) => {
-                        OperationResult::<'_, _, _>::Asynchronous(o.get().clone().boxed())
-                    }
+                    DashMapEntry::Occupied(o) => o.get().clone().boxed(),
                     DashMapEntry::Vacant(v_async) => {
-                        match message_factory(publisher_name).map_err(Arc::new) {
-                            OperationResult::<'_, _, _>::Synchronous(res) => {
-                                if let Ok(maybe_msg) = &res {
-                                    // Put message into synchronous message cache.
-                                    v_sync.insert(maybe_msg.to_owned());
-                                }
-                                OperationResult::<'_, _, _>::Synchronous(res)
+                        let mut message_future = message_factory(publisher_name).map_err(Arc::new);
+                        if let Some(res) = (&mut message_future).now_or_never() {
+                            if let Ok(maybe_msg) = &res {
+                                // Put message into synchronous message cache.
+                                v_sync.insert(maybe_msg.to_owned());
                             }
-                            OperationResult::<'_, _, _>::Asynchronous(future) => {
-                                let shared_future = future.shared();
-                                // Put message into async message cache.
-                                v_async.insert(shared_future.clone());
-                                OperationResult::<'_, _, _>::Asynchronous(shared_future.boxed())
-                            }
+                            future::ready(res).boxed()
+                        } else {
+                            let shared_future = message_future.boxed().shared();
+                            // Put message into async message cache.
+                            v_async.insert(shared_future.clone());
+                            shared_future.boxed()
                         }
                     }
                 }
@@ -101,6 +99,8 @@ mod tests {
     use sdv_telemetry_test_proto::test_message::TestMessage;
     use sdv_telemetry_test_utils::assert_matches;
     use std::future;
+    use tokio::time::Duration;
+    use tokio::time::sleep;
 
     use crate::mock::MockDynamicMessage;
 
@@ -119,7 +119,7 @@ mod tests {
 
         let result =
             state.get_or_add(KNOWN_PUBLISHER_NAME, |_| panic!("Should not call message factory"));
-        let res_msg = result.unwrap_sync().unwrap().unwrap();
+        let res_msg = result.now_or_never().unwrap().unwrap().unwrap();
 
         assert!(Arc::ptr_eq(&res_msg, &msg), "Unexpected message: {res_msg:?}");
     }
@@ -134,7 +134,7 @@ mod tests {
 
         let result =
             state.get_or_add(KNOWN_PUBLISHER_NAME, |_| panic!("Should not call message factory"));
-        let res_msg = result.unwrap_sync().unwrap().unwrap();
+        let res_msg = result.now_or_never().unwrap().unwrap().unwrap();
 
         assert!(Arc::ptr_eq(&res_msg, &msg), "Unexpected message: {res_msg:?}");
     }
@@ -146,8 +146,10 @@ mod tests {
         let context = Arc::new(NodeEvaluationContext::new(None));
         let state = NodeEvaluationState::new(Arc::clone(&context));
 
-        let result = state.get_or_add(KNOWN_PUBLISHER_NAME, |_| Ok(Some(Arc::clone(&msg))).into());
-        let res_msg = result.unwrap_sync().unwrap().unwrap();
+        let result = state.get_or_add(KNOWN_PUBLISHER_NAME, |_| {
+            future::ready(Ok(Some(Arc::clone(&msg)))).boxed()
+        });
+        let res_msg = result.now_or_never().unwrap().unwrap().unwrap();
         let cached_value = state.sync_message_cache.get(KNOWN_PUBLISHER_NAME).unwrap();
 
         assert!(Arc::ptr_eq(&res_msg, &msg), "Unexpected message: {res_msg:?}");
@@ -164,9 +166,9 @@ mod tests {
         let state = NodeEvaluationState::new(Arc::clone(&context));
 
         let result = state.get_or_add(KNOWN_PUBLISHER_NAME, |_| {
-            Err(MessageProviderError::InvalidPublisherName).into()
+            future::ready(Err(MessageProviderError::InvalidPublisherName)).boxed()
         });
-        let err = result.unwrap_sync().unwrap_err();
+        let err = result.now_or_never().unwrap().unwrap_err();
 
         assert_matches!(err.as_ref(), MessageProviderError::InvalidPublisherName);
         assert!(state.sync_message_cache.get(KNOWN_PUBLISHER_NAME).is_none());
@@ -185,7 +187,7 @@ mod tests {
 
         let result =
             state.get_or_add(KNOWN_PUBLISHER_NAME, |_| panic!("Should not call message factory"));
-        let res_msg = result.unwrap_async().await.unwrap().unwrap();
+        let res_msg = result.await.unwrap().unwrap();
 
         assert!(Arc::ptr_eq(&res_msg, &msg), "Unexpected message: {res_msg:?}");
     }
@@ -200,9 +202,13 @@ mod tests {
 
         let msg_clone = Arc::clone(&msg);
         let result = state.get_or_add(KNOWN_PUBLISHER_NAME, |_| {
-            future::ready(Ok(Some(msg_clone))).boxed().into()
+            async move {
+                sleep(Duration::from_millis(50)).await;
+                Ok(Some(msg_clone))
+            }
+            .boxed()
         });
-        let res_msg = result.unwrap_async().await.unwrap().unwrap();
+        let res_msg = result.await.unwrap().unwrap();
         let cached_future = state.async_message_cache.get(KNOWN_PUBLISHER_NAME).unwrap();
         let cached_msg = cached_future.value().clone().await.unwrap().unwrap();
 
@@ -218,9 +224,12 @@ mod tests {
 
         let err = state
             .get_or_add(KNOWN_PUBLISHER_NAME, |_| {
-                future::ready(Err(MessageProviderError::InvalidPublisherName)).boxed().into()
+                async move {
+                    sleep(Duration::from_millis(50)).await;
+                    Err(MessageProviderError::InvalidPublisherName)
+                }
+                .boxed()
             })
-            .unwrap_async()
             .await
             .unwrap_err();
         let cached_err =
@@ -235,8 +244,8 @@ mod tests {
         let context = Arc::new(NodeEvaluationContext::new(None));
         let state = NodeEvaluationState::new(context);
 
-        let result = state.get_or_add(KNOWN_PUBLISHER_NAME, |_| Ok(None).into());
-        let res = result.unwrap_sync().unwrap();
+        let result = state.get_or_add(KNOWN_PUBLISHER_NAME, |_| future::ready(Ok(None)).boxed());
+        let res = result.now_or_never().unwrap().unwrap();
 
         assert!(res.is_none());
     }

@@ -90,7 +90,6 @@ impl MessageBuilder for MessageBuilderImpl {
                 let field_name = field_name.to_owned();
                 node.evaluate_with_state(Arc::clone(&node_evaluation_state))
                     .map(move |res| (field_name, res.map(|(value, _state)| value)))
-                    .into_future()
             })
             .collect::<FuturesUnordered<_>>()
             .collect::<HashMap<_, _>>()
@@ -568,7 +567,7 @@ mod tests {
     async fn build_from_asynchronous_result_propagates_error() {
         // Setup a field node that always returns an error.
         let message_provider = Arc::new(MockMessageProvider::new());
-        message_provider.set_next_async_result(
+        message_provider.set_next_result(
             future::ready(Err(MessageProviderError::InvalidPublisherName)).boxed(),
         );
         let field_node = Arc::new(Node::FieldLeaf {
@@ -604,7 +603,7 @@ mod tests {
 
         // Setup a field node that returns the value of the test message int field.
         let message_provider = Arc::new(MockMessageProvider::new());
-        message_provider.set_next_async_result(
+        message_provider.set_next_result(
             future::ready(Ok(Some(Arc::new(ProtobufDynamicMessage::new(Arc::new(
                 TEST_MESSAGE.clone(),
             ))) as Arc<dyn DynamicMessage>)))
@@ -642,9 +641,12 @@ mod tests {
             TestMessage { int_field: 80, float_field: 100.0, ..Default::default() };
 
         let message_provider = Arc::new(MockMessageProvider::new());
-        message_provider.set_next_sync_result(Ok(Some(Arc::new(ProtobufDynamicMessage::new(
-            Arc::new(TEST_MESSAGE.clone()),
-        )) as Arc<dyn DynamicMessage>)));
+        message_provider.set_next_result(
+            future::ready(Ok(Some(Arc::new(ProtobufDynamicMessage::new(Arc::new(
+                TEST_MESSAGE.clone(),
+            ))) as Arc<dyn DynamicMessage>)))
+            .boxed(),
+        );
         let field_node1 = Arc::new(Node::FieldLeaf {
             publisher_name: PUBLISHER_NAME.to_owned(),
             fields: vec![INT_FIELD_NAME.to_owned()],

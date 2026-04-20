@@ -11,6 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+use futures::future::BoxFuture;
 use protobuf::reflect::MessageDescriptor;
 use sdv_telemetry_proto_rust::expression::{
     FunctionLeafNode as FunctionLeafNodeProto, Node as NodeProto,
@@ -18,7 +19,6 @@ use sdv_telemetry_proto_rust::expression::{
     get_current_timestamp_function::TimeSource as TimeSourceProto,
     node::Node_type as NodeTypeProto,
 };
-use sdv_telemetry_utils::operation_result::OperationResult;
 use std::marker::{Send, Sync};
 use std::sync::Arc;
 
@@ -78,7 +78,7 @@ pub trait MessageProvider: Send + Sync {
     fn get_message(
         &self,
         publisher_name: &str,
-    ) -> OperationResult<'static, Option<Arc<dyn DynamicMessage>>, MessageProviderError>;
+    ) -> BoxFuture<'static, Result<Option<Arc<dyn DynamicMessage>>, MessageProviderError>>;
 }
 
 /// Provides descriptors for published message types.

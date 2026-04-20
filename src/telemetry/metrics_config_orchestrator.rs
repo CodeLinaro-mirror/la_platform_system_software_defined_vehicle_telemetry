@@ -1138,6 +1138,7 @@ impl MetricsConfigOrchestratorImpl {
 mod tests {
     use super::*;
 
+    use futures::FutureExt;
     use googletest::assert_that;
     use googletest::matchers::{eq, err, len, pat, unordered_elements_are};
     use parking_lot::Mutex;
@@ -2418,7 +2419,8 @@ mod tests {
             assert_eq!(message_providers.len(), 1);
             let message = message_providers[0]
                 .get_message(SERVICE_PUBLISHER_NAME)
-                .unwrap_sync()
+                .now_or_never()
+                .unwrap()
                 .unwrap()
                 .unwrap()
                 .to_protobuf()
@@ -2426,7 +2428,8 @@ mod tests {
             assert_that!(message, msg_dyn_eq(value1.as_ref(), &ReflectEqMode::default()));
             let message = message_providers[0]
                 .get_message(AGGREGATION_PUBLISHER_NAME)
-                .unwrap_sync()
+                .now_or_never()
+                .unwrap()
                 .unwrap()
                 .unwrap()
                 .to_protobuf()

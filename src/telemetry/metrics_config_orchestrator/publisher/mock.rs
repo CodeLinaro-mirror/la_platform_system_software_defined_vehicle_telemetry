@@ -15,12 +15,14 @@
  */
 
 use async_trait::async_trait;
+use futures::FutureExt;
+use futures::future;
+use futures::future::BoxFuture;
 use parking_lot::Mutex;
 use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::dynamic_message::DynamicMessage;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
 use sdv_telemetry_service_publisher_accessor::ServicePublisherAccessorError;
-use sdv_telemetry_utils::operation_result::OperationResult;
 use std::{collections::HashSet, sync::Arc};
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -57,13 +59,13 @@ impl Publisher for MockPublisher {
 
     fn get_latest_message(
         self: Arc<Self>,
-    ) -> OperationResult<'static, Option<Arc<dyn DynamicMessage>>, ServicePublisherAccessorError>
+    ) -> BoxFuture<'static, Result<Option<Arc<dyn DynamicMessage>>, ServicePublisherAccessorError>>
     {
         if let Some(err) = self.latest_message_error.lock().take() {
-            return Err(err).into();
+            return future::ready(Err(err)).boxed();
         }
 
-        Ok(self.latest_message.clone()).into()
+        future::ready(Ok(self.latest_message.clone())).boxed()
     }
 
     fn as_aggregation_publisher(&self) -> Option<&super::aggregation::AggregationPublisher> {
