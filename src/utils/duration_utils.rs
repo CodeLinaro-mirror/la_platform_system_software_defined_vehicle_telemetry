@@ -16,21 +16,18 @@
 //! type.
 
 use protobuf::well_known_types::duration::Duration as DurationProto;
+use std::num::TryFromIntError;
 use std::time::Duration;
 
 /// Tries to convert a protobuf `DurationProto` to a Rust `Duration`. Only positive durations are
 /// supported.
-pub fn try_into_duration(
-    duration_proto: &DurationProto,
-) -> Result<Duration, std::num::TryFromIntError> {
+pub fn try_into_duration(duration_proto: &DurationProto) -> Result<Duration, TryFromIntError> {
     Ok(Duration::new(duration_proto.seconds.try_into()?, duration_proto.nanos.try_into()?))
 }
 
 /// Tries to convert a Rust `Duration` to a protobuf `DurationProto`. May fail if the duration is
 /// too large.
-pub fn try_into_proto_duration(
-    duration: &Duration,
-) -> Result<DurationProto, std::num::TryFromIntError> {
+pub fn try_into_proto_duration(duration: &Duration) -> Result<DurationProto, TryFromIntError> {
     Ok(DurationProto {
         seconds: duration.as_secs().try_into()?,
         nanos: duration.subsec_nanos().try_into()?,
@@ -42,6 +39,9 @@ pub fn try_into_proto_duration(
 mod tests {
     use super::*;
 
+    use googletest::assert_that;
+    use googletest::matchers::err;
+    use googletest::matchers::pat;
     use sdv_telemetry_test_utils::parameterized_test;
 
     #[test]
@@ -101,6 +101,6 @@ mod tests {
 
         let result = try_into_proto_duration(&duration);
 
-        assert!(result.is_err());
+        assert_that!(result, err(pat!(TryFromIntError { .. })));
     }
 }

@@ -609,7 +609,7 @@ mod tests {
     use futures::future::{self, BoxFuture, FutureExt};
     use google_sdv_telemetry::aidl::google::sdv::telemetry::status::TelemetryServiceStatus::TelemetryServiceStatus;
     use googletest::assert_that;
-    use googletest::matchers::{container_eq, empty, eq, err, pat};
+    use googletest::matchers::{anything, container_eq, empty, eq, err, ok, pat};
     use protobuf::Message;
     use rand::seq::SliceRandom;
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
@@ -1138,7 +1138,7 @@ mod tests {
         let serialized_config = create_serialized_config(&UUID.to_string());
 
         let res = test_environment.manager.add_metrics_config(&serialized_config).await;
-        assert!(res.is_ok());
+        assert_that!(res, ok(anything()));
         assert!(file_path.is_file());
         assert_eq!(1, test_environment.get_num_validate_config_calls());
     }
@@ -1165,7 +1165,7 @@ mod tests {
         let err =
             test_environment.manager.add_metrics_config(&serialized_config).await.unwrap_err();
 
-        assert!(res.is_ok());
+        assert_that!(res, ok(anything()));
         assert!(file_path.is_file());
         assert_matches!(&err, MetricsConfigManagerError::DuplicateMetricsConfigUuid { .. });
         assert_eq!(2, test_environment.get_num_validate_config_calls());
@@ -1302,7 +1302,7 @@ mod tests {
         assert_eq!(1, test_environment.get_num_validate_config_calls());
 
         let res = test_environment.manager.activate_metrics_config(&UUID.to_string()).await;
-        assert!(res.is_ok());
+        assert_that!(res, ok(()));
         assert!(new_file_path.is_file());
         assert_eq!(1, test_environment.get_num_initialize_config_calls());
     }
@@ -1390,7 +1390,7 @@ mod tests {
         assert_eq!(1, test_environment.get_num_initialize_config_calls());
 
         let res = test_environment.manager.deactivate_metrics_config(&UUID.to_string()).await;
-        assert!(res.is_ok());
+        assert_that!(res, ok(()));
         assert!(old_file_path.is_file());
         assert_eq!(1, test_environment.get_num_finish_config_calls());
     }
@@ -1464,7 +1464,7 @@ mod tests {
 
         let res = test_environment.manager.remove_metrics_config(&UUID.to_string()).await;
         assert_eq!(1, test_environment.get_num_finish_config_calls());
-        assert!(res.is_ok());
+        assert_that!(res, ok(()));
         assert!(!old_file_path.is_file());
         assert!(!new_file_path.is_file());
     }
@@ -1576,7 +1576,7 @@ mod tests {
 
         // Remove all configs
         let res = test_environment.manager.remove_all_metrics_configs().await;
-        assert!(res.is_ok());
+        assert_that!(res, ok(()));
         assert_eq!(active_dir_path.read_dir().unwrap().count(), 0); // check if directory is empty
         assert_eq!(inactive_dir_path.read_dir().unwrap().count(), 0); // check if directory is empty
         assert_eq!(2, test_environment.get_num_finish_config_calls());

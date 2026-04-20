@@ -129,6 +129,8 @@ mod tests {
         IConfigurablePublisherSubscription,
         BnConfigurablePublisherSubscription,
     };
+    use googletest::assert_that;
+    use googletest::matchers::ok;
     use protobuf::descriptor::FileDescriptorSet;
     use protobuf::{Message, MessageFull};
     use protobuf::well_known_types::wrappers::Int64Value;
@@ -222,9 +224,9 @@ mod tests {
         let binder_publisher =
             BnConfigurablePublisher::new_binder(configurable_publisher, BinderFeatures::default());
 
-        let res = service.registerPublisher(&publisher_info, &binder_publisher);
+        let result = service.registerPublisher(&publisher_info, &binder_publisher);
 
-        assert!(res.is_ok());
+        assert_that!(result, ok(()));
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -255,7 +257,7 @@ mod tests {
             BnConfigurablePublisher::new_binder(configurable_publisher, BinderFeatures::default());
 
         let result = service.registerPublisher(&publisher_info, &binder_publisher);
-        assert!(result.is_ok());
+        assert_that!(result, ok(()));
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -386,10 +388,10 @@ mod tests {
         let binder_publisher =
             BnConfigurablePublisher::new_binder(configurable_publisher, BinderFeatures::default());
 
-        let res = service.registerPublisher(&publisher_info, &binder_publisher);
+        let result = service.registerPublisher(&publisher_info, &binder_publisher);
         let err_binder = service.registerPublisher(&publisher_info, &binder_publisher).unwrap_err();
 
-        assert!(res.is_ok());
+        assert_that!(result, ok(()));
         assert_eq!(
             err_binder.service_specific_error(),
             StatusCodes::REGISTER_PUBLISHER_FAILED_SERVICE_ALREADY_REGISTERED.0,
@@ -418,11 +420,11 @@ mod tests {
         let binder_publisher =
             BnConfigurablePublisher::new_binder(configurable_publisher, BinderFeatures::default());
 
-        let res1 = service.registerPublisher(&publisher_info, &binder_publisher);
-        let res2 = service.unregisterPublisher(SERVICE_NAME3);
+        let result1 = service.registerPublisher(&publisher_info, &binder_publisher);
+        let result2 = service.unregisterPublisher(SERVICE_NAME3);
 
-        assert!(res1.is_ok());
-        assert!(res2.is_ok());
+        assert_that!(result1, ok(()));
+        assert_that!(result2, ok(()));
     }
 
     #[sdv_telemetry_test_utils::timeout]

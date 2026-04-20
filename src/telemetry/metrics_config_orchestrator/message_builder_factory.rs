@@ -242,6 +242,8 @@ pub(crate) mod mock;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use googletest::assert_that;
+    use googletest::matchers::ok;
 
     use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::{
         field_assignment::NoAggregation, FieldAssignment,
@@ -288,7 +290,7 @@ mod tests {
             vec![create_field_assignment_proto(INT_FIELD_NAME)],
         );
 
-        assert!(factory.validate(&proto_message_builder, &context).is_ok());
+        assert_that!(factory.validate(&proto_message_builder, &context), ok(()));
     }
 
     #[test]
@@ -301,7 +303,7 @@ mod tests {
             vec![create_field_assignment_proto(INT_FIELD_NAME)],
         );
 
-        assert!(factory.validate(&proto_message_builder, &context).is_ok());
+        assert_that!(factory.validate(&proto_message_builder, &context), ok(()));
     }
 
     #[test]
