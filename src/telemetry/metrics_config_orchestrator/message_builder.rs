@@ -15,6 +15,10 @@
 mod value_aggregator;
 pub(super) mod value_aggregator_factory;
 
+use futures::future::BoxFuture;
+use futures::stream::FuturesUnordered;
+use futures::FutureExt;
+use futures::StreamExt;
 use log::trace;
 use parking_lot::Mutex;
 use protobuf::reflect::MessageDescriptor;
@@ -24,7 +28,6 @@ use sdv_telemetry_expr::{
     node_value::NodeValue,
 };
 use sdv_telemetry_utils::collection_extension::HashMapExtension;
-use sdv_telemetry_utils::value_holder::ValueHolder;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -38,7 +41,7 @@ pub(crate) trait MessageBuilder: Send + Sync {
     fn build(
         self: Arc<Self>,
         context: &Arc<NodeEvaluationContext>,
-    ) -> ValueHolder<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)>;
+    ) -> BoxFuture<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)>;
 
     // Builds a protobuf message with default values provided by value aggregators.
     fn build_default(&self) -> Box<dyn DynamicMessage>;
@@ -78,43 +81,47 @@ impl MessageBuilder for MessageBuilderImpl {
     fn build(
         self: Arc<Self>,
         context: &Arc<NodeEvaluationContext>,
-    ) -> ValueHolder<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)> {
+    ) -> BoxFuture<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)> {
         let node_evaluation_state = Arc::new(NodeEvaluationState::new(Arc::clone(context)));
-        let eval_results = self.value_providers.iter().map(|(field_name, node)| {
-            let name_clone = field_name.to_owned();
-            node.evaluate_with_state(Arc::clone(&node_evaluation_state))
-                .map(move |res| (name_clone, res.map(|(value, _state)| value)))
-        });
         let self_clone = Arc::clone(&self);
-        ValueHolder::collect_unordered(eval_results).map(move |eval_results| {
-            let mut eval_results = eval_results.into_iter().collect::<HashMap<_, _>>();
+        self.value_providers
+            .iter()
+            .map(|(field_name, node)| {
+                let field_name = field_name.to_owned();
+                node.evaluate_with_state(Arc::clone(&node_evaluation_state))
+                    .map(move |res| (field_name, res.map(|(value, _state)| value)))
+                    .into_future()
+            })
+            .collect::<FuturesUnordered<_>>()
+            .collect::<HashMap<_, _>>()
+            .map(move |mut eval_results| {
+                let mut message_values = HashMap::new();
+                let mut builder_errors = vec![];
 
-            let mut message_values = HashMap::new();
-            let mut builder_errors = vec![];
-
-            let mut field_assignments = self_clone.field_assignments.lock();
-            for (field_name, field_aggregator) in &mut *field_assignments {
-                if let Err(err) = self.build_field(
-                    field_name,
-                    field_aggregator,
-                    &mut eval_results,
-                    &mut message_values,
-                ) {
-                    builder_errors.push(err);
+                let mut field_assignments = self_clone.field_assignments.lock();
+                for (field_name, field_aggregator) in &mut *field_assignments {
+                    if let Err(err) = self.build_field(
+                        field_name,
+                        field_aggregator,
+                        &mut eval_results,
+                        &mut message_values,
+                    ) {
+                        builder_errors.push(err);
+                    }
                 }
-            }
 
-            if field_assignments.is_empty() || field_assignments.len() != builder_errors.len() {
-                let dynamic_message = NodeValueDynamicMessage::new(
-                    self_clone.message_descriptor.clone(),
-                    message_values,
-                );
-                (Some(Box::new(dynamic_message) as Box<dyn DynamicMessage>), builder_errors)
-            } else {
-                // Don't return the message if all field assignments failed
-                (None, builder_errors)
-            }
-        })
+                if field_assignments.is_empty() || field_assignments.len() != builder_errors.len() {
+                    let dynamic_message = NodeValueDynamicMessage::new(
+                        self_clone.message_descriptor.clone(),
+                        message_values,
+                    );
+                    (Some(Box::new(dynamic_message) as Box<dyn DynamicMessage>), builder_errors)
+                } else {
+                    // Don't return the message if all field assignments failed
+                    (None, builder_errors)
+                }
+            })
+            .boxed()
     }
 
     fn build_default(&self) -> Box<dyn DynamicMessage> {
@@ -275,7 +282,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert!(errors.is_empty());
         assert_that!(
@@ -303,7 +310,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert!(errors.is_empty());
         assert_that!(
@@ -339,7 +346,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert!(errors.is_empty());
         assert_that!(
@@ -374,7 +381,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert!(errors.is_empty());
         assert_that!(
@@ -406,7 +413,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert!(errors.is_empty());
         // verify the newly-built message does set the fields to the expected values
@@ -433,7 +440,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert!(errors.is_empty());
         assert_that!(
@@ -456,7 +463,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert!(errors.is_empty());
         assert_that!(
@@ -482,7 +489,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert!(errors.is_empty());
         assert_that!(
@@ -515,7 +522,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert_that!(
             message.unwrap().to_protobuf().unwrap(),
@@ -547,7 +554,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert!(message.is_none());
         assert_eq!(errors.len(), 1);
@@ -581,8 +588,7 @@ mod tests {
             vec![(INT_FIELD_NAME.to_owned(), field_node)],
         ));
 
-        let (message, errors) =
-            builder.build(&Arc::new(NodeEvaluationContext::new(None))).unwrap_async().await;
+        let (message, errors) = builder.build(&Arc::new(NodeEvaluationContext::new(None))).await;
 
         assert!(message.is_none());
         assert_eq!(errors.len(), 1);
@@ -621,8 +627,7 @@ mod tests {
             vec![(INT_FIELD_NAME.to_owned(), field_node)],
         ));
 
-        let (message, errors) =
-            builder.build(&Arc::new(NodeEvaluationContext::new(None))).unwrap_async().await;
+        let (message, errors) = builder.build(&Arc::new(NodeEvaluationContext::new(None))).await;
 
         assert!(errors.is_empty());
         assert_that!(
@@ -671,7 +676,7 @@ mod tests {
         ));
 
         let (message, errors) =
-            builder.build(&Arc::new(NodeEvaluationContext::new(None))).unwrap_sync();
+            builder.build(&Arc::new(NodeEvaluationContext::new(None))).now_or_never().unwrap();
 
         assert!(errors.is_empty());
         assert_that!(

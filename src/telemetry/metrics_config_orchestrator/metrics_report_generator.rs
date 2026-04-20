@@ -13,6 +13,7 @@
 // limitations under the License.
 
 use async_trait::async_trait;
+use futures::future::BoxFuture;
 use log::debug;
 use protobuf::well_known_types::{any::Any, timestamp::Timestamp};
 use sdv_telemetry_expr::dynamic_message::DynamicMessage;
@@ -21,7 +22,6 @@ use sdv_telemetry_proto_rust::metrics_configuration::{
     metrics_report::ReportReason, MetricsReport, MetricsReportConfig,
 };
 use sdv_telemetry_utils::countdown_latch::{Level, MultiLevelCountdownLatch};
-use sdv_telemetry_utils::value_holder::ValueHolder;
 use std::fmt::Display;
 use std::marker::{Send, Sync};
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -162,14 +162,14 @@ impl MetricsReportGeneratorImpl {
 
     async fn generate_report(
         &self,
-        build_result: ValueHolder<
+        build_result: BoxFuture<
             'static,
             (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>),
         >,
         report_reason: ReportReason,
         trigger_name: Option<&str>,
     ) {
-        let (build_result, builder_errors) = build_result.into_future().await;
+        let (build_result, builder_errors) = build_result.await;
 
         let error_ids = builder_errors
             .into_iter()
@@ -488,14 +488,14 @@ mod test {
 
         let message_builder = MockMessageBuilder::new();
         message_builder.set_result_callback(|context| {
-            (
+            future::ready((
                 Some(Box::new(ProtobufDynamicMessage::new(Arc::new(TestMessage {
                     repeated_i64s: vec![i64::try_from(context.root_id()).unwrap()],
                     ..Default::default()
                 }))) as Box<dyn DynamicMessage>),
                 vec![],
-            )
-                .into()
+            ))
+            .boxed()
         });
         let mut generator = create_generator(Arc::new(message_builder), false);
         let (tx, rx) = oneshot_callback();

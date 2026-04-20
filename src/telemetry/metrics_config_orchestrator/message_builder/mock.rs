@@ -14,7 +14,9 @@
 
 use super::*;
 
+use futures::future;
 use futures::future::BoxFuture;
+use futures::FutureExt;
 use parking_lot::Mutex;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
 use sdv_telemetry_test_proto::test_message::TestMessage;
@@ -37,7 +39,7 @@ pub(crate) struct MockMessageBuilder {
             Box<
                 dyn Fn(
                         &Arc<NodeEvaluationContext>,
-                    ) -> ValueHolder<
+                    ) -> BoxFuture<
                         'static,
                         (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>),
                     > + Send
@@ -51,26 +53,27 @@ impl MessageBuilder for MockMessageBuilder {
     fn build(
         self: Arc<Self>,
         context: &Arc<NodeEvaluationContext>,
-    ) -> ValueHolder<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)> {
+    ) -> BoxFuture<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)> {
         self.num_build_calls.fetch_add(1, Ordering::AcqRel);
 
         if let Some(error) = self.next_error.lock().take() {
-            return (None, vec![error]).into();
+            return future::ready((None, vec![error])).boxed();
         }
 
         match self.next_async_result.lock().take() {
-            Some(async_result) => async_result.into(),
+            Some(async_result) => async_result,
             _ => {
                 if let Some(result_callback) = self.result_callback.lock().as_ref() {
                     result_callback(context)
                 } else {
-                    ValueHolder::Synchronous((
+                    future::ready((
                         Some(Box::new(ProtobufDynamicMessage::new(Arc::new(TestMessage {
                             int_field: 1,
                             ..Default::default()
-                        })))),
+                        }))) as Box<dyn DynamicMessage>),
                         vec![],
                     ))
+                    .boxed()
                 }
             }
         }
@@ -126,7 +129,7 @@ impl MockMessageBuilder {
         callback: impl Fn(
                 &Arc<NodeEvaluationContext>,
             )
-                -> ValueHolder<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)>
+                -> BoxFuture<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)>
             + Send
             + Sync
             + 'static,

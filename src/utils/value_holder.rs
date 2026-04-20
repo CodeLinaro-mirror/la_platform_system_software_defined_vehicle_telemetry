@@ -14,8 +14,7 @@
 
 //! Defines value holder that can be either immediately available, or when a future is resolved.
 
-use futures::stream::{self, FuturesUnordered};
-use futures::{future::BoxFuture, FutureExt, StreamExt};
+use futures::{future::BoxFuture, FutureExt};
 use std::future;
 
 /// Holder of a value that can be either immediately available, or when a future is resolved.
@@ -28,32 +27,6 @@ pub enum ValueHolder<'a, T> {
 }
 
 impl<'a, T: 'a> ValueHolder<'a, T> {
-    /// Collects results of all operations into a single unordered list.
-    pub fn collect_unordered<I>(holders_iterator: I) -> ValueHolder<'a, Vec<T>>
-    where
-        I: IntoIterator<Item = ValueHolder<'a, T>>,
-        T: Send,
-    {
-        let async_results = FuturesUnordered::new();
-        let mut sync_results = Vec::new();
-        for holder in holders_iterator {
-            match holder {
-                ValueHolder::Synchronous(result) => sync_results.push(result),
-                ValueHolder::Asynchronous(future) => async_results.push(future),
-            }
-        }
-
-        if async_results.is_empty() {
-            // Return as a synchronous value if all results are available synchronously.
-            ValueHolder::Synchronous(sync_results)
-        } else {
-            // Create a stream and collect it into a single future that returns a vector of results.
-            ValueHolder::Asynchronous(
-                stream::iter(sync_results).chain(async_results).collect().boxed(),
-            )
-        }
-    }
-
     /// Map value in the holder.
     pub fn map<U>(self, op: impl FnOnce(T) -> U + Send + 'a) -> ValueHolder<'a, U> {
         match self {
@@ -125,30 +98,6 @@ mod test {
     use super::*;
 
     use std::future;
-
-    #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
-    async fn collect_unordered_async_success() {
-        let res = ValueHolder::collect_unordered(vec![
-            ValueHolder::Synchronous(1),
-            ValueHolder::Asynchronous(future::ready(2).boxed()),
-        ])
-        .unwrap_async()
-        .await;
-
-        assert_eq!(res, vec![1, 2]);
-    }
-
-    #[test]
-    fn collect_unordered_all_sync_success() {
-        let res = ValueHolder::collect_unordered(vec![
-            ValueHolder::Synchronous(1),
-            ValueHolder::Synchronous(2),
-        ])
-        .unwrap_sync();
-
-        assert_eq!(res, vec![1, 2]);
-    }
 
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]

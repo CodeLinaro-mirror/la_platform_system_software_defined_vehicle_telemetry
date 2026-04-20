@@ -15,7 +15,7 @@
 use dashmap::{mapref::entry::Entry as DashMapEntry, DashMap};
 use futures::future::{self, BoxFuture};
 use futures::FutureExt;
-use sdv_telemetry_utils::{operation_result::OperationResult, value_holder::ValueHolder};
+use sdv_telemetry_utils::operation_result::OperationResult;
 use std::sync::Arc;
 
 use crate::dynamic_message::DynamicMessage;
@@ -67,21 +67,23 @@ impl NodeEvaluationState {
             DashMapEntry::Occupied(o) => Ok(o.get().as_ref().map(Arc::clone)).into(),
             DashMapEntry::Vacant(v_sync) => {
                 match self.async_message_cache.entry(publisher_name.to_owned()) {
-                    DashMapEntry::Occupied(o) => ValueHolder::Asynchronous(o.get().clone().boxed()),
+                    DashMapEntry::Occupied(o) => {
+                        OperationResult::<'_, _, _>::Asynchronous(o.get().clone().boxed())
+                    }
                     DashMapEntry::Vacant(v_async) => {
                         match message_factory(publisher_name).map_err(Arc::new) {
-                            ValueHolder::Synchronous(res) => {
+                            OperationResult::<'_, _, _>::Synchronous(res) => {
                                 if let Ok(maybe_msg) = &res {
                                     // Put message into synchronous message cache.
                                     v_sync.insert(maybe_msg.to_owned());
                                 }
-                                ValueHolder::Synchronous(res)
+                                OperationResult::<'_, _, _>::Synchronous(res)
                             }
-                            ValueHolder::Asynchronous(future) => {
+                            OperationResult::<'_, _, _>::Asynchronous(future) => {
                                 let shared_future = future.shared();
                                 // Put message into async message cache.
                                 v_async.insert(shared_future.clone());
-                                ValueHolder::Asynchronous(shared_future.boxed())
+                                OperationResult::<'_, _, _>::Asynchronous(shared_future.boxed())
                             }
                         }
                     }
