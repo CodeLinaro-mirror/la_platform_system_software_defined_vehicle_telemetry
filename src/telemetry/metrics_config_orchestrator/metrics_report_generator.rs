@@ -263,12 +263,12 @@ mod test {
         TelemetryServiceStatus::TelemetryServiceStatus,
         TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes,
     };
-    use lazy_static::lazy_static;
     use sdv_telemetry_expr::node_error::NodeEvaluationError;
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
     use sdv_telemetry_test_proto::test_message::TestMessage;
     use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::oneshot_callback;
+    use std::sync::LazyLock;
     use std::{future, sync::atomic::AtomicU32, thread, time::Duration};
     use tokio::sync::mpsc;
 
@@ -281,10 +281,8 @@ mod test {
     };
     use crate::StatusReporterImpl;
 
-    lazy_static! {
-        static ref CONFIG_UUID: MetricsConfigUuid =
-            "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap();
-    }
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
 
     const CONFIG_VERSION: u32 = 42;
     const REPORT_CONFIG_NAME: &str = "name";

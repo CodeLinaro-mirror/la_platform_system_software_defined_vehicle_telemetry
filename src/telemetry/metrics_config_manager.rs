@@ -610,7 +610,6 @@ mod tests {
     use google_sdv_telemetry::aidl::google::sdv::telemetry::status::TelemetryServiceStatus::TelemetryServiceStatus;
     use googletest::assert_that;
     use googletest::matchers::{container_eq, empty, eq, err, pat};
-    use lazy_static::lazy_static;
     use protobuf::Message;
     use rand::seq::SliceRandom;
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
@@ -620,6 +619,7 @@ mod tests {
     use std::fs::{create_dir, create_dir_all, File};
     use std::io::Write;
     use std::path::Path;
+    use std::sync::LazyLock;
     use tempfile::Builder;
 
     use crate::mock_service_publisher_accessor::MockServicePublisherAccessor;
@@ -629,12 +629,10 @@ mod tests {
     static INACTIVE_CONFIGS_DATA_DIR: &str = "telemetry/inactive_configs";
     const MAX_PERSISTENT_CONFIGURATION_SIZE_MB: usize = 10 * 1024 * 1024; // 10Mbs
 
-    lazy_static! {
-        static ref UUID: MetricsConfigUuid =
-            "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap();
-        static ref UUID2: MetricsConfigUuid =
-            "f47ac10b-58cc-4372-a567-0e02b2c3d479".parse().unwrap();
-    }
+    static UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
+    static UUID2: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "f47ac10b-58cc-4372-a567-0e02b2c3d479".parse().unwrap());
     const INVALID_UUID: &str = "../01bf0754-df95-46bb-bb35-522b6af66600";
 
     struct MockMetricsConfigOrchestratorFactory {

@@ -617,7 +617,6 @@ mod tests {
         anything, contains_substring, eq, err, ok, pat, result_of_ref, some,
     };
     use googletest::{assert_that, expect_that};
-    use lazy_static::lazy_static;
     use protobuf::MessageField;
     use sdv_telemetry_expr::node_value::NodeValue;
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
@@ -633,6 +632,7 @@ mod tests {
     use sdv_telemetry_utils::countdown_latch::MultiLevelCountdownLatch;
     use sdv_telemetry_utils::duration_utils::try_into_proto_duration;
     use std::collections::HashMap;
+    use std::sync::LazyLock;
     use std::sync::OnceLock;
     use std::time::Duration;
 
@@ -645,10 +645,8 @@ mod tests {
     };
     use crate::StatusReporterImpl;
 
-    lazy_static! {
-        static ref CONFIG_UUID: MetricsConfigUuid =
-            "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap();
-    }
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
 
     const INTERVAL: Duration = Duration::from_secs(u32::MAX as u64);
     const NODE_INDEX: u32 = 42;

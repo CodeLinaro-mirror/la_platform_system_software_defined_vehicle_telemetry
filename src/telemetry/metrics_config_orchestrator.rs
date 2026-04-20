@@ -1134,7 +1134,6 @@ mod tests {
 
     use googletest::assert_that;
     use googletest::matchers::{eq, err, len, pat, unordered_elements_are};
-    use lazy_static::lazy_static;
     use parking_lot::Mutex;
     use protobuf::descriptor::{
         field_descriptor_proto, DescriptorProto, FieldDescriptorProto, FileDescriptorProto,
@@ -1161,6 +1160,7 @@ mod tests {
     use sdv_telemetry_test_utils::{msg_dyn_eq, oneshot_callback, parameterized_test};
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::LazyLock;
 
     use crate::metrics_config_orchestrator::descriptor_provider_factory::mock::MockDescriptorProviderFactory;
     use crate::metrics_config_orchestrator::message_builder::mock::MockMessageBuilder;
@@ -1197,10 +1197,8 @@ mod tests {
     const FIELD_NAME: &str = "field_name";
     const INVALID_UUID: &str = "../01bf0754-df95-46bb-bb35-522b6af66600";
 
-    lazy_static! {
-        static ref CONFIG_UUID: MetricsConfigUuid =
-            "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap();
-    }
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
 
     struct MockMetricsReportGenerator {
         name: String,

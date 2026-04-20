@@ -179,7 +179,7 @@ impl DataTrigger {
 mod tests {
     use super::*;
 
-    use lazy_static::lazy_static;
+    use std::sync::LazyLock;
 
     use crate::metrics_config_orchestrator::trigger::mock::{
         MockCallbackListener, MockSubscriptionManager,
@@ -188,10 +188,8 @@ mod tests {
         publisher::mock::MockPublisher, subscription_manager::Activatable,
     };
 
-    lazy_static! {
-        static ref CONFIG_UUID: MetricsConfigUuid =
-            "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap();
-    }
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
 
     const TRIGGER_NAME: &str = "trigger";
     const PUBLISHER_NAME: &str = "publisher";

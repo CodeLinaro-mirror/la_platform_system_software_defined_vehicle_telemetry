@@ -457,7 +457,6 @@ mod tests {
     };
     use googletest::matchers::{contains_substring, eq, none, pat, result_of_ref, some};
     use googletest::{assert_that, expect_that};
-    use lazy_static::lazy_static;
     use protobuf::reflect::ReflectEqMode;
     use protobuf::well_known_types::wrappers::{BoolValue, Int32Value};
     use protobuf::MessageDyn;
@@ -475,6 +474,7 @@ mod tests {
     use sdv_telemetry_utils::conversions::u32_into_usize;
     use std::collections::HashMap;
     use std::future;
+    use std::sync::LazyLock;
     use tokio::time::{timeout, Duration};
 
     use crate::metrics_config_orchestrator::node_evaluation_context_factory::NodeEvaluationContextFactoryImpl;
@@ -490,20 +490,18 @@ mod tests {
     const ACTIVATION_ID: ActivationId = ActivationId::new(3);
     const ERROR_MESSAGE: &str = "Error 42";
 
-    lazy_static! {
-        static ref CONFIG_UUID: MetricsConfigUuid =
-            "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap();
-        static ref FALSE_MSG: Arc<dyn MessageDyn> =
-            Arc::new(BoolValue { value: false, ..Default::default() });
-        static ref TRUE_MSG: Arc<dyn MessageDyn> =
-            Arc::new(BoolValue { value: true, ..Default::default() });
-        static ref INT_0_MSG: Arc<dyn MessageDyn> =
-            Arc::new(Int32Value { value: 0, ..Default::default() });
-        static ref INT_1_MSG: Arc<dyn MessageDyn> =
-            Arc::new(Int32Value { value: 1, ..Default::default() });
-        static ref INT_2_MSG: Arc<dyn MessageDyn> =
-            Arc::new(Int32Value { value: 2, ..Default::default() });
-    }
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
+    static FALSE_MSG: LazyLock<Arc<dyn MessageDyn>> =
+        LazyLock::new(|| Arc::new(BoolValue { value: false, ..Default::default() }));
+    static TRUE_MSG: LazyLock<Arc<dyn MessageDyn>> =
+        LazyLock::new(|| Arc::new(BoolValue { value: true, ..Default::default() }));
+    static INT_0_MSG: LazyLock<Arc<dyn MessageDyn>> =
+        LazyLock::new(|| Arc::new(Int32Value { value: 0, ..Default::default() }));
+    static INT_1_MSG: LazyLock<Arc<dyn MessageDyn>> =
+        LazyLock::new(|| Arc::new(Int32Value { value: 1, ..Default::default() }));
+    static INT_2_MSG: LazyLock<Arc<dyn MessageDyn>> =
+        LazyLock::new(|| Arc::new(Int32Value { value: 2, ..Default::default() }));
 
     impl std::fmt::Debug for FirstValuePolicy {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

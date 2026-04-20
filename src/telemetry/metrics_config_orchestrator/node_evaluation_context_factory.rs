@@ -62,18 +62,16 @@ mod tests {
 
     use googletest::expect_that;
     use googletest::matchers::eq;
-    use lazy_static::lazy_static;
     use protobuf::well_known_types::empty::Empty;
     use sdv_telemetry_platform_abstraction_layer::MockPal;
     use sdv_telemetry_time_wrapper::Microseconds;
+    use std::sync::LazyLock;
 
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
 
-    lazy_static! {
-        static ref PUBLISHER_NAME: String = "name".to_owned();
-        static ref PUBLISHER_MESSAGE: Arc<dyn DynamicMessage> =
-            Arc::new(ProtobufDynamicMessage::new(Arc::new(Empty::new())));
-    }
+    static PUBLISHER_NAME: LazyLock<String> = LazyLock::new(|| "name".to_owned());
+    static PUBLISHER_MESSAGE: LazyLock<Arc<dyn DynamicMessage>> =
+        LazyLock::new(|| Arc::new(ProtobufDynamicMessage::new(Arc::new(Empty::new()))));
 
     #[googletest::test]
     fn create_time_since_boot_and_time_since_resume_are_equal() {

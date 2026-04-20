@@ -423,7 +423,6 @@ mod integration_tests {
         result_of, result_of_ref, some,
     };
     use googletest::{assert_that, expect_that};
-    use lazy_static::lazy_static;
     use parking_lot::Mutex;
     use protobuf::descriptor::FileDescriptorProto;
     use protobuf::reflect::MessageDescriptor;
@@ -451,6 +450,7 @@ mod integration_tests {
     use sdv_telemetry_utils::conversions::u32_into_usize;
     use std::collections::HashMap;
     use std::pin::pin;
+    use std::sync::LazyLock;
     use std::time::Duration;
     use tokio::sync::mpsc;
     use tokio::time::sleep;
@@ -463,41 +463,41 @@ mod integration_tests {
     const VALID_SERVICE_NAME: &str =
         "com.google.sdv.telemetry.tests.DataTunnelSubscriberTest#Topic|default";
 
-    lazy_static! {
-        static ref MESSAGE_METADATA_INT32: MessageMetadata = MessageMetadata {
-            file_descriptors: vec![Int32Value::descriptor().file_descriptor().proto().clone()],
-            message_full_name: Int32Value::descriptor().full_name().to_owned(),
-            ..Default::default()
-        };
-        static ref RPC_DESCRIPTOR_INT32_REQUEST_RESPONSE: RpcMethodDescriptor =
-            RpcMethodDescriptor {
-                request_message: Some(Int32Value::descriptor()),
-                response_message: Some(Int32Value::descriptor()),
-            };
-        static ref RPC_DESCRIPTOR_BOOL_REQUEST_RESPONSE: RpcMethodDescriptor =
-            RpcMethodDescriptor {
-                request_message: Some(BoolValue::descriptor()),
-                response_message: Some(BoolValue::descriptor()),
-            };
-        static ref RPC_DESCRIPTOR_BOOL_REQUEST_RESPONSE_TEST1: RpcMethodDescriptor =
-            RpcMethodDescriptor {
-                request_message: Some(TestBoolValue1::descriptor()),
-                response_message: Some(TestBoolValue1::descriptor()),
-            };
-        static ref RPC_DESCRIPTOR_BOOL_REQUEST_RESPONSE_TEST2: RpcMethodDescriptor =
-            RpcMethodDescriptor {
-                request_message: Some(TestBoolValue2::descriptor()),
-                response_message: Some(TestBoolValue2::descriptor()),
-            };
-        static ref RPC_DESCRIPTOR_NO_REQUEST: RpcMethodDescriptor = RpcMethodDescriptor {
-            request_message: None,
-            response_message: Some(BoolValue::descriptor())
-        };
-        static ref RPC_DESCRIPTOR_NO_RESPONSE: RpcMethodDescriptor = RpcMethodDescriptor {
+    static MESSAGE_METADATA_INT32: LazyLock<MessageMetadata> = LazyLock::new(|| MessageMetadata {
+        file_descriptors: vec![Int32Value::descriptor().file_descriptor().proto().clone()],
+        message_full_name: Int32Value::descriptor().full_name().to_owned(),
+        ..Default::default()
+    });
+    static RPC_DESCRIPTOR_INT32_REQUEST_RESPONSE: LazyLock<RpcMethodDescriptor> =
+        LazyLock::new(|| RpcMethodDescriptor {
+            request_message: Some(Int32Value::descriptor()),
+            response_message: Some(Int32Value::descriptor()),
+        });
+    static RPC_DESCRIPTOR_BOOL_REQUEST_RESPONSE: LazyLock<RpcMethodDescriptor> =
+        LazyLock::new(|| RpcMethodDescriptor {
             request_message: Some(BoolValue::descriptor()),
-            response_message: None
-        };
-    }
+            response_message: Some(BoolValue::descriptor()),
+        });
+    static RPC_DESCRIPTOR_BOOL_REQUEST_RESPONSE_TEST1: LazyLock<RpcMethodDescriptor> =
+        LazyLock::new(|| RpcMethodDescriptor {
+            request_message: Some(TestBoolValue1::descriptor()),
+            response_message: Some(TestBoolValue1::descriptor()),
+        });
+    static RPC_DESCRIPTOR_BOOL_REQUEST_RESPONSE_TEST2: LazyLock<RpcMethodDescriptor> =
+        LazyLock::new(|| RpcMethodDescriptor {
+            request_message: Some(TestBoolValue2::descriptor()),
+            response_message: Some(TestBoolValue2::descriptor()),
+        });
+    static RPC_DESCRIPTOR_NO_REQUEST: LazyLock<RpcMethodDescriptor> =
+        LazyLock::new(|| RpcMethodDescriptor {
+            request_message: None,
+            response_message: Some(BoolValue::descriptor()),
+        });
+    static RPC_DESCRIPTOR_NO_RESPONSE: LazyLock<RpcMethodDescriptor> =
+        LazyLock::new(|| RpcMethodDescriptor {
+            request_message: Some(BoolValue::descriptor()),
+            response_message: None,
+        });
 
     async fn has_cached_metadata(
         accessor: &CommsStackAccessor,

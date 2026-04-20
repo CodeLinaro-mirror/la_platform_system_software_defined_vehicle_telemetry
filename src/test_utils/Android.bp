@@ -54,7 +54,6 @@ rust_defaults {
         // keep-sorted start
         "libdowncast_rs",
         "libgoogletest_rust",
-        "liblazy_static",
         "liblog_rust",
         "liblogger",
         "libmatches",

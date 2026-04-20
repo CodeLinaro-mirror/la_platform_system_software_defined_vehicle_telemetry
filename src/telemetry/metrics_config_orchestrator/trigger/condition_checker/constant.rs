@@ -53,8 +53,8 @@ mod tests {
 
     use googletest::assert_that;
     use googletest::matchers::container_eq;
-    use lazy_static::lazy_static;
     use sdv_telemetry_test_utils::parameterized_test;
+    use std::sync::LazyLock;
 
     const NONE: NodeValue = NodeValue::None;
     const FALSE: NodeValue = NodeValue::Bool(false);
@@ -62,9 +62,7 @@ mod tests {
     const INT_0: NodeValue = NodeValue::Int32(0);
     const INT_1: NodeValue = NodeValue::Int32(1);
 
-    lazy_static! {
-        static ref STR_0: NodeValue = NodeValue::String("0".to_owned());
-    }
+    static STR_0: LazyLock<NodeValue> = LazyLock::new(|| NodeValue::String("0".to_owned()));
 
     // Helper constants to make specifying the expected result more succinct.
     const T: Result<bool, ()> = Ok(true);

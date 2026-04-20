@@ -135,7 +135,6 @@ mod tests {
     use googletest::matchers::err;
     use googletest::matchers::ok;
     use googletest::matchers::pat;
-    use lazy_static::lazy_static;
     use protobuf::well_known_types::any::Any;
     use protobuf::Enum;
     use protobuf::{reflect::ReflectEqMode, MessageField, MessageFull};
@@ -144,20 +143,20 @@ mod tests {
     use sdv_telemetry_test_utils::msg_dyn_eq;
     use std::collections::HashMap;
     use std::sync::Arc;
+    use std::sync::LazyLock;
 
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
 
-    lazy_static! {
-        static ref REFLECT_EQ_MODE: ReflectEqMode = ReflectEqMode::default();
-        static ref TEST_NESTED_MESSAGE: TestNestedMessage = {
-            let mut msg = TestNestedMessage::new();
-            msg.bool_field = true;
-            msg.repeated_i32s = vec![1, 2];
-            msg
-        };
-        static ref TEST_NESTED_MESSAGE_DYN: Arc<dyn DynamicMessage> =
-            Arc::new(ProtobufDynamicMessage::new(Arc::new(TEST_NESTED_MESSAGE.clone())));
-    }
+    static REFLECT_EQ_MODE: LazyLock<ReflectEqMode> = LazyLock::new(ReflectEqMode::default);
+    static TEST_NESTED_MESSAGE: LazyLock<TestNestedMessage> = LazyLock::new(|| {
+        let mut msg = TestNestedMessage::new();
+        msg.bool_field = true;
+        msg.repeated_i32s = vec![1, 2];
+        msg
+    });
+    static TEST_NESTED_MESSAGE_DYN: LazyLock<Arc<dyn DynamicMessage>> = LazyLock::new(|| {
+        Arc::new(ProtobufDynamicMessage::new(Arc::new(TEST_NESTED_MESSAGE.clone())))
+    });
 
     // Field names from test_message.proto
     const INT_FIELD_NAME: &str = "int_field";

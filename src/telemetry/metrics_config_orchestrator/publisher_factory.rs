@@ -326,7 +326,6 @@ mod tests {
     use super::*;
 
     use async_trait::async_trait;
-    use lazy_static::lazy_static;
     use protobuf::well_known_types::duration::Duration as DurationProto;
     use protobuf::well_known_types::{any::Any, empty::Empty};
     use protobuf::{Message, MessageField};
@@ -339,6 +338,7 @@ mod tests {
     use sdv_telemetry_test_utils::parameterized_test;
     use sdv_telemetry_utils::collection_extension::VecExtension;
     use std::collections::HashMap;
+    use std::sync::LazyLock;
     use std::sync::OnceLock;
     use std::time::Duration;
 
@@ -352,10 +352,8 @@ mod tests {
     };
     use crate::StatusReporterImpl;
 
-    lazy_static! {
-        static ref CONFIG_UUID: MetricsConfigUuid =
-            "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap();
-    }
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
 
     const PUBLISHER_NAME: &str = "publisher";
     const SERVICE_NAME: &str = "service";

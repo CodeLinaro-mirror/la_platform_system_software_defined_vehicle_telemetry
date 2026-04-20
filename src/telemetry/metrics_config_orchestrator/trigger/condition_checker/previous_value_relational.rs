@@ -62,10 +62,10 @@ mod tests {
 
     use googletest::assert_that;
     use googletest::matchers::container_eq;
-    use lazy_static::lazy_static;
     use protobuf::well_known_types::empty::Empty;
     use sdv_telemetry_test_utils::parameterized_test;
     use std::sync::Arc;
+    use std::sync::LazyLock;
 
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
 
@@ -75,10 +75,8 @@ mod tests {
     const INT_1: NodeValue = NodeValue::Int32(1);
     const INT_2: NodeValue = NodeValue::Int32(2);
 
-    lazy_static! {
-        static ref STR_0: NodeValue = NodeValue::String("0".to_owned());
-        static ref STR_1: NodeValue = NodeValue::String("1".to_owned());
-    }
+    static STR_0: LazyLock<NodeValue> = LazyLock::new(|| NodeValue::String("0".to_owned()));
+    static STR_1: LazyLock<NodeValue> = LazyLock::new(|| NodeValue::String("1".to_owned()));
 
     // Helper constants to make specifying the expected result more succinct.
     const T: Result<bool, ()> = Ok(true);
