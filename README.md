@@ -28,7 +28,7 @@ Configure the sdv core build variant:
 
 ```bash
 source build/envsetup.sh
-lunch sdv_core_cf-trunk_staging-userdebug
+lunch aosp_cf_x86_64_sdv_core-trunk_staging-userdebug
 ```
 
 Run the following command:
