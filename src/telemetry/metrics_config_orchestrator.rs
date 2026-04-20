@@ -262,7 +262,7 @@ enum DependencyContainer<'a> {
 #[async_trait]
 impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
     fn get_active_metrics_config_uuids(&self) -> Vec<MetricsConfigUuid> {
-        self.configs.lock().keys().cloned().collect()
+        self.configs.lock().keys().copied().collect()
     }
 
     async fn initialize_config(

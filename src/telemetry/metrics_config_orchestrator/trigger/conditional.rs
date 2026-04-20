@@ -795,7 +795,7 @@ mod tests {
                         result_of_ref!(
                             |context: &Arc<NodeEvaluationContext>| ctx_to_msg_map
                                 .get(&context.root_id())
-                                .cloned(),
+                                .copied(),
                             some(msg_dyn_eq(msg.as_ref(), &ReflectEqMode::default()))
                         )
                     )

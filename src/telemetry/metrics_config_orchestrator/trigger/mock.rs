@@ -216,7 +216,7 @@ impl SubscriptionManager<TriggerSubscriber, Arc<NodeEvaluationContext>>
     }
 
     async fn get_current_activation_id(&self) -> Option<ActivationId> {
-        self.activation_id.lock().as_ref().cloned()
+        self.activation_id.lock().as_ref().copied()
     }
 }
 

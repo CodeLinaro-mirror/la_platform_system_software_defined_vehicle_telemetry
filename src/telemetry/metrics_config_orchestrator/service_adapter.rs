@@ -1392,7 +1392,7 @@ mod tests_with_mockall {
         let mut seq = Sequence::new();
         let mut accessor = MockServicePublisherAccessor::new();
         for (expected_config, expected_fetch_last_message, expected_fetch_last_message_outcome) in
-            steps.iter().cloned()
+            steps.iter().copied()
         {
             accessor
                 .expect_create_subscription()

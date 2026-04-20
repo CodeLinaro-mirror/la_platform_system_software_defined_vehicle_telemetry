@@ -34,7 +34,6 @@ rust_defaults {
         "-D clippy::cast_sign_loss",
         "-D clippy::clone_on_copy",
         "-D clippy::clone_on_ref_ptr",
-        "-D clippy::cloned_instead_of_copied",
         "-D clippy::collection_is_never_read",
         "-D clippy::equatable_if_let",
         "-D clippy::explicit_into_iter_loop",
