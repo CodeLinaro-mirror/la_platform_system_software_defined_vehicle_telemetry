@@ -15,7 +15,6 @@
 #![cfg(any(test, feature = "test_utils"))]
 
 use futures::future::BoxFuture;
-use lazy_static::lazy_static;
 use parking_lot::Mutex;
 use protobuf::MessageFull;
 use protobuf::{reflect::MessageDescriptor, MessageDyn};
@@ -27,6 +26,7 @@ use sdv_telemetry_test_proto::test_message::{TestMessage, TestNestedMessage};
 use sdv_telemetry_utils::operation_result::OperationResult;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::LazyLock;
 
 use crate::dynamic_message::{DynamicMessage, ProtobufConversionError};
 use crate::node_error::{DescriptorProviderError, MessageProviderError, NodeEvaluationError};
@@ -42,80 +42,103 @@ use crate::node_value::NodeValue;
 // static lifetime to ensure it outlives evaluate().
 // Lazy static is used because Node::new() does not return a 'static lifetime, so its
 // return value cannot be stored in a static variable. Hence we use lazy_static
-lazy_static! {
-    pub static ref OP_AND: OperatorProto =
-        OperatorProto::LogicalOperator(LogicalOperator::AND.into());
-    pub static ref OP_OR: OperatorProto =
-        OperatorProto::LogicalOperator(LogicalOperator::OR.into());
-    pub static ref OP_XOR: OperatorProto =
-        OperatorProto::LogicalOperator(LogicalOperator::XOR.into());
-    pub static ref OP_NOT: OperatorProto =
-        OperatorProto::LogicalOperator(LogicalOperator::NOT.into());
-    pub static ref OP_ADD: OperatorProto =
-        OperatorProto::ArithmeticOperator(ArithmeticOperator::ADD.into());
-    pub static ref OP_SUBTRACT: OperatorProto =
-        OperatorProto::ArithmeticOperator(ArithmeticOperator::SUBTRACT.into());
-    pub static ref OP_MULTIPLY: OperatorProto =
-        OperatorProto::ArithmeticOperator(ArithmeticOperator::MULTIPLY.into());
-    pub static ref OP_DIVIDE: OperatorProto =
-        OperatorProto::ArithmeticOperator(ArithmeticOperator::DIVIDE.into());
-    pub static ref OP_MODULO_TRUNC: OperatorProto =
-        OperatorProto::ArithmeticOperator(ArithmeticOperator::MODULO_TRUNC.into());
-    pub static ref OP_POWER: OperatorProto =
-        OperatorProto::ArithmeticOperator(ArithmeticOperator::POWER.into());
-    pub static ref OP_UNARY_MINUS: OperatorProto =
-        OperatorProto::ArithmeticOperator(ArithmeticOperator::UNARY_MINUS.into());
-    pub static ref OP_ABSOLUTE: OperatorProto =
-        OperatorProto::ArithmeticOperator(ArithmeticOperator::ABSOLUTE.into());
-    pub static ref OP_EQ: OperatorProto =
-        OperatorProto::RelationalOperator(RelationalOperator::EQ.into());
-    pub static ref OP_NOT_EQ: OperatorProto =
-        OperatorProto::RelationalOperator(RelationalOperator::NOT_EQ.into());
-    pub static ref OP_GT: OperatorProto =
-        OperatorProto::RelationalOperator(RelationalOperator::GT.into());
-    pub static ref OP_GT_OR_EQ: OperatorProto =
-        OperatorProto::RelationalOperator(RelationalOperator::GT_OR_EQ.into());
-    pub static ref OP_LT: OperatorProto =
-        OperatorProto::RelationalOperator(RelationalOperator::LT.into());
-    pub static ref OP_LT_OR_EQ: OperatorProto =
-        OperatorProto::RelationalOperator(RelationalOperator::LT_OR_EQ.into());
-    pub static ref OP_CONTAINS: OperatorProto =
-        OperatorProto::RelationalOperator(RelationalOperator::CONTAINS.into());
-    pub static ref OP_DOES_NOT_CONTAIN: OperatorProto =
-        OperatorProto::RelationalOperator(RelationalOperator::DOES_NOT_CONTAIN.into());
-    pub static ref OP_ALL_EQ: OperatorProto =
-        OperatorProto::RelationalOperator(RelationalOperator::ALL_EQ.into());
-    pub static ref OP_FLOOR: OperatorProto =
-        OperatorProto::RoundingOperator(RoundingOperator::FLOOR.into());
-    pub static ref OP_ROUND: OperatorProto =
-        OperatorProto::RoundingOperator(RoundingOperator::ROUND.into());
-    pub static ref OP_CEIL: OperatorProto =
-        OperatorProto::RoundingOperator(RoundingOperator::CEIL.into());
-    pub static ref TEST_DYNAMIC_MESSAGE: Arc<MockDynamicMessage> = {
-        let mut test_message = MockDynamicMessage::new(TestMessage::descriptor());
-        // initialize scalar (optional) fields
-        test_message.set_field_value("bool_field".to_owned(), NodeValue::Bool(true));
-        test_message.set_field_value("int_field".to_owned(), NodeValue::Int32(80));
-        test_message.set_field_value("float_field".to_owned(), NodeValue::Float(100.0));
-        test_message.set_field_value("string_field".to_owned(), NodeValue::String("Hello world".to_owned()));
-        test_message.set_field_value("bytes_field".to_owned(), NodeValue::ByteList("Hello world".as_bytes().to_vec()));
+pub static OP_AND: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::LogicalOperator(LogicalOperator::AND.into()));
+pub static OP_OR: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::LogicalOperator(LogicalOperator::OR.into()));
+pub static OP_XOR: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::LogicalOperator(LogicalOperator::XOR.into()));
+pub static OP_NOT: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::LogicalOperator(LogicalOperator::NOT.into()));
+pub static OP_ADD: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::ArithmeticOperator(ArithmeticOperator::ADD.into()));
+pub static OP_SUBTRACT: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::ArithmeticOperator(ArithmeticOperator::SUBTRACT.into()));
+pub static OP_MULTIPLY: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::ArithmeticOperator(ArithmeticOperator::MULTIPLY.into()));
+pub static OP_DIVIDE: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::ArithmeticOperator(ArithmeticOperator::DIVIDE.into()));
+pub static OP_MODULO_TRUNC: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::ArithmeticOperator(ArithmeticOperator::MODULO_TRUNC.into()));
+pub static OP_POWER: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::ArithmeticOperator(ArithmeticOperator::POWER.into()));
+pub static OP_UNARY_MINUS: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::ArithmeticOperator(ArithmeticOperator::UNARY_MINUS.into()));
+pub static OP_ABSOLUTE: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::ArithmeticOperator(ArithmeticOperator::ABSOLUTE.into()));
+pub static OP_EQ: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::RelationalOperator(RelationalOperator::EQ.into()));
+pub static OP_NOT_EQ: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::RelationalOperator(RelationalOperator::NOT_EQ.into()));
+pub static OP_GT: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::RelationalOperator(RelationalOperator::GT.into()));
+pub static OP_GT_OR_EQ: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::RelationalOperator(RelationalOperator::GT_OR_EQ.into()));
+pub static OP_LT: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::RelationalOperator(RelationalOperator::LT.into()));
+pub static OP_LT_OR_EQ: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::RelationalOperator(RelationalOperator::LT_OR_EQ.into()));
+pub static OP_CONTAINS: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::RelationalOperator(RelationalOperator::CONTAINS.into()));
+pub static OP_DOES_NOT_CONTAIN: LazyLock<OperatorProto> = LazyLock::new(|| {
+    OperatorProto::RelationalOperator(RelationalOperator::DOES_NOT_CONTAIN.into())
+});
+pub static OP_ALL_EQ: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::RelationalOperator(RelationalOperator::ALL_EQ.into()));
+pub static OP_FLOOR: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::RoundingOperator(RoundingOperator::FLOOR.into()));
+pub static OP_ROUND: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::RoundingOperator(RoundingOperator::ROUND.into()));
+pub static OP_CEIL: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::RoundingOperator(RoundingOperator::CEIL.into()));
+pub static TEST_DYNAMIC_MESSAGE: LazyLock<Arc<MockDynamicMessage>> = LazyLock::new(|| {
+    let mut test_message = MockDynamicMessage::new(TestMessage::descriptor());
+    // initialize scalar (optional) fields
+    test_message.set_field_value("bool_field".to_owned(), NodeValue::Bool(true));
+    test_message.set_field_value("int_field".to_owned(), NodeValue::Int32(80));
+    test_message.set_field_value("float_field".to_owned(), NodeValue::Float(100.0));
+    test_message
+        .set_field_value("string_field".to_owned(), NodeValue::String("Hello world".to_owned()));
+    test_message.set_field_value(
+        "bytes_field".to_owned(),
+        NodeValue::ByteList("Hello world".as_bytes().to_vec()),
+    );
 
-        // initialize nested field
-        let mut test_nested_message = MockDynamicMessage::new(TestNestedMessage::descriptor());
-        test_nested_message.set_field_value("bool_field".to_owned(), NodeValue::Bool(true));
-        test_nested_message.set_field_value("repeated_i32s".to_owned(), NodeValue::Int32List(vec![1, 2]));
-        let test_nested_message = Arc::new(test_nested_message);
-        test_message.set_field_value("message_field".to_owned(), NodeValue::Message(Arc::<MockDynamicMessage>::clone(&test_nested_message)));
+    // initialize nested field
+    let mut test_nested_message = MockDynamicMessage::new(TestNestedMessage::descriptor());
+    test_nested_message.set_field_value("bool_field".to_owned(), NodeValue::Bool(true));
+    test_nested_message
+        .set_field_value("repeated_i32s".to_owned(), NodeValue::Int32List(vec![1, 2]));
+    let test_nested_message = Arc::new(test_nested_message);
+    test_message.set_field_value(
+        "message_field".to_owned(),
+        NodeValue::Message(Arc::<MockDynamicMessage>::clone(&test_nested_message)),
+    );
 
-        // initialize repeated fields
-        test_message.set_field_value("repeated_bools".to_owned(), NodeValue::BoolList(vec![true, true, false, true]));
-        test_message.set_field_value("repeated_i64s".to_owned(), NodeValue::Int64List(vec![3, 4, 5]));
-        test_message.set_field_value("repeated_doubles".to_owned(), NodeValue::DoubleList(vec![std::f64::consts::PI, std::f64::consts::TAU, std::f64::consts::E]));
-        test_message.set_field_value("repeated_messages".to_owned(), NodeValue::MessageList(vec![Arc::<MockDynamicMessage>::clone(&test_nested_message), test_nested_message]));
+    // initialize repeated fields
+    test_message.set_field_value(
+        "repeated_bools".to_owned(),
+        NodeValue::BoolList(vec![true, true, false, true]),
+    );
+    test_message.set_field_value("repeated_i64s".to_owned(), NodeValue::Int64List(vec![3, 4, 5]));
+    test_message.set_field_value(
+        "repeated_doubles".to_owned(),
+        NodeValue::DoubleList(vec![
+            std::f64::consts::PI,
+            std::f64::consts::TAU,
+            std::f64::consts::E,
+        ]),
+    );
+    test_message.set_field_value(
+        "repeated_messages".to_owned(),
+        NodeValue::MessageList(vec![
+            Arc::<MockDynamicMessage>::clone(&test_nested_message),
+            test_nested_message,
+        ]),
+    );
 
-        Arc::new(test_message)
-    };
-}
+    Arc::new(test_message)
+});
 
 #[derive(Debug)]
 pub struct MockDynamicMessage {

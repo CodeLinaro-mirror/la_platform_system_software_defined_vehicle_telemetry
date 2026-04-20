@@ -78,7 +78,6 @@ rust_test {
     rustlibs: [
         // keep-sorted start
         "libgoogletest_rust",
-        "liblazy_static",
         "libmockall",
         "librand",
         "libsdv_telemetry_expr_with_test_utils",

@@ -219,7 +219,6 @@ impl MetricsReportGeneratorFactoryImpl {
 mod tests {
     use super::*;
 
-    use lazy_static::lazy_static;
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
     use sdv_telemetry_proto_rust::metrics_configuration::{
         MetricsConfig as MetricsConfigProto, ProtoMessageBuilder,
@@ -227,6 +226,7 @@ mod tests {
     use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::oneshot_callback;
     use sdv_telemetry_utils::collection_extension::VecExtension;
+    use std::sync::LazyLock;
     use std::time::Duration;
 
     use crate::metrics_config_orchestrator::message_builder_factory::mock::{
@@ -239,10 +239,8 @@ mod tests {
     use crate::metrics_config_uuid::MetricsConfigUuid;
     use crate::StatusReporterImpl;
 
-    lazy_static! {
-        static ref CONFIG_UUID: MetricsConfigUuid =
-            "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap();
-    }
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
 
     const METRICS_REPORT_CONFIG_NAME: &str = "mrc";
     const TRIGGER_NAME: &str = "trigger";

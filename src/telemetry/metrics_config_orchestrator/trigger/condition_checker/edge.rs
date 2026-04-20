@@ -348,10 +348,10 @@ mod tests {
         points_to, pointwise, some,
     };
     use googletest::{assert_that, expect_that};
-    use lazy_static::lazy_static;
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
     use sdv_telemetry_test_utils::parameterized_test;
     use std::future;
+    use std::sync::LazyLock;
     use std::time::{Duration, Instant};
     use tokio::sync::mpsc;
     use tokio::task::JoinError;
@@ -369,10 +369,8 @@ mod tests {
     const INT_4: NodeValue = NodeValue::Int32(4);
     const FLOAT_1: NodeValue = NodeValue::Float(1.0);
 
-    lazy_static! {
-        static ref STR_0: NodeValue = NodeValue::String("0".to_owned());
-        static ref STR_1: NodeValue = NodeValue::String("1".to_owned());
-    }
+    static STR_0: LazyLock<NodeValue> = LazyLock::new(|| NodeValue::String("0".to_owned()));
+    static STR_1: LazyLock<NodeValue> = LazyLock::new(|| NodeValue::String("1".to_owned()));
 
     parameterized_test!(
         #[test]

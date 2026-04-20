@@ -755,7 +755,6 @@ mod tests {
     };
     use googletest::assert_that;
     use googletest::matchers::pat;
-    use lazy_static::lazy_static;
     use protobuf::reflect::ReflectEqMode;
     use protobuf::well_known_types::{empty::Empty, wrappers::Int32Value};
     use protobuf::Message;
@@ -763,6 +762,7 @@ mod tests {
     use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::{msg_dyn_eq, oneshot_callback};
     use std::sync::Arc;
+    use std::sync::LazyLock;
 
     use crate::metrics_config_orchestrator::node_evaluation_context_factory::NodeEvaluationContextFactoryImpl;
     use crate::metrics_config_orchestrator::service_adapter::mock::{
@@ -770,10 +770,8 @@ mod tests {
     };
     use crate::StatusReporterImpl;
 
-    lazy_static! {
-        static ref CONFIG_UUID: MetricsConfigUuid =
-            "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap();
-    }
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
 
     const DATA_TRIGGER_NAME: &str = "datatrigger";
     const ERROR_MESSAGE: &str = "Error 42";

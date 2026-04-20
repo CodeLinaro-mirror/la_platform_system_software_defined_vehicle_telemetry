@@ -58,11 +58,11 @@ mod tests {
     use super::*;
 
     use anyhow::anyhow;
-    use lazy_static::lazy_static;
     use protobuf::well_known_types::wrappers::Int32Value;
     use sdv_telemetry_service_publisher_accessor::ServicePublisherAccessorError;
     use sdv_telemetry_test_utils::assert_matches;
     use std::collections::HashMap;
+    use std::sync::LazyLock;
 
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
     use crate::metrics_config_orchestrator::publisher::mock::MockPublisher;
@@ -72,10 +72,8 @@ mod tests {
     const ERROR_MESSAGE: &str = "error message";
     const PUBLISHER_NAME: &str = "publisher";
 
-    lazy_static! {
-        static ref CONFIG_UUID: MetricsConfigUuid =
-            "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap();
-    }
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
 
     fn create_message_provider(metrics_config: MetricsConfig) -> MessageProviderImpl {
         MessageProviderImpl { metrics_config: Arc::new(metrics_config).into() }

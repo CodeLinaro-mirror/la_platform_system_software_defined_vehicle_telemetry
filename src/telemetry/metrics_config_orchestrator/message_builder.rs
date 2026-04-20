@@ -190,7 +190,6 @@ mod tests {
 
     use futures::{future, FutureExt};
     use googletest::assert_that;
-    use lazy_static::lazy_static;
     use protobuf::well_known_types::any::Any;
     use protobuf::{reflect::ReflectEqMode, MessageField, MessageFull};
     use sdv_telemetry_expr::dynamic_message::DynamicMessage;
@@ -202,19 +201,18 @@ mod tests {
     use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::{msg_dyn_eq, TEST_MESSAGE};
     use std::sync::Arc;
+    use std::sync::LazyLock;
     use value_aggregator::mock::MockValueAggregator;
 
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
 
-    lazy_static! {
-        static ref REFLECT_EQ_MODE: ReflectEqMode = ReflectEqMode::default();
-        static ref TEST_NESTED_MESSAGE: TestNestedMessage = {
-            let mut msg = TestNestedMessage::new();
-            msg.bool_field = true;
-            msg.repeated_i32s = vec![1, 2];
-            msg
-        };
-    }
+    static REFLECT_EQ_MODE: LazyLock<ReflectEqMode> = LazyLock::new(ReflectEqMode::default);
+    static TEST_NESTED_MESSAGE: LazyLock<TestNestedMessage> = LazyLock::new(|| {
+        let mut msg = TestNestedMessage::new();
+        msg.bool_field = true;
+        msg.repeated_i32s = vec![1, 2];
+        msg
+    });
 
     // For all available field names, see src/test_utils/test_message.proto
     const ANY_FIELD_NAME: &str = "any_field";

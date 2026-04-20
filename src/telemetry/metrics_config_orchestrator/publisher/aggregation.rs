@@ -374,7 +374,6 @@ mod tests {
         TelemetryServiceStatus::TelemetryServiceStatus,
         TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes,
     };
-    use lazy_static::lazy_static;
     use protobuf::well_known_types::wrappers::Int32Value;
     use protobuf::MessageDyn;
     use sdv_telemetry_expr::dynamic_message::DynamicMessage;
@@ -384,6 +383,7 @@ mod tests {
     use sdv_telemetry_test_utils::oneshot_callback;
     use std::future;
     use std::sync::Arc;
+    use std::sync::LazyLock;
     use std::time::Duration;
     use tokio::time::sleep;
 
@@ -393,10 +393,8 @@ mod tests {
     use crate::metrics_config_orchestrator::trigger::mock::MockTrigger;
     use crate::StatusReporterImpl;
 
-    lazy_static! {
-        static ref CONFIG_UUID: MetricsConfigUuid =
-            "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap();
-    }
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
 
     const DATA_TRIGGER_NAME: &str = "datatrigger";
     const PUBLISHER_NAME: &str = "publisher";

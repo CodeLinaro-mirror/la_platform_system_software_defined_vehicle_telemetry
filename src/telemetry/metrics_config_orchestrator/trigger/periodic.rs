@@ -243,8 +243,8 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for PeriodicTrig
 mod tests {
     use super::*;
 
-    use lazy_static::lazy_static;
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
+    use std::sync::LazyLock;
     use std::time::Duration;
     use tokio::sync::{mpsc, Notify};
 
@@ -256,10 +256,8 @@ mod tests {
         MockCallbackListener, MockSubscriptionManager, MockTrigger,
     };
 
-    lazy_static! {
-        static ref CONFIG_UUID: MetricsConfigUuid =
-            "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap();
-    }
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
 
     const TRIGGER_NAME: &str = "trigger";
     const PARENT_TRIGGER_NAME: &str = "parent_trigger";

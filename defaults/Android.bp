@@ -48,6 +48,8 @@ rust_defaults {
         "sdv_tracing@rust_defaults",
     ],
     flags: [
+        // Disallow use of `lazy_static!` - use `std::sync::LazyLock` instead.
+        "-D clippy::non_std_lazy_statics",
         // Disallows function signatures using `&Option<T>`. Instead use
         // `Option<&T>` or `Option<T>` (if `T: Copy`). `&Option<T>` requires the
         // caller to own `T`, whereas `Option<&T>` does not require the caller

@@ -561,10 +561,7 @@ pub(super) mod tests {
         TelemetryServiceStatus::TelemetryServiceStatus,
         TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes,
     };
-    use lazy_static::lazy_static;
-    use protobuf::reflect::FieldDescriptor;
     use protobuf::well_known_types::wrappers::Int32Value;
-    use protobuf::MessageFull;
     use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::match_unwrap;
     use sdv_telemetry_test_utils::oneshot_callback;
@@ -576,11 +573,6 @@ pub(super) mod tests {
     const ERROR_MESSAGE: &str = "Error 42";
     const SERVICE_NAME: &str = "service";
     const SERVICE_NAME_2: &str = "service2";
-
-    lazy_static! {
-        static ref VALUE_FIELD_DESCRIPTOR: FieldDescriptor =
-            Int32Value::descriptor().field_by_name("value").unwrap();
-    }
 
     fn create_empty_message_handler() -> NewMessageCallback {
         Box::new(|_, _| unreachable!())
