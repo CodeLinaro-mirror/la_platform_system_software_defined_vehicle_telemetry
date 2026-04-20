@@ -81,7 +81,9 @@ impl dyn DynamicMessage {
 mod tests {
     use super::*;
 
-    use googletest::{assert_that, matchers::eq};
+    use googletest::assert_that;
+    use googletest::matchers::is_false;
+    use googletest::matchers::is_true;
     use protobuf::MessageFull;
     use sdv_telemetry_test_proto::test_message::{TestMessage, TestNestedMessage};
     use sdv_telemetry_test_proto_bool_value::test_bool_value_1::BoolValue as TestBoolValue1;
@@ -102,7 +104,7 @@ mod tests {
         msg2.set_field_value(FIELD_1_NAME.to_owned(), NodeValue::Int32(1));
         msg2.set_field_value(FIELD_2_NAME.to_owned(), NodeValue::Bool(true));
 
-        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), eq(true));
+        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), is_true());
     }
 
     #[test]
@@ -113,7 +115,7 @@ mod tests {
         let mut msg2 = MockDynamicMessage::new(TestMessage::descriptor());
         msg2.set_field_value(FIELD_1_NAME.to_owned(), NodeValue::Int32(2));
 
-        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), eq(false));
+        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), is_false());
     }
 
     #[test]
@@ -124,7 +126,7 @@ mod tests {
         let mut msg2 = MockDynamicMessage::new(TestNestedMessage::descriptor());
         msg2.set_field_value(FIELD_1_NAME.to_owned(), NodeValue::Int32(1));
 
-        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), eq(false));
+        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), is_false());
     }
 
     #[test]
@@ -135,7 +137,7 @@ mod tests {
         let mut msg2 = MockDynamicMessage::new(TestBoolValue2::descriptor());
         msg2.set_field_value("value".to_owned(), NodeValue::Bool(true));
 
-        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), eq(true));
+        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), is_true());
     }
 
     #[test]
@@ -146,7 +148,7 @@ mod tests {
         let mut msg2 = MockDynamicMessage::new(TestMessage::descriptor());
         msg2.set_field_value(FIELD_1_NAME.to_owned(), NodeValue::None);
 
-        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), eq(false));
+        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), is_false());
     }
 
     #[test]
@@ -154,7 +156,7 @@ mod tests {
         let msg1 = MockDynamicMessage::new(TestMessage::descriptor());
         let msg2 = MockDynamicMessage::new(TestMessage::descriptor());
 
-        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), eq(true));
+        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), is_true());
     }
 
     #[test]
@@ -167,7 +169,7 @@ mod tests {
         msg2.set_field_value(FIELD_1_NAME.to_owned(), NodeValue::Int32(1));
         msg2.set_field_value(FIELD_2_NAME.to_owned(), NodeValue::Int32(1));
 
-        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), eq(false));
+        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), is_false());
     }
 
     #[test]
@@ -178,7 +180,7 @@ mod tests {
         let mut msg2 = MockDynamicMessage::new(TestMessage::descriptor());
         msg2.set_field_value(FIELD_1_NAME.to_owned(), NodeValue::Int32List(vec![1, 2, 4]));
 
-        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), eq(false));
+        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), is_false());
     }
 
     #[test]
@@ -193,7 +195,7 @@ mod tests {
         nested_msg2.set_field_value(FIELD_1_NAME.to_owned(), NodeValue::Int32(2));
         msg2.set_field_value(FIELD_1_NAME.to_owned(), NodeValue::Message(Arc::new(nested_msg2)));
 
-        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), eq(false));
+        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), is_false());
     }
 
     #[test]
@@ -204,7 +206,7 @@ mod tests {
         let mut msg2 = MockDynamicMessage::new(TestMessage::descriptor());
         msg2.set_field_value(FIELD_1_NAME.to_owned(), NodeValue::None);
 
-        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), eq(true));
+        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), is_true());
     }
 
     #[test]
@@ -215,6 +217,6 @@ mod tests {
         let mut msg2 = MockDynamicMessage::new(TestMessage::descriptor());
         msg2.set_field_value(FIELD_1_NAME.to_owned(), NodeValue::Int32(1));
 
-        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), eq(false));
+        assert_that!((&msg1 as &dyn DynamicMessage).equals(&msg2), is_false());
     }
 }
