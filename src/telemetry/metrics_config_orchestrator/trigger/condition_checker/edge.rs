@@ -344,8 +344,8 @@ mod tests {
     use futures::stream::{self, StreamExt};
     use googletest::matcher::{Matcher, MatcherBase};
     use googletest::matchers::{
-        anything, container_eq, eq, err, ge, is_false, is_true, le, matches_pattern, none, ok,
-        points_to, pointwise, some,
+        anything, container_eq, eq, err, ge, is_false, is_true, le, none, ok, pat, points_to,
+        pointwise, some,
     };
     use googletest::{assert_that, expect_that};
     use lazy_static::lazy_static;
@@ -423,7 +423,7 @@ mod tests {
 
         // Updating the `_state` to `WaitForEdge` should cancel the task.
         _state = EdgeDetectionState::WaitForEdge { previous_value: None };
-        expect_that!(task.await, err(matches_pattern!(JoinError { is_cancelled(): is_true() })));
+        expect_that!(task.await, err(pat!(JoinError { is_cancelled(): is_true() })));
     }
 
     // Arbitrary options, just used to verify that `which_edge` returns the corresponding

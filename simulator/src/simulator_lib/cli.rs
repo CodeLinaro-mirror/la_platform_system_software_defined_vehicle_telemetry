@@ -216,7 +216,7 @@ mod tests {
     use super::*;
 
     use googletest::assert_that;
-    use googletest::matchers::{container_eq, eq, matches_pattern, none, some};
+    use googletest::matchers::{container_eq, eq, none, pat, some};
     use sdv_telemetry_test_utils::parameterized_test;
 
     #[test]
@@ -236,8 +236,8 @@ mod tests {
 
         assert_that!(
             args.command,
-            matches_pattern!(Commands::TelemetryClient {
-                telemetry_client_args: matches_pattern!(TelemetryClientArgs {
+            pat!(Commands::TelemetryClient {
+                telemetry_client_args: pat!(TelemetryClientArgs {
                     no_binary_reports: eq(&true),
                     max_report_count: some(eq(&5u64)),
                     sim_actions_path: none(),
@@ -260,7 +260,7 @@ mod tests {
         ]);
         let args = args.unwrap();
 
-        assert_that!(args.command, matches_pattern!(Commands::SimulationPublishers { .. }));
+        assert_that!(args.command, pat!(Commands::SimulationPublishers { .. }));
     }
 
     #[test]
@@ -288,8 +288,8 @@ mod tests {
 
         assert_that!(
             args.command,
-            matches_pattern!(Commands::FullSimulation {
-                telemetry_client_args: matches_pattern!(TelemetryClientArgs {
+            pat!(Commands::FullSimulation {
+                telemetry_client_args: pat!(TelemetryClientArgs {
                     max_report_count: some(eq(&5u64)),
                     metrics_config_paths: container_eq([
                         PathBuf::from("metrics_config_1.textproto"),
@@ -299,7 +299,7 @@ mod tests {
                     output_directory: eq(&PathBuf::from("/foo/bar")),
                     ..
                 }),
-                simulation_publisher_args: matches_pattern!(SimulationPublisherArgs {
+                simulation_publisher_args: pat!(SimulationPublisherArgs {
                     publisher_config_paths: container_eq([
                         PathBuf::from("publisher_config_1.textproto"),
                         PathBuf::from("publisher_config_2.textproto")
@@ -324,11 +324,8 @@ mod tests {
 
         assert_that!(
             args.command,
-            matches_pattern!(Commands::TelemetryClient {
-                telemetry_client_args: matches_pattern!(TelemetryClientArgs {
-                    max_report_count: none(),
-                    ..
-                })
+            pat!(Commands::TelemetryClient {
+                telemetry_client_args: pat!(TelemetryClientArgs { max_report_count: none(), .. })
             })
         );
     }
@@ -349,11 +346,8 @@ mod tests {
 
         assert_that!(
             args.command,
-            matches_pattern!(Commands::FullSimulation {
-                telemetry_client_args: matches_pattern!(TelemetryClientArgs {
-                    max_report_count: none(),
-                    ..
-                }),
+            pat!(Commands::FullSimulation {
+                telemetry_client_args: pat!(TelemetryClientArgs { max_report_count: none(), .. }),
                 ..
             })
         );

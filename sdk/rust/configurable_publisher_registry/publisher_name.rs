@@ -56,7 +56,6 @@ mod tests {
     use googletest::expect_that;
     use googletest::matchers::eq;
     use googletest::matchers::err;
-    use googletest::matchers::matches_pattern;
     use googletest::matchers::ok;
     use googletest::matchers::pat;
 
@@ -69,6 +68,6 @@ mod tests {
     #[googletest::test]
     fn empty_string_fails() {
         let publisher_name = "".parse::<PublisherName>();
-        expect_that!(publisher_name, err(matches_pattern!(PublisherNameError::Empty)));
+        expect_that!(publisher_name, err(pat!(PublisherNameError::Empty)));
     }
 }

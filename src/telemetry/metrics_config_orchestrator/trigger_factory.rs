@@ -614,7 +614,7 @@ mod tests {
     use super::*;
 
     use googletest::matchers::{
-        anything, contains_substring, eq, err, matches_pattern, ok, result_of_ref, some,
+        anything, contains_substring, eq, err, ok, pat, result_of_ref, some,
     };
     use googletest::{assert_that, expect_that};
     use lazy_static::lazy_static;
@@ -1156,8 +1156,8 @@ mod tests {
                 )
                 .err();
 
-            expect_that!(validate_result, err(matches_pattern!(TriggerFactoryError::InvalidNodeValueType { .. })));
-            expect_that!(create_err, some(matches_pattern!(TriggerFactoryError::InvalidNodeValueType { .. })));
+            expect_that!(validate_result, err(pat!(TriggerFactoryError::InvalidNodeValueType { .. })));
+            expect_that!(create_err, some(pat!(TriggerFactoryError::InvalidNodeValueType { .. })));
         },
 
         rising_edge_bool_list: (
@@ -1483,10 +1483,10 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Int), Some(NodeValueType::Int)],
-            matches_pattern!(ConditionType::RisingEdge {
+            pat!(ConditionType::RisingEdge {
                 rising_options: eq(&EdgeOptions::default()),
                 // node is to be verified in the test itself
-                first_value_policy: matches_pattern!(FirstValuePolicy::CompareTo { node: anything() }),
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
             })
         ),
         rising_edge_default_options: (
@@ -1496,10 +1496,10 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Float), Some(NodeValueType::Int)],
-            matches_pattern!(ConditionType::RisingEdge {
+            pat!(ConditionType::RisingEdge {
                 rising_options: eq(&EdgeOptions::default()),
                 // node is to be verified in the test itself
-                first_value_policy: matches_pattern!(FirstValuePolicy::CompareTo { node: anything() }),
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
             })
         ),
         rising_edge_with_options: (
@@ -1512,10 +1512,10 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Bool), Some(NodeValueType::Bool)],
-            matches_pattern!(ConditionType::RisingEdge {
+            pat!(ConditionType::RisingEdge {
                 rising_options: eq(&EdgeOptions { min_duration: Duration::from_secs(3), require_exact: false }),
                 // node is to be verified in the test itself
-                first_value_policy: matches_pattern!(FirstValuePolicy::CompareTo { node: anything() }),
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
             })
         ),
         falling_edge: (
@@ -1524,10 +1524,10 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Float), Some(NodeValueType::Float)],
-            matches_pattern!(ConditionType::FallingEdge {
+            pat!(ConditionType::FallingEdge {
                 falling_options: eq(&EdgeOptions::default()),
                 // node is to be verified in the test itself
-                first_value_policy: matches_pattern!(FirstValuePolicy::CompareTo { node: anything() }),
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
             })
         ),
         falling_edge_default_options: (
@@ -1537,10 +1537,10 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Float), Some(NodeValueType::Float)],
-            matches_pattern!(ConditionType::FallingEdge {
+            pat!(ConditionType::FallingEdge {
                 falling_options: eq(&EdgeOptions::default()),
                 // node is to be verified in the test itself
-                first_value_policy: matches_pattern!(FirstValuePolicy::CompareTo { node: anything() }),
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
             })
         ),
         falling_edge_with_options: (
@@ -1554,10 +1554,10 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Int), Some(NodeValueType::Int)],
-            matches_pattern!(ConditionType::FallingEdge {
+            pat!(ConditionType::FallingEdge {
                 falling_options: eq(&EdgeOptions { min_duration: Duration::from_secs(1), require_exact: true }),
                 // node is to be verified in the test itself
-                first_value_policy: matches_pattern!(FirstValuePolicy::CompareTo { node: anything() }),
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
             })
         ),
         all_changes: (
@@ -1566,9 +1566,9 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Bool), Some(NodeValueType::Bool)],
-            matches_pattern!(ConditionType::AllChanges {
+            pat!(ConditionType::AllChanges {
                 // node is to be verified in the test itself
-                first_value_policy: matches_pattern!(FirstValuePolicy::CompareTo { node: anything() }),
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
             })
         ),
         all_changes_default_options: (
@@ -1579,9 +1579,9 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Bool), Some(NodeValueType::Bool)],
-            matches_pattern!(ConditionType::AllChanges {
+            pat!(ConditionType::AllChanges {
                 // node is to be verified in the test itself
-                first_value_policy: matches_pattern!(FirstValuePolicy::CompareTo { node: anything() }),
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
             })
         ),
         all_changes_with_options: (
@@ -1598,11 +1598,11 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Int), Some(NodeValueType::Int)],
-            matches_pattern!(ConditionType::BothEdges {
+            pat!(ConditionType::BothEdges {
                 rising_options: eq(&EdgeOptions { min_duration: Duration::from_secs(2), require_exact: false }),
                 falling_options: eq(&EdgeOptions { min_duration: Duration::from_secs(3), require_exact: false }),
                 // node is to be verified in the test itself
-                first_value_policy: matches_pattern!(FirstValuePolicy::CompareTo { node: anything() }),
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
             })
         ),
         all_changes_no_options_any_types: (
@@ -1613,9 +1613,9 @@ mod tests {
             // Note that if non-default options were specified, the validation would fail with these
             // node value types.
             vec![Some(NodeValueType::MessageList { descriptor: None }), Some(NodeValueType::Bool)],
-            matches_pattern!(ConditionType::AllChanges {
+            pat!(ConditionType::AllChanges {
                 // node is to be verified in the test itself
-                first_value_policy: matches_pattern!(FirstValuePolicy::CompareTo { node: anything() }),
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
             })
         ),
     );
@@ -1656,7 +1656,7 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Int), Some(NodeValueType::Int)],
-            matches_pattern!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
+            pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
         ),
         rising_edge_default_options_with_fire_initial: (
             |idx| ConditionTypeProto::RisingEdge(ConditionTypeRisingEdge {
@@ -1666,7 +1666,7 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Float), Some(NodeValueType::Int)],
-            matches_pattern!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
+            pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
         ),
         rising_edge_with_options_with_fire_initial: (
             |idx| ConditionTypeProto::RisingEdge(ConditionTypeRisingEdge {
@@ -1679,7 +1679,7 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Int), Some(NodeValueType::Int)],
-            matches_pattern!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
+            pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
         ),
         falling_edge_with_fire_initial: (
             |idx| ConditionTypeProto::FallingEdge(ConditionTypeFallingEdge {
@@ -1688,7 +1688,7 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Float), Some(NodeValueType::Float)],
-            matches_pattern!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
+            pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
         ),
         falling_edge_default_options_with_fire_initial: (
             |idx| ConditionTypeProto::FallingEdge(ConditionTypeFallingEdge {
@@ -1698,7 +1698,7 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Float), Some(NodeValueType::Float)],
-            matches_pattern!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
+            pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
         ),
         falling_edge_with_options_with_fire_initial: (
             |idx| ConditionTypeProto::FallingEdge(ConditionTypeFallingEdge {
@@ -1712,7 +1712,7 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Int), Some(NodeValueType::Int)],
-            matches_pattern!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
+            pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
         ),
         all_changes_with_fire_initial: (
             |idx| ConditionTypeProto::AllChanges(ConditionTypeAllChanges {
@@ -1721,7 +1721,7 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Bool), Some(NodeValueType::Bool)],
-            matches_pattern!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
+            pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
         ),
         all_changes_default_options_with_fire_initial: (
             |idx| ConditionTypeProto::AllChanges(ConditionTypeAllChanges {
@@ -1732,7 +1732,7 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Bool), Some(NodeValueType::Bool)],
-            matches_pattern!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
+            pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
         ),
         all_changes_with_options_with_fire_initial: (
             |idx| ConditionTypeProto::AllChanges(ConditionTypeAllChanges {
@@ -1749,7 +1749,7 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Int), Some(NodeValueType::Int)],
-            matches_pattern!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
+            pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
         ),
         rising_edge_incompatible_types: (
             |idx| ConditionTypeProto::RisingEdge(ConditionTypeRisingEdge {
@@ -1757,7 +1757,7 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Bool), Some(NodeValueType::Int)],
-            matches_pattern!(TriggerFactoryError::IncompatibleNodeTypes { .. }),
+            pat!(TriggerFactoryError::IncompatibleNodeTypes { .. }),
         ),
         falling_edge_incompatible_types: (
             |idx| ConditionTypeProto::FallingEdge(ConditionTypeFallingEdge {
@@ -1765,7 +1765,7 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::Message { descriptor: None }), Some(NodeValueType::Float)],
-            matches_pattern!(TriggerFactoryError::IncompatibleNodeTypes { .. }),
+            pat!(TriggerFactoryError::IncompatibleNodeTypes { .. }),
         ),
         all_changes_with_options_incompatible_types: (
             |idx| ConditionTypeProto::AllChanges(ConditionTypeAllChanges {
@@ -1781,7 +1781,7 @@ mod tests {
                 ..Default::default()
             }),
             vec![Some(NodeValueType::MessageList { descriptor: None }), Some(NodeValueType::Bool)],
-            matches_pattern!(TriggerFactoryError::IncompatibleNodeTypes { .. }),
+            pat!(TriggerFactoryError::IncompatibleNodeTypes { .. }),
         ),
     );
     #[test]
@@ -1811,7 +1811,7 @@ mod tests {
 
         assert_that!(
             result,
-            err(matches_pattern!(TriggerFactoryError::InvalidEdgeOptions {
+            err(pat!(TriggerFactoryError::InvalidEdgeOptions {
                 edge_options: &edge_options,
                 error: result_of_ref!(
                     |error| format!("{error:#}"),
@@ -1947,7 +1947,7 @@ mod tests {
 
         let result = factory.validate_using_context_with(&trigger, vec![None], None);
 
-        assert_that!(result, err(matches_pattern!(TriggerFactoryError::InvalidEdgeOptions { .. })));
+        assert_that!(result, err(pat!(TriggerFactoryError::InvalidEdgeOptions { .. })));
     }
 
     #[test]
@@ -2021,7 +2021,7 @@ mod tests {
             trigger.mut_conditional_trigger().condition_type = condition_type;
 
             let err = factory.validate_using_context_with(&trigger, vec![Some(NodeValueType::Bool)], None).unwrap_err();
-            assert_that!(err, matches_pattern!(TriggerFactoryError::InvalidConditionTypeProto { .. }));
+            assert_that!(err, pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }));
         },
 
         rising_edge_fire_initial_and_options: (
