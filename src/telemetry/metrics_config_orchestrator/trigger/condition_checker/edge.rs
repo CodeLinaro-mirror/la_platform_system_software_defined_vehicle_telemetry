@@ -105,7 +105,7 @@ impl EdgeDetectionOptions {
             }
         };
 
-        for (edge, edge_options) in to_check.iter() {
+        for (edge, edge_options) in to_check {
             if edge.is_edge(prev, cur)? {
                 return Ok(Some((*edge, *edge_options)));
             }

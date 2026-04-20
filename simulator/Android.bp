@@ -36,8 +36,6 @@ rust_defaults {
         "-D clippy::clone_on_ref_ptr",
         "-D clippy::collection_is_never_read",
         "-D clippy::equatable_if_let",
-        "-D clippy::explicit_into_iter_loop",
-        "-D clippy::explicit_iter_loop",
         "-D clippy::filetype_is_file",
         "-D clippy::indexing_slicing",
         "-D clippy::match_bool",

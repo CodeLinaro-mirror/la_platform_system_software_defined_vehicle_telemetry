@@ -312,7 +312,7 @@ mod tests {
             (Some(Int32Value { value: 7, ..Default::default() }), None),
         ];
 
-        for (config, messages) in subscribe_calls.clone().into_iter() {
+        for (config, messages) in subscribe_calls.clone() {
             publisher
                 .expect_subscribe()
                 .once()
@@ -320,7 +320,7 @@ mod tests {
                 .return_once(move |_config| stream::iter(messages).boxed());
         }
 
-        for (config, message) in on_demand_calls.clone().into_iter() {
+        for (config, message) in on_demand_calls.clone() {
             publisher
                 .expect_get_on_demand()
                 .once()
@@ -331,10 +331,10 @@ mod tests {
         let registration = registry.register(publisher).unwrap();
         let publisher_binder = rx.await;
 
-        for (config, messages) in subscribe_calls.into_iter() {
+        for (config, messages) in subscribe_calls {
             let mut subscriber = MockISubscriber::new();
             let mut seq = Sequence::new();
-            for message in messages.into_iter() {
+            for message in messages {
                 subscriber
                     .expect_sendData()
                     .once()
@@ -349,7 +349,7 @@ mod tests {
             );
         }
 
-        for (config, message) in on_demand_calls.into_iter() {
+        for (config, message) in on_demand_calls {
             let result = publisher_binder
                 .getLatestMessage(
                     config.map(|config| ProtobufCodec::encode(config).unwrap()).as_deref(),

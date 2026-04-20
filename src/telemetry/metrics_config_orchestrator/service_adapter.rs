@@ -1428,7 +1428,7 @@ mod tests_with_mockall {
         let accessor = Arc::new(accessor);
         let service_adapter = create_service_adapter(Arc::clone(&accessor));
 
-        for (config, fetch_last_message, _) in steps.into_iter() {
+        for (config, fetch_last_message, _) in steps {
             let outcome = Arc::clone(&service_adapter)
                 .subscribe(
                     SERVICE_NAME,
@@ -1502,7 +1502,7 @@ mod tests_with_mockall {
         let accessor = Arc::new(accessor);
         let service_adapter = create_service_adapter(Arc::clone(&accessor));
 
-        for fetch_last_message in fetch_last_message_values.into_iter() {
+        for fetch_last_message in fetch_last_message_values {
             let outcome = Arc::clone(&service_adapter)
                 .subscribe(
                     SERVICE_NAME,
@@ -1585,7 +1585,7 @@ mod tests_with_mockall {
         let accessor = Arc::new(accessor);
         let service_adapter = create_service_adapter(Arc::clone(&accessor));
 
-        for fetch_last_message in fetch_last_message_values.into_iter() {
+        for fetch_last_message in fetch_last_message_values {
             let subscription = Arc::clone(&service_adapter)
                 .subscribe(
                     SERVICE_NAME,
@@ -1855,7 +1855,7 @@ mod tests_with_mockall {
 
             // Give the code some time to process the messages before unsubscribing.
             sleep(Duration::from_millis(200)).await;
-            for subscription in subscriptions.into_iter() {
+            for subscription in subscriptions {
                 service_adapter.unsubscribe(subscription).await;
             }
 

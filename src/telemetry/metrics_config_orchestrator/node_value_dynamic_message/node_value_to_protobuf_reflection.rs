@@ -73,7 +73,7 @@ fn push_vec_content<T>(
 where
     T: ToReflectValueBox,
 {
-    for value in list.iter() {
+    for value in list {
         repeated.push(value.to_reflect_value_box(&repeated.element_type())?);
     }
     Ok(())

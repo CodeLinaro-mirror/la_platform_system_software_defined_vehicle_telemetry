@@ -222,7 +222,7 @@ impl ConfigurablePublisherRegistry {
             mpsc::unbounded_channel::<Vec<CancellationCallback>>();
         tokio::spawn(async move {
             while let Some(cancellation_callbacks) = cancellation_receiver.recv().await {
-                for cancellation_callback in cancellation_callbacks.into_iter() {
+                for cancellation_callback in cancellation_callbacks {
                     cancellation_callback();
                 }
             }
