@@ -182,105 +182,38 @@ mod tests {
 
     use binder::BinderFeatures;
     use google_sdv_telemetry::aidl::google::sdv::telemetry::ITelemetryApiStatusListener::BnTelemetryApiStatusListener;
+    use google_sdv_telemetry::aidl::google::sdv::telemetry::ITelemetryApiStatusListener::MockITelemetryApiStatusListener;
     use google_sdv_telemetry::aidl::google::sdv::telemetry::ITelemetryMiscStatusListener::BnTelemetryMiscStatusListener;
+    use google_sdv_telemetry::aidl::google::sdv::telemetry::ITelemetryMiscStatusListener::MockITelemetryMiscStatusListener;
     use google_sdv_telemetry::aidl::google::sdv::telemetry::status::{
         StatusDetails::AggregationPublisherErrorDetails::AggregationPublisherErrorDetails,
         StatusDetails::StatusDetails,
     };
-    use sdv_telemetry_test_utils::assert_matches;
+    use mockall::predicate as m;
+    use sdv_telemetry_binder_utils::MockBinderAdapter;
+    use sdv_telemetry_test_utils::{assert_matches, oneshot_callback_opaque};
     use std::sync::Arc;
 
-    #[derive(Clone)]
-    struct MockTelemetryApiStatusListener {
-        last_call: Arc<Mutex<Option<(i32, StatusCodes)>>>,
-    }
-
-    impl binder::Interface for MockTelemetryApiStatusListener {}
-
-    impl MockTelemetryApiStatusListener {
-        fn new() -> Self {
-            Self { last_call: Arc::new(Mutex::new(None)) }
-        }
-
-        pub fn get_last_call(&self) -> Option<(i32, StatusCodes)> {
-            *self.last_call.lock()
-        }
-    }
-
-    impl ITelemetryApiStatusListener for MockTelemetryApiStatusListener {
-        fn sendStatus(
-            &self,
-            api_call_id: i32,
-            status_code: StatusCodes,
-            _status_msg: &str,
-        ) -> binder::Result<()> {
-            self.last_call.lock().replace((api_call_id, status_code));
-            Ok(())
-        }
-    }
-
-    /// This struct is defined to implement ITelemetryMiscStatusListener AIDL interface for unit
-    /// testing purposes
-    #[derive(Clone)]
-    struct MockTelemetryMiscStatusListener {
-        last_call: Arc<Mutex<Option<StatusCodes>>>,
-    }
-
-    impl binder::Interface for MockTelemetryMiscStatusListener {}
-
-    impl MockTelemetryMiscStatusListener {
-        fn new() -> Self {
-            Self { last_call: Arc::new(Mutex::new(None)) }
-        }
-
-        pub fn get_last_call(&self) -> Option<StatusCodes> {
-            *self.last_call.lock()
-        }
-    }
-
-    impl ITelemetryMiscStatusListener for MockTelemetryMiscStatusListener {
-        fn sendStatus(&self, status: &TelemetryServiceStatus) -> binder::Result<()> {
-            self.last_call.lock().replace(status.code);
-            Ok(())
-        }
-    }
-
-    #[derive(Clone)]
-    struct MockBinderAdapter {
-        callback: Arc<Mutex<Option<Box<dyn Fn() + Send + Sync>>>>,
-    }
-
-    impl<T: binder::FromIBinder + ?Sized> BinderAdapter<T> for MockBinderAdapter {
-        fn link_to_death(
-            &self,
-            _binder: &binder::Strong<T>,
-            callback: Box<dyn Fn() + Send + Sync>,
-        ) -> Result<binder::DeathRecipient, binder::StatusCode> {
-            self.callback.lock().replace(callback);
-            Ok(binder::DeathRecipient::new(|| {}))
-        }
-    }
-
-    impl MockBinderAdapter {
-        fn new() -> Self {
-            Self { callback: Arc::new(Mutex::new(None)) }
-        }
-    }
-
     fn create_status_listener(
-        api_status_binder_adapter: Option<MockBinderAdapter>,
-        misc_status_binder_adapter: Option<MockBinderAdapter>,
+        api_status_binder_adapter: Option<MockBinderAdapter<dyn ITelemetryApiStatusListener>>,
+        misc_status_binder_adapter: Option<MockBinderAdapter<dyn ITelemetryMiscStatusListener>>,
     ) -> StatusListenerImpl {
         let mut status_listener = StatusListenerImpl::new();
         status_listener.api_status_binder_adapter =
-            Box::new(api_status_binder_adapter.unwrap_or_else(MockBinderAdapter::new));
+            Box::new(api_status_binder_adapter.unwrap_or_else(|| {
+                let mut mock = MockBinderAdapter::<dyn ITelemetryApiStatusListener>::new();
+                mock.expect_link_to_death()
+                    .returning(|_, _| Ok(binder::DeathRecipient::new(|| {})));
+                mock
+            }));
         status_listener.misc_status_binder_adapter =
-            Box::new(misc_status_binder_adapter.unwrap_or_else(MockBinderAdapter::new));
+            Box::new(misc_status_binder_adapter.unwrap_or_else(|| {
+                let mut mock = MockBinderAdapter::<dyn ITelemetryMiscStatusListener>::new();
+                mock.expect_link_to_death()
+                    .returning(|_, _| Ok(binder::DeathRecipient::new(|| {})));
+                mock
+            }));
         status_listener
-    }
-
-    fn create_default_status_listener() -> StatusListenerImpl {
-        create_status_listener(None, None)
     }
 
     fn create_status(code: StatusCodes, message: &str) -> TelemetryServiceStatus {
@@ -300,23 +233,25 @@ mod tests {
 
     #[test]
     fn send_api_status_with_listener_success() {
-        let status_listener = Arc::new(create_default_status_listener());
-        let mock_listener = MockTelemetryApiStatusListener::new();
-        let binder_listener = BnTelemetryApiStatusListener::new_binder(
-            mock_listener.clone(),
-            BinderFeatures::default(),
-        );
+        let status_listener = Arc::new(create_status_listener(None, None));
+        let mut mock_listener = MockITelemetryApiStatusListener::new();
+        mock_listener
+            .expect_sendStatus()
+            .with(
+                m::eq(1),
+                m::eq(StatusCodes::TELEMETRY_SERVICE_UNKNOWN_ERROR),
+                m::eq("Error message"),
+            )
+            .times(1)
+            .returning(|_, _, _| Ok(()));
+        let binder_listener =
+            BnTelemetryApiStatusListener::new_binder(mock_listener, BinderFeatures::default());
         Arc::clone(&status_listener).set_api_status_listener(&binder_listener).unwrap();
 
         status_listener.send_api_status(
             1,
             StatusCodes::TELEMETRY_SERVICE_UNKNOWN_ERROR,
             "Error message",
-        );
-
-        assert_eq!(
-            mock_listener.get_last_call(),
-            Some((1, StatusCodes::TELEMETRY_SERVICE_UNKNOWN_ERROR))
         );
     }
 
@@ -332,21 +267,19 @@ mod tests {
 
     #[test]
     fn send_misc_status_with_listener_success() {
-        let status_listener = Arc::new(create_default_status_listener());
-        let mock_listener = MockTelemetryMiscStatusListener::new();
-        let binder_listener = BnTelemetryMiscStatusListener::new_binder(
-            mock_listener.clone(),
-            BinderFeatures::default(),
-        );
+        let status_listener = Arc::new(create_status_listener(None, None));
+        let mut mock_listener = MockITelemetryMiscStatusListener::new();
+        mock_listener
+            .expect_sendStatus()
+            .withf(|status| status.code == StatusCodes::TELEMETRY_SERVICE_UNKNOWN_ERROR)
+            .times(1)
+            .returning(|_| Ok(()));
+        let binder_listener =
+            BnTelemetryMiscStatusListener::new_binder(mock_listener, BinderFeatures::default());
         Arc::clone(&status_listener).set_misc_status_listener(binder_listener).unwrap();
 
         let status = create_status(StatusCodes::TELEMETRY_SERVICE_UNKNOWN_ERROR, "Error message");
         status_listener.send_misc_status(status);
-
-        assert_eq!(
-            mock_listener.get_last_call().unwrap(),
-            StatusCodes::TELEMETRY_SERVICE_UNKNOWN_ERROR
-        );
     }
 
     #[test]
@@ -379,9 +312,9 @@ mod tests {
 
     #[test]
     fn set_api_status_listener_twice_fails() {
-        let status_listener = Arc::new(create_default_status_listener());
+        let status_listener = Arc::new(create_status_listener(None, None));
         let binder_listener = BnTelemetryApiStatusListener::new_binder(
-            MockTelemetryApiStatusListener::new(),
+            MockITelemetryApiStatusListener::new(),
             BinderFeatures::default(),
         );
         Arc::clone(&status_listener).set_api_status_listener(&binder_listener).unwrap();
@@ -391,33 +324,43 @@ mod tests {
         assert_eq!(result.err().unwrap().exception_code(), binder::ExceptionCode::ILLEGAL_STATE);
     }
 
-    #[test]
-    fn set_api_status_listener_cleared_on_client_death() {
-        let mock_adapter = MockBinderAdapter::new();
-        let status_listener = Arc::new(create_status_listener(Some(mock_adapter.clone()), None));
-        let mock_listener = MockTelemetryApiStatusListener::new();
-        let binder_listener =
-            BnTelemetryApiStatusListener::new_binder(mock_listener, BinderFeatures::default());
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn set_api_status_listener_cleared_on_client_death() {
+        let mut binder_adapter = MockBinderAdapter::<dyn ITelemetryApiStatusListener>::new();
+        let (tx, rx) = oneshot_callback_opaque();
+
+        binder_adapter.expect_link_to_death().times(1).returning(move |_, callback| {
+            tx(callback);
+            Ok(binder::DeathRecipient::new(|| {}))
+        });
+
+        let status_listener = Arc::new(create_status_listener(Some(binder_adapter), None));
+        let binder_listener = BnTelemetryApiStatusListener::new_binder(
+            MockITelemetryApiStatusListener::new(),
+            BinderFeatures::default(),
+        );
         Arc::clone(&status_listener)
             .set_api_status_listener(&binder_listener)
             .expect("Setting API status listener failed");
 
         // Trigger client death
-        mock_adapter.callback.lock().as_ref().unwrap()();
+        let callback = rx.await;
+        callback();
 
         assert!(status_listener.api_status_listener.lock().is_none());
     }
 
     #[test]
     fn set_misc_status_listener_twice_fails() {
-        let status_listener = Arc::new(create_default_status_listener());
-        let mock_api_status_listener = MockTelemetryApiStatusListener::new();
+        let status_listener = Arc::new(create_status_listener(None, None));
+
         let binder_api_status_listener = BnTelemetryApiStatusListener::new_binder(
-            mock_api_status_listener.clone(),
+            MockITelemetryApiStatusListener::new(),
             BinderFeatures::default(),
         );
         let binder_misc_status_listener = BnTelemetryMiscStatusListener::new_binder(
-            MockTelemetryMiscStatusListener::new(),
+            MockITelemetryMiscStatusListener::new(),
             BinderFeatures::default(),
         );
 
@@ -436,44 +379,52 @@ mod tests {
 
     #[test]
     fn set_misc_status_listener_sends_error_store() {
-        let status_listener = Arc::new(create_default_status_listener());
+        let status_listener = Arc::new(create_status_listener(None, None));
         let status = create_status(StatusCodes::TELEMETRY_SERVICE_UNKNOWN_ERROR, "Error");
         status_listener.send_misc_status(status);
 
-        let mock_listener = MockTelemetryMiscStatusListener::new();
-        let binder_listener = BnTelemetryMiscStatusListener::new_binder(
-            mock_listener.clone(),
-            BinderFeatures::default(),
-        );
+        let mut mock_listener = MockITelemetryMiscStatusListener::new();
+        mock_listener
+            .expect_sendStatus()
+            .withf(|status| status.code == StatusCodes::TELEMETRY_SERVICE_UNKNOWN_ERROR)
+            .times(1)
+            .returning(|_| Ok(()));
 
-        Arc::clone(&status_listener).set_misc_status_listener(binder_listener).unwrap();
-
-        assert_eq!(
-            mock_listener.get_last_call().unwrap(),
-            StatusCodes::TELEMETRY_SERVICE_UNKNOWN_ERROR
-        );
-    }
-
-    #[test]
-    fn set_misc_status_listener_cleared_on_client_death() {
-        let mock_adapter = MockBinderAdapter::new();
-        let status_listener = Arc::new(create_status_listener(None, Some(mock_adapter.clone())));
-        let mock_listener = MockTelemetryMiscStatusListener::new();
         let binder_listener =
             BnTelemetryMiscStatusListener::new_binder(mock_listener, BinderFeatures::default());
+
+        Arc::clone(&status_listener).set_misc_status_listener(binder_listener).unwrap();
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn set_misc_status_listener_cleared_on_client_death() {
+        let mut binder_adapter = MockBinderAdapter::<dyn ITelemetryMiscStatusListener>::new();
+        let (tx, rx) = oneshot_callback_opaque();
+        binder_adapter.expect_link_to_death().times(1).returning(move |_, callback| {
+            tx(callback);
+            Ok(binder::DeathRecipient::new(|| {}))
+        });
+
+        let status_listener = Arc::new(create_status_listener(None, Some(binder_adapter)));
+        let binder_listener = BnTelemetryMiscStatusListener::new_binder(
+            MockITelemetryMiscStatusListener::new(),
+            BinderFeatures::default(),
+        );
         Arc::clone(&status_listener).set_misc_status_listener(binder_listener).unwrap();
 
         // Trigger client death
-        mock_adapter.callback.lock().as_ref().unwrap()();
+        let callback = rx.await;
+        callback();
 
         assert!(status_listener.misc_status_listener.lock().is_none());
     }
 
     #[test]
     fn clear_api_status_listener_success() {
-        let status_listener = Arc::new(create_default_status_listener());
+        let status_listener = Arc::new(create_status_listener(None, None));
         let binder_listener = BnTelemetryApiStatusListener::new_binder(
-            MockTelemetryApiStatusListener::new(),
+            MockITelemetryApiStatusListener::new(),
             BinderFeatures::default(),
         );
         Arc::clone(&status_listener).set_api_status_listener(&binder_listener).unwrap();
@@ -485,9 +436,9 @@ mod tests {
 
     #[test]
     fn clear_misc_status_listener_success() {
-        let status_listener = Arc::new(create_default_status_listener());
+        let status_listener = Arc::new(create_status_listener(None, None));
         let binder_listener = BnTelemetryMiscStatusListener::new_binder(
-            MockTelemetryMiscStatusListener::new(),
+            MockITelemetryMiscStatusListener::new(),
             BinderFeatures::default(),
         );
         Arc::clone(&status_listener).set_misc_status_listener(binder_listener).unwrap();
