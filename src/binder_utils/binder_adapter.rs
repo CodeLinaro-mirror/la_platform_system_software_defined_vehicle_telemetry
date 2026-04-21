@@ -16,15 +16,18 @@
 
 use binder::IBinder;
 
+type Callback = Box<dyn Fn() + Send + Sync>;
+
 /// Adapter interface in order to fake certain binder API calls that are only implemented
 /// for remote binders in tests, which use local binders.
+#[mockall::automock]
 pub trait BinderAdapter<T: binder::FromIBinder + ?Sized>: Send + Sync {
     /// Subscribe to death notifications from the binder.
     /// Subscription is removed when the returned death recipient is dropped.
     fn link_to_death(
         &self,
         binder: &binder::Strong<T>,
-        callback: Box<dyn Fn() + Send + Sync>,
+        callback: Callback,
     ) -> Result<binder::DeathRecipient, binder::StatusCode>;
 }
 
@@ -35,7 +38,7 @@ impl<T: binder::FromIBinder + ?Sized> BinderAdapter<T> for BinderAdapterImpl {
     fn link_to_death(
         &self,
         binder: &binder::Strong<T>,
-        callback: Box<dyn Fn() + Send + Sync>,
+        callback: Callback,
     ) -> Result<binder::DeathRecipient, binder::StatusCode> {
         let mut death_recipient = binder::DeathRecipient::new(callback);
         binder.as_binder().link_to_death(&mut death_recipient)?;

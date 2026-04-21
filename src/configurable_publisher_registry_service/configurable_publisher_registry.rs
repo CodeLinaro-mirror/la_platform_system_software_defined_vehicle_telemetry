@@ -418,23 +418,22 @@ mod tests {
     use super::*;
 
     use binder::BinderFeatures;
-    use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::{
-        IConfigurablePublisher::BnConfigurablePublisher,
-        ISubscriber::ISubscriber,
-    };
-    use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::IConfigurablePublisherSubscription::{
-        IConfigurablePublisherSubscription,
-        BnConfigurablePublisherSubscription,
-    };
-    use parking_lot::Mutex;
+    use futures::Stream;
+    use futures::StreamExt;
+    use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::IConfigurablePublisher::BnConfigurablePublisher;
+    use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::IConfigurablePublisher::MockIConfigurablePublisher;
+    use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::IConfigurablePublisherSubscription::BnConfigurablePublisherSubscription;
+    use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::IConfigurablePublisherSubscription::MockIConfigurablePublisherSubscription;
     use protobuf::reflect::ReflectValueRef;
     use protobuf::well_known_types::{any::Any, empty::Empty, wrappers::Int32Value, wrappers::Int64Value};
     use protobuf::{Message, MessageFull};
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, Weak};
+    use std::sync::Arc;
+    use sdv_telemetry_binder_utils::MockBinderAdapter;
     use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::parameterized_test;
     use sdv_telemetry_test_utils::match_unwrap;
+    use tokio::sync::mpsc;
+    use tokio_stream::wrappers::UnboundedReceiverStream;
     use googletest::expect_that;
     use googletest::assert_that;
     use googletest::matchers::{err, ok, eq, pat};
@@ -450,125 +449,31 @@ mod tests {
         Box::new(|| unreachable!())
     }
 
-    #[derive(Clone)]
-    struct MockConfigurablePublisher {
-        /// The last configuration object that was passed to the mock.
-        last_configuration: Arc<Mutex<Option<Vec<u8>>>>,
-        /// The next message that will be returned by getLatestMessage.
-        next_latest_message: Arc<Mutex<Option<Vec<u8>>>>,
-        /// The number of times subscribe function of the mock was called.
-        num_subscribe_calls: Arc<AtomicU32>,
-        /// The number of times subscribe function of the mock was called.
-        num_unsubscribe_calls: Arc<AtomicU32>,
-        /// Specifies whether the mock supports gets or returns unsupported error when called.
-        supports_get: bool,
-    }
-
-    impl binder::Interface for MockConfigurablePublisher {}
-
-    impl IConfigurablePublisher for MockConfigurablePublisher {
-        fn createSubscription(
-            &self,
-            _subscriber: &binder::Strong<dyn ISubscriber>,
-            configuration: Option<&[u8]>,
-        ) -> binder::Result<binder::Strong<dyn IConfigurablePublisherSubscription>> {
-            *self.last_configuration.lock() = configuration.map(|config| config.to_owned());
-            self.num_subscribe_calls.fetch_add(1, Ordering::AcqRel);
-
-            let binder_subscription = BnConfigurablePublisherSubscription::new_binder(
-                MockConfigurablePublisherSubscription {
-                    num_unsubscribe_calls: Arc::downgrade(&self.num_unsubscribe_calls),
-                },
-                BinderFeatures::default(),
-            );
-            Ok(binder_subscription)
-        }
-
-        fn getLatestMessage(
-            &self,
-            configuration: Option<&[u8]>,
-        ) -> binder::Result<Option<Vec<u8>>> {
-            *self.last_configuration.lock() = configuration.map(|config| config.to_owned());
-
-            if self.supports_get {
-                Ok(self.next_latest_message.lock().take())
-            } else {
-                Err(binder::Status::new_exception(
-                    binder::ExceptionCode::UNSUPPORTED_OPERATION,
-                    None,
-                ))
-            }
-        }
-    }
-
-    impl MockConfigurablePublisher {
-        pub fn new(supports_get: bool) -> Self {
-            Self {
-                last_configuration: Arc::new(Mutex::new(None)),
-                next_latest_message: Arc::new(Mutex::new(None)),
-                num_subscribe_calls: Arc::new(AtomicU32::new(0)),
-                num_unsubscribe_calls: Arc::new(AtomicU32::new(0)),
-                supports_get,
-            }
-        }
-
-        pub fn get_num_subscribe_calls(&self) -> u32 {
-            self.num_subscribe_calls.load(Ordering::Acquire)
-        }
-
-        pub fn get_num_unsubscribe_calls(&self) -> u32 {
-            self.num_unsubscribe_calls.load(Ordering::Acquire)
-        }
-    }
-
-    struct MockConfigurablePublisherSubscription {
-        num_unsubscribe_calls: Weak<AtomicU32>,
-    }
-
-    impl binder::Interface for MockConfigurablePublisherSubscription {}
-
-    impl IConfigurablePublisherSubscription for MockConfigurablePublisherSubscription {
-        fn unsubscribe(&self) -> binder::Result<()> {
-            self.num_unsubscribe_calls.upgrade().unwrap().fetch_add(1, Ordering::AcqRel);
-            Ok(())
-        }
-    }
-
-    #[derive(Clone)]
-    struct MockBinderAdapter {
-        callback: Arc<Mutex<Option<Box<dyn Fn() + Send + Sync>>>>,
-    }
-
-    impl<T: binder::FromIBinder + ?Sized> BinderAdapter<T> for MockBinderAdapter {
-        fn link_to_death(
-            &self,
-            _binder: &binder::Strong<T>,
-            callback: Box<dyn Fn() + Send + Sync>,
-        ) -> Result<binder::DeathRecipient, binder::StatusCode> {
-            self.callback.lock().replace(callback);
-            Ok(binder::DeathRecipient::new(|| {}))
-        }
-    }
-
-    impl MockBinderAdapter {
-        fn new() -> Self {
-            Self { callback: Arc::new(Mutex::new(None)) }
-        }
-    }
-
-    async fn create_registry() -> (Arc<ConfigurablePublisherRegistry>, MockBinderAdapter) {
+    async fn create_registry()
+    -> (Arc<ConfigurablePublisherRegistry>, impl Stream<Item = Box<dyn Fn() + Send + Sync>>) {
         let mut configurable_publisher_registry = ConfigurablePublisherRegistry::new();
-        let binder_adapter = MockBinderAdapter::new();
-        configurable_publisher_registry.binder_adapter = Box::new(binder_adapter.clone());
+
+        let (death_callback_tx, death_callback_rx) = mpsc::unbounded_channel();
+
+        let mut binder_adapter = MockBinderAdapter::<dyn IConfigurablePublisher>::new();
+        binder_adapter.expect_link_to_death().times(..).returning(move |_, callback| {
+            // If the receiver was dropped, sending may fail. That's fine. It
+            // just means that the test doesn't care about death callbacks.
+            let _ = death_callback_tx.send(callback);
+            Ok(binder::DeathRecipient::new(|| {}))
+        });
+
+        configurable_publisher_registry.binder_adapter = Box::new(binder_adapter);
         let configurable_publisher_registry = Arc::new(configurable_publisher_registry);
 
-        (configurable_publisher_registry, binder_adapter)
+        (configurable_publisher_registry, UnboundedReceiverStream::new(death_callback_rx))
     }
 
     async fn create_registry_and_register_publisher(
-        configurable_publisher: MockConfigurablePublisher,
-    ) -> (Arc<ConfigurablePublisherRegistry>, MockBinderAdapter) {
-        let (configurable_publisher_registry, binder_adapter) = create_registry().await;
+        configurable_publisher: MockIConfigurablePublisher,
+        supports_get: bool,
+    ) -> (Arc<ConfigurablePublisherRegistry>, impl Stream<Item = Box<dyn Fn() + Send + Sync>>) {
+        let (configurable_publisher_registry, death_callback_stream) = create_registry().await;
 
         let message_descriptor = Int64Value::descriptor();
         let file_descriptor_set = FileDescriptorSet {
@@ -580,7 +485,7 @@ mod tests {
             serviceName: SERVICE_NAME.to_string(),
             fileDescriptorSet: Some(file_descriptor_set.write_to_bytes().unwrap()),
             messageTypeName: format!(".{}", message_descriptor.full_name()),
-            supportsGet: configurable_publisher.supports_get,
+            supportsGet: supports_get,
             fileDescriptorProto: None,
         };
 
@@ -592,7 +497,7 @@ mod tests {
             .await
             .unwrap();
 
-        (configurable_publisher_registry, binder_adapter)
+        (configurable_publisher_registry, death_callback_stream)
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -624,7 +529,7 @@ mod tests {
             };
 
             let configurable_publisher = BnConfigurablePublisher::new_binder(
-                MockConfigurablePublisher::new(false),
+                MockIConfigurablePublisher::new(),
                 BinderFeatures::default(),
             );
 
@@ -669,9 +574,9 @@ mod tests {
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn get_metadata_success() {
-        let configurable_publisher = MockConfigurablePublisher::new(true);
+        let configurable_publisher = MockIConfigurablePublisher::new();
         let (configurable_publisher_registry, _) =
-            create_registry_and_register_publisher(configurable_publisher).await;
+            create_registry_and_register_publisher(configurable_publisher, true).await;
 
         let res =
             configurable_publisher_registry.get_metadata(SERVICE_NAME).await.unwrap().unwrap();
@@ -692,9 +597,9 @@ mod tests {
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn get_message_provider_get_not_supported_success() {
-        let configurable_publisher = MockConfigurablePublisher::new(false);
+        let configurable_publisher = MockIConfigurablePublisher::new();
         let (configurable_publisher_registry, _) =
-            create_registry_and_register_publisher(configurable_publisher).await;
+            create_registry_and_register_publisher(configurable_publisher, false).await;
 
         let outcome = configurable_publisher_registry.get_message_provider(SERVICE_NAME).await;
 
@@ -706,10 +611,24 @@ mod tests {
     async fn get_message_provider_success() {
         let config = Int32Value { value: 42, ..Default::default() };
         let msg = Int64Value { value: 442, ..Default::default() };
-        let configurable_publisher = MockConfigurablePublisher::new(true);
-        configurable_publisher.next_latest_message.lock().replace(msg.write_to_bytes().unwrap());
+
+        let mut configurable_publisher = MockIConfigurablePublisher::new();
+        let msg_clone = msg.clone();
+        let config_clone = config.clone();
+        configurable_publisher
+            .expect_getLatestMessage()
+            .withf(move |actual_config| {
+                let actual_config = Any::parse_from_bytes(actual_config.unwrap())
+                    .unwrap()
+                    .unpack::<Int32Value>()
+                    .unwrap()
+                    .unwrap();
+                config_clone == actual_config
+            })
+            .returning(move |_config| Ok(Some(msg_clone.write_to_bytes().unwrap())));
+
         let (configurable_publisher_registry, _) =
-            create_registry_and_register_publisher(configurable_publisher.clone()).await;
+            create_registry_and_register_publisher(configurable_publisher, true).await;
 
         let outcome = configurable_publisher_registry.get_message_provider(SERVICE_NAME).await;
         let message_provider = match_unwrap!(
@@ -722,14 +641,6 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        let last_config = Any::parse_from_bytes(
-            configurable_publisher.last_configuration.lock().as_ref().unwrap(),
-        )
-        .unwrap()
-        .unpack::<Int32Value>()
-        .unwrap()
-        .unwrap();
-        assert_eq!(last_config, config);
         let field_descriptor = res.descriptor_dyn().field_by_name("value").unwrap();
         assert_eq!(field_descriptor.get_singular(&*res).unwrap(), ReflectValueRef::I64(msg.value));
     }
@@ -737,11 +648,12 @@ mod tests {
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn register_publisher_death_notification_removes_entry() {
-        let configurable_publisher = MockConfigurablePublisher::new(false);
-        let (configurable_publisher_registry, binder_adapter) =
-            create_registry_and_register_publisher(configurable_publisher).await;
+        let configurable_publisher = MockIConfigurablePublisher::new();
+        let (configurable_publisher_registry, mut death_callback_stream) =
+            create_registry_and_register_publisher(configurable_publisher, false).await;
 
-        binder_adapter.callback.lock().as_ref().unwrap()();
+        let death_callback = death_callback_stream.next().await.unwrap();
+        (death_callback)();
 
         assert!(configurable_publisher_registry.publisher_entries.is_empty());
     }
@@ -752,9 +664,15 @@ mod tests {
         create_subscription_success,
 
         |fetch_last_message| async move {
-            let configurable_publisher = MockConfigurablePublisher::new(false);
+            let mut configurable_publisher = MockIConfigurablePublisher::new();
+            configurable_publisher.expect_createSubscription()
+                .times(1)
+                .returning(|_, _| {
+                    let subscription = MockIConfigurablePublisherSubscription::new();
+                    Ok(BnConfigurablePublisherSubscription::new_binder(subscription, BinderFeatures::default()))
+                });
             let (configurable_publisher_registry, _) =
-                create_registry_and_register_publisher(configurable_publisher.clone()).await;
+                create_registry_and_register_publisher(configurable_publisher, false).await;
 
             let outcome = configurable_publisher_registry
                 .create_subscription(
@@ -775,7 +693,6 @@ mod tests {
                 }
             );
 
-            assert_eq!(configurable_publisher.get_num_subscribe_calls(), 1);
             assert!(configurable_publisher_registry.publisher_entries.contains_key(SERVICE_NAME));
         },
 
@@ -806,9 +723,17 @@ mod tests {
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn unsubscribe_success() {
-        let configurable_publisher = MockConfigurablePublisher::new(false);
+        let mut configurable_publisher = MockIConfigurablePublisher::new();
+        configurable_publisher.expect_createSubscription().times(1).returning(|_, _| {
+            let mut subscription = MockIConfigurablePublisherSubscription::new();
+            subscription.expect_unsubscribe().times(1).returning(|| Ok(()));
+            Ok(BnConfigurablePublisherSubscription::new_binder(
+                subscription,
+                BinderFeatures::default(),
+            ))
+        });
         let (configurable_publisher_registry, _) =
-            create_registry_and_register_publisher(configurable_publisher.clone()).await;
+            create_registry_and_register_publisher(configurable_publisher, false).await;
 
         let outcome = configurable_publisher_registry
             .create_subscription(
@@ -829,17 +754,21 @@ mod tests {
             } => subscription
         );
         subscription.unsubscribe().await;
-
-        assert_eq!(configurable_publisher.get_num_subscribe_calls(), 1);
-        assert_eq!(configurable_publisher.get_num_unsubscribe_calls(), 1);
     }
 
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn unregister_success() {
-        let configurable_publisher = MockConfigurablePublisher::new(false);
+        let mut configurable_publisher = MockIConfigurablePublisher::new();
+        configurable_publisher.expect_createSubscription().times(1).returning(|_, _| {
+            let subscription = MockIConfigurablePublisherSubscription::new();
+            Ok(BnConfigurablePublisherSubscription::new_binder(
+                subscription,
+                BinderFeatures::default(),
+            ))
+        });
         let (configurable_publisher_registry, _) =
-            create_registry_and_register_publisher(configurable_publisher.clone()).await;
+            create_registry_and_register_publisher(configurable_publisher, false).await;
 
         let outcome = configurable_publisher_registry
             .create_subscription(
@@ -863,17 +792,21 @@ mod tests {
         configurable_publisher_registry.unregister_publisher(SERVICE_NAME).await.unwrap();
 
         assert!(!configurable_publisher_registry.publisher_entries.contains_key(SERVICE_NAME));
-
-        // Unregistering doesn't unsubscribe from the publisher.
-        assert_eq!(configurable_publisher.get_num_unsubscribe_calls(), 0);
     }
 
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn unregister_incorrect_service_name_returns_ok() {
-        let configurable_publisher = MockConfigurablePublisher::new(false);
+        let mut configurable_publisher = MockIConfigurablePublisher::new();
+        configurable_publisher.expect_createSubscription().times(1).returning(|_, _| {
+            let subscription = MockIConfigurablePublisherSubscription::new();
+            Ok(BnConfigurablePublisherSubscription::new_binder(
+                subscription,
+                BinderFeatures::default(),
+            ))
+        });
         let (configurable_publisher_registry, _) =
-            create_registry_and_register_publisher(configurable_publisher).await;
+            create_registry_and_register_publisher(configurable_publisher, false).await;
 
         let outcome = configurable_publisher_registry
             .create_subscription(
@@ -978,14 +911,14 @@ mod tests {
     #[tokio::test]
     async fn register_publisher_conflicting_file_descriptor_sources_fails() {
         let configurable_publisher_registry = Arc::new(ConfigurablePublisherRegistry::new());
-        let configurable_publisher = MockConfigurablePublisher::new(false);
+        let configurable_publisher = MockIConfigurablePublisher::new();
 
         let message_descriptor = Int64Value::descriptor();
 
         let publisher_info = PublisherInfo {
             serviceName: SERVICE_NAME.to_string(),
             messageTypeName: format!(".{}", message_descriptor.full_name()),
-            supportsGet: configurable_publisher.supports_get,
+            supportsGet: false,
 
             // Set both to trigger the error
             fileDescriptorSet: Some(

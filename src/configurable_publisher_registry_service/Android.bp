@@ -64,9 +64,11 @@ rust_test {
     defaults: ["libsdv_telemetry_configurable_publisher_defaults"],
     rustlibs: [
         // keep-sorted start
+        "libfutures",
         "libgoogletest_rust",
         "librand",
         "libsdv_telemetry_test_utils",
+        "libtokio_stream",
         // keep-sorted end
     ],
     test_suites: [

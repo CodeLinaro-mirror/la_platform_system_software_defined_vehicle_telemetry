@@ -117,22 +117,18 @@ impl ConfigurablePublisherRegistryService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::IConfigurablePublisherRegistry::{IConfigurablePublisherRegistry, BpConfigurablePublisherRegistry};
 
     use binder::BinderFeatures;
-    use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::{
-        IConfigurablePublisher::BnConfigurablePublisher,
-        ISubscriber::ISubscriber,
-        PublisherInfo::PublisherInfo,
-    };
-    use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::IConfigurablePublisherSubscription::{
-        IConfigurablePublisherSubscription,
-        BnConfigurablePublisherSubscription,
-    };
+    use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::IConfigurablePublisher::BnConfigurablePublisher;
+    use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::IConfigurablePublisher::MockIConfigurablePublisher;
+    use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::IConfigurablePublisherRegistry::BpConfigurablePublisherRegistry;
+    use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::IConfigurablePublisherRegistry::IConfigurablePublisherRegistry;
+    use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::PublisherInfo::PublisherInfo;
     use googletest::assert_that;
     use googletest::matchers::ok;
     use protobuf::descriptor::FileDescriptorSet;
-    use protobuf::{Message, MessageFull};
+    use protobuf::Message;
+    use protobuf::MessageFull;
     use protobuf::well_known_types::wrappers::Int64Value;
     use rand::seq::SliceRandom;
     use rand::thread_rng;
@@ -141,57 +137,6 @@ mod tests {
     const SERVICE_NAME2: &str = "CONFIGURABLE_PUB_SERVICE2";
     const SERVICE_NAME3: &str = "CONFIGURABLE_PUB_SERVICE3";
     const SERVICE_NAME4: &str = "CONFIGURABLE_PUB_SERVICE4";
-
-    struct MockConfigurablePublisher {
-        /// Specifies whether the mock supports gets or returns unsupported error when called.
-        supports_get: bool,
-    }
-
-    impl binder::Interface for MockConfigurablePublisher {}
-
-    impl IConfigurablePublisher for MockConfigurablePublisher {
-        fn createSubscription(
-            &self,
-            _subscriber: &binder::Strong<dyn ISubscriber>,
-            _configuration: Option<&[u8]>,
-        ) -> binder::Result<binder::Strong<dyn IConfigurablePublisherSubscription>> {
-            let binder_subscription = BnConfigurablePublisherSubscription::new_binder(
-                MockConfigurablePublisherSubscription,
-                BinderFeatures::default(),
-            );
-            Ok(binder_subscription)
-        }
-
-        fn getLatestMessage(
-            &self,
-            _configuration: Option<&[u8]>,
-        ) -> binder::Result<Option<Vec<u8>>> {
-            if self.supports_get {
-                Ok(Some(Vec::<u8>::new()))
-            } else {
-                Err(binder::Status::new_exception(
-                    binder::ExceptionCode::UNSUPPORTED_OPERATION,
-                    None,
-                ))
-            }
-        }
-    }
-
-    impl MockConfigurablePublisher {
-        pub fn new(supports_get: bool) -> Self {
-            Self { supports_get }
-        }
-    }
-
-    struct MockConfigurablePublisherSubscription;
-
-    impl binder::Interface for MockConfigurablePublisherSubscription {}
-
-    impl IConfigurablePublisherSubscription for MockConfigurablePublisherSubscription {
-        fn unsubscribe(&self) -> binder::Result<()> {
-            Ok(())
-        }
-    }
 
     fn connect_to_service()
     -> Result<binder::Strong<dyn IConfigurablePublisherRegistry>, binder::StatusCode> {
@@ -207,7 +152,7 @@ mod tests {
     async fn register_publisher_with_deprecated_file_descriptor_proto_success() {
         let service =
             connect_to_service().expect("Failed to connect to IConfigurablePublisherRegistry");
-        let configurable_publisher = MockConfigurablePublisher::new(false);
+        let configurable_publisher = MockIConfigurablePublisher::new();
 
         let message_descriptor = Int64Value::descriptor();
 
@@ -217,7 +162,7 @@ mod tests {
                 message_descriptor.file_descriptor_proto().write_to_bytes().unwrap(),
             ),
             messageTypeName: format!(".{}", message_descriptor.full_name()),
-            supportsGet: configurable_publisher.supports_get,
+            supportsGet: false,
             fileDescriptorSet: None,
         };
 
@@ -234,7 +179,7 @@ mod tests {
     async fn register_publisher_with_file_descriptor_set_success() {
         let service =
             connect_to_service().expect("Failed to connect to IConfigurablePublisherRegistry");
-        let configurable_publisher = MockConfigurablePublisher::new(false);
+        let configurable_publisher = MockIConfigurablePublisher::new();
 
         let message_descriptor = Int64Value::descriptor();
 
@@ -242,7 +187,7 @@ mod tests {
             serviceName: SERVICE_NAME4.to_string(),
             fileDescriptorProto: None,
             messageTypeName: format!(".{}", message_descriptor.full_name()),
-            supportsGet: configurable_publisher.supports_get,
+            supportsGet: false,
             fileDescriptorSet: Some(
                 FileDescriptorSet {
                     file: vec![message_descriptor.file_descriptor_proto().to_owned()],
@@ -265,7 +210,7 @@ mod tests {
     async fn invalid_file_descriptor_proto_register_publisher_failed() {
         let service =
             connect_to_service().expect("Failed to connect to IConfigurablePublisherRegistry");
-        let configurable_publisher = MockConfigurablePublisher::new(false);
+        let configurable_publisher = MockIConfigurablePublisher::new();
 
         let message_descriptor = Int64Value::descriptor();
 
@@ -282,7 +227,7 @@ mod tests {
             serviceName: SERVICE_NAME.to_string(),
             fileDescriptorProto: Some(invalid_file_descriptor_proto),
             messageTypeName: format!(".{}", descriptor.full_name()),
-            supportsGet: configurable_publisher.supports_get,
+            supportsGet: false,
             fileDescriptorSet: None,
         };
 
@@ -303,7 +248,7 @@ mod tests {
     async fn invalid_file_descriptor_set_register_publisher_failed() {
         let service =
             connect_to_service().expect("Failed to connect to IConfigurablePublisherRegistry");
-        let configurable_publisher = MockConfigurablePublisher::new(false);
+        let configurable_publisher = MockIConfigurablePublisher::new();
 
         let message_descriptor = Int64Value::descriptor();
 
@@ -320,7 +265,7 @@ mod tests {
         let publisher_info = PublisherInfo {
             serviceName: SERVICE_NAME.to_string(),
             messageTypeName: format!(".{}", message_descriptor.full_name()),
-            supportsGet: configurable_publisher.supports_get,
+            supportsGet: false,
 
             fileDescriptorSet: Some(invalid_file_descriptor_set),
             fileDescriptorProto: None,
@@ -343,7 +288,7 @@ mod tests {
     async fn invalid_message_type_name_register_publisher_failed() {
         let service =
             connect_to_service().expect("Failed to connect to IConfigurablePublisherRegistry");
-        let configurable_publisher = MockConfigurablePublisher::new(false);
+        let configurable_publisher = MockIConfigurablePublisher::new();
 
         let publisher_info = PublisherInfo {
             serviceName: SERVICE_NAME.to_string(),
@@ -351,7 +296,7 @@ mod tests {
                 Int64Value::descriptor().file_descriptor_proto().write_to_bytes().unwrap(),
             ),
             messageTypeName: ".InvalidMessageTypeName".to_string(),
-            supportsGet: configurable_publisher.supports_get,
+            supportsGet: false,
             fileDescriptorSet: None,
         };
 
@@ -372,7 +317,7 @@ mod tests {
     async fn service_already_registered_register_publisher_failed() {
         let service =
             connect_to_service().expect("Failed to connect to IConfigurablePublisherRegistry");
-        let configurable_publisher = MockConfigurablePublisher::new(false);
+        let configurable_publisher = MockIConfigurablePublisher::new();
 
         let message_descriptor = Int64Value::descriptor();
         let file_descriptor_proto = message_descriptor.file_descriptor_proto();
@@ -381,7 +326,7 @@ mod tests {
             serviceName: SERVICE_NAME2.to_string(),
             fileDescriptorProto: Some(file_descriptor_proto.write_to_bytes().unwrap()),
             messageTypeName: format!(".{}", message_descriptor.full_name()),
-            supportsGet: configurable_publisher.supports_get,
+            supportsGet: false,
             fileDescriptorSet: None,
         };
 
@@ -404,7 +349,7 @@ mod tests {
     async fn unregister_publisher_success() {
         let service =
             connect_to_service().expect("Failed to connect to IConfigurablePublisherRegistry");
-        let configurable_publisher = MockConfigurablePublisher::new(false);
+        let configurable_publisher = MockIConfigurablePublisher::new();
 
         let message_descriptor = Int64Value::descriptor();
         let file_descriptor_proto = message_descriptor.file_descriptor_proto();
@@ -413,7 +358,7 @@ mod tests {
             serviceName: SERVICE_NAME3.to_string(),
             fileDescriptorProto: Some(file_descriptor_proto.write_to_bytes().unwrap()),
             messageTypeName: format!(".{}", message_descriptor.full_name()),
-            supportsGet: configurable_publisher.supports_get,
+            supportsGet: false,
             fileDescriptorSet: None,
         };
 
@@ -443,7 +388,7 @@ mod tests {
             fileDescriptorProto: Some(vec![4, 5, 6]),
         };
         let publisher = BnConfigurablePublisher::new_binder(
-            MockConfigurablePublisher::new(false),
+            MockIConfigurablePublisher::new(),
             BinderFeatures::default(),
         );
 
