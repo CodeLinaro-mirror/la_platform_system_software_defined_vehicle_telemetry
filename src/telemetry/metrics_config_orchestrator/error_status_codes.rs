@@ -26,8 +26,9 @@ use sdv_telemetry_expr::{
 };
 use sdv_telemetry_service_publisher_accessor::ServicePublisherAccessorError;
 
+use crate::metrics_config_orchestrator::message_builder::value_aggregator::AggregationError;
 use crate::metrics_config_orchestrator::message_builder::{
-    AggregationError, MessageBuilderError, MessageBuilderErrorType,
+    MessageBuilderError, MessageBuilderErrorType,
 };
 
 // This trait specifies status codes of errors which are sent back to the client via Misc Status Listener

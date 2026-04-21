@@ -244,23 +244,26 @@ mod tests {
     use super::*;
     use googletest::assert_that;
     use googletest::matchers::ok;
-
     use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::{
         FieldAssignment, field_assignment::NoAggregation,
     };
+    use sdv_telemetry_test_utils::assert_matches;
 
     use self::mock::get_test_file_descriptors;
-    use crate::metrics_config_orchestrator::message_builder::value_aggregator_factory::mock::MockValueAggregatorFactory;
-    use sdv_telemetry_test_utils::assert_matches;
+    use crate::metrics_config_orchestrator::message_builder::value_aggregator::pass_through_aggregator::PassThroughAggregator;
+    use crate::metrics_config_orchestrator::message_builder::value_aggregator_factory::MockValueAggregatorFactory;
 
     // Package and message name are in to src/test_utils/test_message.proto
     const INT_FIELD_NAME: &str = "int_field";
     const TEST_MESSAGE_FULL_NAME: &str = ".google.sdv.telemetry.test.TestMessage";
 
     fn create_message_builder_factory() -> MessageBuilderFactoryImpl {
-        MessageBuilderFactoryImpl {
-            value_aggregator_factory: Box::new(MockValueAggregatorFactory::new()),
-        }
+        let mut value_aggregator_factory = MockValueAggregatorFactory::new();
+        value_aggregator_factory.expect_validate().returning(|_, _| Ok(()));
+        value_aggregator_factory
+            .expect_create()
+            .returning(|_, _| Ok((Box::new(PassThroughAggregator {}), None)));
+        MessageBuilderFactoryImpl { value_aggregator_factory: Box::new(value_aggregator_factory) }
     }
 
     fn create_field_assignment_proto(field_name: &str) -> FieldAssignment {
@@ -383,7 +386,9 @@ mod tests {
     #[test]
     fn validate_value_aggregator_factory_err_fails() {
         let mut value_aggregator_factory = MockValueAggregatorFactory::new();
-        value_aggregator_factory.fail_validate();
+        value_aggregator_factory
+            .expect_validate()
+            .return_once(|_, _| Err(ValueAggregatorFactoryError::MissingExpressionNodeIndex));
         let factory = MessageBuilderFactoryImpl {
             value_aggregator_factory: Box::new(value_aggregator_factory),
         };
@@ -506,7 +511,9 @@ mod tests {
     #[test]
     fn create_value_aggregator_factory_err_fails() {
         let mut value_aggregator_factory = MockValueAggregatorFactory::new();
-        value_aggregator_factory.fail_create();
+        value_aggregator_factory
+            .expect_create()
+            .return_once(|_, _| Err(ValueAggregatorFactoryError::MissingExpressionNodeIndex));
         let factory = MessageBuilderFactoryImpl {
             value_aggregator_factory: Box::new(value_aggregator_factory),
         };

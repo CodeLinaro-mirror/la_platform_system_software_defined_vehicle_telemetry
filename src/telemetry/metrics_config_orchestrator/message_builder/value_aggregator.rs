@@ -18,7 +18,7 @@ pub(super) mod delta_aggregator;
 pub(super) mod max_aggregator;
 pub(super) mod min_aggregator;
 pub(super) mod node_value_extension;
-pub(super) mod pass_through_aggregator;
+pub(crate) mod pass_through_aggregator;
 pub(super) mod std_dev_aggregator;
 pub(super) mod sum_aggregator;
 pub(super) mod vector_aggregator;
@@ -45,11 +45,9 @@ pub(crate) enum AggregationError {
 /// Aggregation types should implement this trait and perform the corresponding
 /// aggregation at `compute()`.
 #[cfg_attr(test, sdv_telemetry_utils::with_super_trait(std::fmt::Debug))]
+#[cfg_attr(test, mockall::automock)]
 pub(crate) trait ValueAggregator: Send + Sync {
     fn compute(&mut self, node_value: Option<NodeValue>) -> Result<NodeValue, AggregationError>;
     fn reset(&mut self);
     fn default_value(&self) -> NodeValue;
 }
-
-#[cfg(test)]
-pub(crate) mod mock;

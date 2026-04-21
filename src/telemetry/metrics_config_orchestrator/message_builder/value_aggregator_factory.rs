@@ -51,17 +51,18 @@ pub(crate) enum ValueAggregatorFactoryError {
     InvalidMaxLengthForVectorAggregation,
 }
 
+#[cfg_attr(test, mockall::automock)]
 pub(crate) trait ValueAggregatorFactory: Send + Sync {
-    fn create(
+    fn create<'a>(
         &self,
         aggregated_field_value: &AggregatedFieldValueProto,
-        context: &ValueAggregatorFactoryCreateContext,
+        context: &ValueAggregatorFactoryCreateContext<'a>,
     ) -> Result<(Box<dyn ValueAggregator>, Option<Arc<Node>>), ValueAggregatorFactoryError>;
 
-    fn validate(
+    fn validate<'a>(
         &self,
         aggregated_field_value: &AggregatedFieldValueProto,
-        context: &ValueAggregatorFactoryValidateContext,
+        context: &ValueAggregatorFactoryValidateContext<'a>,
     ) -> Result<(), ValueAggregatorFactoryError>;
 }
 
@@ -377,9 +378,6 @@ fn get_node_type(
         .get(index as usize)
         .ok_or(ValueAggregatorFactoryError::IndexOutOfBound { index, size: node_types.len() })
 }
-
-#[cfg(test)]
-pub(crate) mod mock;
 
 #[cfg(test)]
 mod tests {

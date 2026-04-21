@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-mod value_aggregator;
+pub(super) mod value_aggregator;
 pub(super) mod value_aggregator_factory;
 
 use futures::FutureExt;
@@ -31,10 +31,9 @@ use sdv_telemetry_utils::collection_extension::HashMapExtension;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use self::value_aggregator::AggregationError;
+use self::value_aggregator::ValueAggregator;
 use crate::metrics_config_orchestrator::node_value_dynamic_message::NodeValueDynamicMessage;
-
-pub(super) use value_aggregator::AggregationError;
-use value_aggregator::ValueAggregator;
 
 pub(crate) trait MessageBuilder: Send + Sync {
     /// Builds a protobuf message dynamically.
@@ -208,8 +207,9 @@ mod tests {
     use sdv_telemetry_test_utils::{TEST_MESSAGE, msg_dyn_eq};
     use std::sync::Arc;
     use std::sync::LazyLock;
-    use value_aggregator::mock::MockValueAggregator;
 
+    use self::value_aggregator::MockValueAggregator;
+    use self::value_aggregator::pass_through_aggregator::PassThroughAggregator;
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
 
     static REFLECT_EQ_MODE: LazyLock<ReflectEqMode> = LazyLock::new(ReflectEqMode::default);
@@ -244,10 +244,7 @@ mod tests {
         let (field_assignments, value_providers) = field_name_and_value_pairs
             .into_iter()
             .map(|(field, value)| {
-                // the mocked field value aggregator always returns the node value
-                // that is passed to it.
-                let mock_aggregator: Box<dyn ValueAggregator> =
-                    Box::new(MockValueAggregator::new());
+                let mock_aggregator: Box<dyn ValueAggregator> = Box::new(PassThroughAggregator {});
                 ((field.to_owned(), mock_aggregator), (field.to_owned(), Arc::new(value)))
             })
             .unzip();
@@ -540,9 +537,15 @@ mod tests {
 
     #[test]
     fn build_aggregated_field_value_compute_error_fails() {
+        let mut mock_aggregator = MockValueAggregator::new();
+        mock_aggregator.expect_compute().returning(|_| {
+            Err(AggregationError::VectorInitializationError {
+                value: "Simulated failure".to_owned(),
+            })
+        });
         let field_assignments = vec![(
             INT_FIELD_NAME.to_owned(),
-            Box::new(MockValueAggregator::new().fail_compute()) as Box<dyn ValueAggregator>,
+            Box::new(mock_aggregator) as Box<dyn ValueAggregator>,
         )];
         let builder = Arc::new(MessageBuilderImpl::new(
             String::default(),
@@ -580,10 +583,7 @@ mod tests {
         let builder = Arc::new(MessageBuilderImpl::new(
             String::default(),
             TestMessage::descriptor(),
-            vec![(
-                INT_FIELD_NAME.to_owned(),
-                Box::new(MockValueAggregator::new()) as Box<dyn ValueAggregator>,
-            )],
+            vec![(INT_FIELD_NAME.to_owned(), Box::new(PassThroughAggregator {}))],
             vec![(INT_FIELD_NAME.to_owned(), field_node)],
         ));
 
@@ -619,10 +619,7 @@ mod tests {
         let builder = Arc::new(MessageBuilderImpl::new(
             String::default(),
             TestMessage::descriptor(),
-            vec![(
-                INT_FIELD_NAME.to_owned(),
-                Box::new(MockValueAggregator::new()) as Box<dyn ValueAggregator>,
-            )],
+            vec![(INT_FIELD_NAME.to_owned(), Box::new(PassThroughAggregator {}))],
             vec![(INT_FIELD_NAME.to_owned(), field_node)],
         ));
 
@@ -664,11 +661,11 @@ mod tests {
             vec![
                 (
                     INT_FIELD_NAME.to_owned(),
-                    Box::new(MockValueAggregator::new()) as Box<dyn ValueAggregator>,
+                    Box::new(PassThroughAggregator {}) as Box<dyn ValueAggregator>,
                 ),
                 (
                     FLOAT_FIELD_NAME.to_owned(),
-                    Box::new(MockValueAggregator::new()) as Box<dyn ValueAggregator>,
+                    Box::new(PassThroughAggregator {}) as Box<dyn ValueAggregator>,
                 ),
             ],
             vec![
@@ -689,37 +686,37 @@ mod tests {
 
     #[test]
     fn reset_ok() {
-        let aggregator = MockValueAggregator::new();
+        let mut aggregator = MockValueAggregator::new();
+        aggregator.expect_reset().returning(|| ()).times(1);
         let builder = Arc::new(MessageBuilderImpl::new(
             String::default(),
             TestMessage::descriptor(),
-            vec![(
-                INT_FIELD_NAME.to_owned(),
-                Box::new(aggregator.clone()) as Box<dyn ValueAggregator>,
-            )],
+            vec![(INT_FIELD_NAME.to_owned(), Box::new(aggregator) as Box<dyn ValueAggregator>)],
             vec![],
         ));
 
         builder.reset();
-
-        assert_eq!(aggregator.get_num_reset_calls(), 1);
     }
 
     #[test]
     fn test_build_default_populates_correct_values() {
-        let aggregator_1 =
-            Box::new(MockValueAggregator::new().set_default_value(NodeValue::Int32(0)));
-        let aggregator_2 = Box::new(MockValueAggregator::new().set_default_value(NodeValue::None));
-        let aggregator_3 =
-            Box::new(MockValueAggregator::new().set_default_value(NodeValue::Float(42.5)));
+        let mut aggregator_1 = MockValueAggregator::new();
+        aggregator_1.expect_default_value().returning(|| NodeValue::Int32(0)).once();
+        let mut aggregator_2 = MockValueAggregator::new();
+        aggregator_2.expect_default_value().returning(|| NodeValue::None).once();
+        let mut aggregator_3 = MockValueAggregator::new();
+        aggregator_3.expect_default_value().returning(|| NodeValue::Float(42.5)).once();
 
         let builder = MessageBuilderImpl::new(
             String::default(),
             TestMessage::descriptor(),
             vec![
-                (INT_FIELD_NAME.to_owned(), aggregator_1 as Box<dyn ValueAggregator>),
-                (OPTIONAL_INT64_FIELD_NAME.to_owned(), aggregator_2 as Box<dyn ValueAggregator>),
-                (FLOAT_FIELD_NAME.to_owned(), aggregator_3 as Box<dyn ValueAggregator>),
+                (INT_FIELD_NAME.to_owned(), Box::new(aggregator_1) as Box<dyn ValueAggregator>),
+                (
+                    OPTIONAL_INT64_FIELD_NAME.to_owned(),
+                    Box::new(aggregator_2) as Box<dyn ValueAggregator>,
+                ),
+                (FLOAT_FIELD_NAME.to_owned(), Box::new(aggregator_3) as Box<dyn ValueAggregator>),
             ],
             vec![],
         );
