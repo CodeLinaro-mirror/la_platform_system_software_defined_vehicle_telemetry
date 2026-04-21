@@ -64,7 +64,7 @@ done
 
 adb root
 
-if [ "$TARGET_PRODUCT" = "sdv_core_cf" ]; then
+if [ "$TARGET_PRODUCT" = "aosp_cf_x86_64_sdv_core" ]; then
   log "Running in SDV Core"
   PUBLISHERS=$CORE_PUBLISHERS
   CLIENT=telemetry_rust_c_client
@@ -85,7 +85,7 @@ elif [ "$TARGET_PRODUCT" = "sdv_ivi_cf" ]; then
     FILES="$@"
   fi
 else
-  log "[ERROR] \$TARGET_PRODUCT is missing or unsupported. Please \`lunch\` one of the supported Android targets (\`sdv_core_cf-*\` or \`sdv_ivi_cf-*\`)."
+  log "[ERROR] \$TARGET_PRODUCT is missing or unsupported. Please \`lunch\` one of the supported Android targets (\`aosp_cf_x86_64_sdv_core-*\` or \`sdv_ivi_cf-*\`)."
   exit 1
 fi
 
