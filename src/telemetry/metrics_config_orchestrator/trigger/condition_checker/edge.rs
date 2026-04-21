@@ -1077,6 +1077,7 @@ mod tests {
 
     parameterized_test!(
         #[googletest::test]
+        #[sdv_telemetry_test_utils::timeout]
         #[tokio::test]
         edge_condition_checker_with_compare_to_initial_value_and_options,
         |condition_checker_factory,
