@@ -13,6 +13,7 @@
 // limitations under the License.
 
 use async_trait::async_trait;
+use futures::future::BoxFuture;
 use sdv_dump::DumpStateReporter;
 use sdv_telemetry_expr::dynamic_message::DynamicMessage;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
@@ -21,7 +22,6 @@ use sdv_telemetry_utils::{
     collection_extension::HashMapExtension,
     countdown_latch::{Level, MultiLevelCountdownLatch},
     operation_result::OperationResult,
-    value_holder::ValueHolder,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -156,7 +156,7 @@ impl Publisher for AggregationPublisher {
         #[async_trait]
         impl
             AsyncEventHandler<(
-                ValueHolder<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)>,
+                BoxFuture<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)>,
                 Arc<NodeEvaluationContext>,
                 Level,
                 MultiLevelCountdownLatch,
@@ -165,10 +165,7 @@ impl Publisher for AggregationPublisher {
             async fn handle(
                 &mut self,
                 (build_result, context, compute_order, countdown_latch): (
-                    ValueHolder<
-                        'static,
-                        (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>),
-                    >,
+                    BoxFuture<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)>,
                     Arc<NodeEvaluationContext>,
                     Level,
                     MultiLevelCountdownLatch,
@@ -337,7 +334,7 @@ impl AggregationPublisher {
 
     async fn on_new_message(
         &self,
-        build_result: ValueHolder<
+        build_result: BoxFuture<
             'static,
             (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>),
         >,
@@ -350,7 +347,7 @@ impl AggregationPublisher {
             return;
         };
 
-        let (message, builder_errors) = build_result.into_future().await;
+        let (message, builder_errors) = build_result.await;
         if !builder_errors.is_empty() {
             for err in builder_errors {
                 self.report_error(err, |err| err.field_name);
@@ -645,7 +642,7 @@ mod tests {
         // Capture the context passed to the message builder
         message_builder.set_result_callback(move |ctx| {
             tx(Arc::clone(ctx));
-            ValueHolder::Synchronous((None, vec![]))
+            future::ready((None, vec![])).boxed()
         });
 
         let publisher = Arc::new(AggregationPublisher::new(
