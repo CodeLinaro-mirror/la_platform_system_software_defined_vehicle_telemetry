@@ -1054,8 +1054,7 @@ async fn telemetry_service_middleware() {
     }
 
     let mut rpc_server = MockTireStatusRpcServer::new();
-    for (pressure, tire_location) in
-        [(4, TireLocation::FRONT_LEFT), (5, TireLocation::FRONT_RIGHT)].into_iter()
+    for (pressure, tire_location) in [(4, TireLocation::FRONT_LEFT), (5, TireLocation::FRONT_RIGHT)]
     {
         rpc_server
             .expect_GetLatestMessage()
@@ -1063,9 +1062,7 @@ async fn telemetry_service_middleware() {
             .withf(make_rpc_arg_matcher(tire_location))
             .returning(move |_, _| Ok(GetTireStatusResponse { pressure, ..Default::default() }));
     }
-    for (pressure, tire_location) in
-        [(6, TireLocation::REAR_LEFT), (7, TireLocation::REAR_RIGHT)].into_iter()
-    {
+    for (pressure, tire_location) in [(6, TireLocation::REAR_LEFT), (7, TireLocation::REAR_RIGHT)] {
         rpc_server
             .expect_CreateSubscription()
             .once()

@@ -777,7 +777,7 @@ mod tests {
                 setup_active_conditional_trigger(condition_type).await;
 
             let mut ctx_to_msg_map = HashMap::new();
-            for msg in messages.iter() {
+            for msg in messages {
                 message_provider.set_next_sync_result(Ok(msg.map(|msg| Arc::new(ProtobufDynamicMessage::new(Arc::clone(msg))) as Arc<dyn DynamicMessage>)));
 
                 let context = NodeEvaluationContext::new(None);
@@ -787,7 +787,7 @@ mod tests {
                 parent_trigger.fire_with_context(context.into()).await;
             }
 
-            for msg in expected.iter() {
+            for msg in expected {
                 expect_that!(
                     callback_listener.wait_for_callback_fired().await,
                     (
@@ -795,7 +795,7 @@ mod tests {
                         result_of_ref!(
                             |context: &Arc<NodeEvaluationContext>| ctx_to_msg_map
                                 .get(&context.root_id())
-                                .cloned(),
+                                .copied(),
                             some(msg_dyn_eq(msg.as_ref(), &ReflectEqMode::default()))
                         )
                     )

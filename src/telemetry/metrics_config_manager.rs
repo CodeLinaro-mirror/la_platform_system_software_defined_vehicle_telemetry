@@ -588,14 +588,14 @@ impl MetricsConfigManager for MetricsConfigManagerImpl {
     async fn get_inactive_metrics_config_uuids(&self) -> Vec<MetricsConfigUuid> {
         info!("get_active_metrics_config_uuids");
 
-        let all_uuids = self.metrics_configs_store.lock().keys().cloned().collect::<HashSet<_>>();
+        let all_uuids = self.metrics_configs_store.lock().keys().copied().collect::<HashSet<_>>();
         let active_uuids = self
             .metrics_config_orchestrator
             .get_active_metrics_config_uuids()
             .into_iter()
             .collect::<HashSet<_>>();
 
-        all_uuids.difference(&active_uuids).cloned().collect::<Vec<_>>()
+        all_uuids.difference(&active_uuids).copied().collect::<Vec<_>>()
     }
 }
 

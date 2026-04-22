@@ -69,6 +69,12 @@ rust_defaults {
         "-D clippy::single_match_else",
         // Similarly, we prefer `if ... {} else {}` over a `match` for bools.
         "-D clippy::match_bool",
+        // Enforce use of `.copied()` instead of `.cloned()` when possible.
+        "-D clippy::cloned_instead_of_copied",
+        // More succinct for loops.
+        "-D clippy::explicit_into_iter_loop",
+        // More succinct for loops.
+        "-D clippy::explicit_iter_loop",
     ],
 }
 
