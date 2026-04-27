@@ -16,7 +16,7 @@ use super::*;
 
 use async_trait::async_trait;
 use parking_lot::Mutex;
-use sdv_dump::DumpStateReporter;
+use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
 use sdv_telemetry_utils::countdown_latch::{Level, MultiLevelCountdownLatch};
 use std::sync::atomic::{AtomicU32, Ordering};

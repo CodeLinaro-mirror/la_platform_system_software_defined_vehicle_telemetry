@@ -14,7 +14,7 @@
 
 use async_trait::async_trait;
 use log::error;
-use sdv_dump::DumpStateReporter;
+use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::{
     node::Node, node_error::NodeEvaluationError, node_evaluation_context::NodeEvaluationContext,
     node_value::NodeValue,

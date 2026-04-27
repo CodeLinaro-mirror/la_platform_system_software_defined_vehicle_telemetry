@@ -35,7 +35,7 @@ rust_defaults {
         "liblog_rust",
         "libparking_lot",
         "libprotobuf",
-        "libsdv_dump",
+        "libsdv_debug_utils",
         "libsdv_status_rs",
         "libsdv_telemetry_binder_utils",
         "libsdv_telemetry_proto_rust",

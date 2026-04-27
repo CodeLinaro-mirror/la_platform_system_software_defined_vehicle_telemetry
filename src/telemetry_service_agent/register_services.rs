@@ -30,7 +30,7 @@ const ROOT_DIR: &str = "/data/";
 pub async fn register_services(
     service_publisher_manager_impl: Arc<ServicePublisherManager>,
     pal: Arc<dyn PlatformAbstractionLayer>,
-    dump_manager: Arc<sdv_dump::DumpManager>,
+    dump_manager: Arc<sdv_debug_utils::DebugManager>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let config_store_size_mb = PropertyWatcher::new(METRIC_CONFIG_STORE_SIZE_MB_PROPERTY)
         .unwrap_or_else(|err| panic!("Failed to create property watcher for property '{METRIC_CONFIG_STORE_SIZE_MB_PROPERTY}': {err:?}"))

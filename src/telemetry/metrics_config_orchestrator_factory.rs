@@ -33,7 +33,7 @@ pub(crate) trait MetricsConfigOrchestratorFactory: Send + Sync {
         pal: Arc<dyn PlatformAbstractionLayer>,
         report_ready_callback: Box<dyn Fn(MetricsReport) + Send + Sync + 'static>,
         status_reporter: Arc<dyn StatusReporter>,
-        dump_manager: Arc<sdv_dump::DumpManager>,
+        dump_manager: Arc<sdv_debug_utils::DebugManager>,
     ) -> Arc<dyn MetricsConfigOrchestrator + Send + Sync>;
 }
 
@@ -47,7 +47,7 @@ impl MetricsConfigOrchestratorFactory for MetricsConfigOrchestratorFactoryImpl {
         pal: Arc<dyn PlatformAbstractionLayer>,
         report_ready_callback: Box<dyn Fn(MetricsReport) + Send + Sync + 'static>,
         status_reporter: Arc<dyn StatusReporter>,
-        dump_manager: Arc<sdv_dump::DumpManager>,
+        dump_manager: Arc<sdv_debug_utils::DebugManager>,
     ) -> Arc<dyn MetricsConfigOrchestrator + Send + Sync> {
         let manager_reference_clone = Weak::clone(&manager_reference);
         let mc_orchestrator = Arc::new(MetricsConfigOrchestratorImpl::new(
