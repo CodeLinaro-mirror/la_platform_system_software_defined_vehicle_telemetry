@@ -51,7 +51,7 @@ genrule {
     tool_files: [":libprotobuf-internal-protos"],
     srcs: ["src/test_data/sample_message.proto"],
     cmd: "$(location sdv_telemetry_get_proto_file_descriptors) " +
-        "--include-path ./tools/src/external/protobuf/src " +
+        "--include-path ./external/protobuf/src " +
         "--out-dir \"$(genDir)\" " +
         "\"$(location src/test_data/sample_message.proto)\"",
     out: [

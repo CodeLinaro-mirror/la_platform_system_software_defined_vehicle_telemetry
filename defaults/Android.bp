@@ -93,5 +93,5 @@ genrule_defaults {
         ":libprotobuf-internal-protos",
         ":sdv_telemetry_proto_srcs",
     ],
-    cmd: "$(location aprotoc) --encode=google.sdv.telemetry.MetricsConfig -I ./tools/src/external/protobuf/src -I ./tools/src ./tools/src/system/software_defined_vehicle/telemetry/proto/metrics_configuration/metrics_configuration.proto < $(in) > $(out)",
+    cmd: "$(location aprotoc) --encode=google.sdv.telemetry.MetricsConfig -I ./external/protobuf/src -I . ./system/software_defined_vehicle/telemetry/proto/metrics_configuration/metrics_configuration.proto < $(in) > $(out)",
 }
