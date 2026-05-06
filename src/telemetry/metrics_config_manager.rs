@@ -17,6 +17,7 @@ use google_sdv_telemetry::aidl::google::sdv::telemetry::status::{
     StatusDetails::FileIOErrorDetails::FileIOErrorDetails, StatusDetails::StatusDetails,
     TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes,
 };
+use log::trace;
 use log::{error, info};
 use parking_lot::Mutex;
 use protobuf::Message;
@@ -378,7 +379,8 @@ impl MetricsConfigManager for MetricsConfigManagerImpl {
             return Err(MetricsConfigManagerError::InvalidConfigUuid { uuid: config.uuid.clone() });
         };
 
-        info!("adding config: {:?} of size: {}\n", config, metrics_config.len());
+        info!("Adding metrics config '{}' (size: {})", config.uuid, metrics_config.len());
+        trace!("Adding metrics config: {config:?}");
 
         if metrics_config.len() + self.cur_persistent_config_store_size.load(Ordering::Acquire)
             > self.max_persistent_config_store_size

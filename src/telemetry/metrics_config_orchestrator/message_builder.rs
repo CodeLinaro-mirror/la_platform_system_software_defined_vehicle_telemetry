@@ -172,13 +172,13 @@ impl MessageBuilderImpl {
                 error: MessageBuilderErrorType::BadAggregation { e },
             })?;
 
+        trace!("Assigning value {aggregated_value:?} to field {field_name} of {}", self.owner_name);
+
         // if aggregated_value is none, skip populating this field
         if aggregated_value.is_none() {
             // TODO: b/307547570 - properly handle absent values
             return Ok(());
         }
-
-        trace!("Assigning value to field {} of {}", field_name, self.owner_name);
 
         message_values
             .try_insert_value(field_name.to_owned(), aggregated_value)
