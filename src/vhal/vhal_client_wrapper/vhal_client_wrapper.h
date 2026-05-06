@@ -15,7 +15,6 @@
 #pragma once
 
 #include <gtest/gtest.h>
-#include <rust/cxx.h>
 
 #include <IVhalClient.h>
 
@@ -23,17 +22,7 @@
 
 namespace google::sdv::telemetry {
 
-struct VhalPropertyValue {
-    int32_t prop_id;
-    int32_t area_id;
-    int32_t status;
-    int64_t timestamp;
-    rust::Vec<int32_t> int32_values;
-    rust::Vec<int64_t> int64_values;
-    rust::Vec<float> float_values;
-    rust::String string_value;
-    rust::Vec<uint8_t> byte_values;
-};
+struct VhalPropertyValue;
 
 class VhalClientWrapper {
 public:

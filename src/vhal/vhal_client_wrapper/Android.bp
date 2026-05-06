@@ -44,9 +44,14 @@ cc_library_static {
     ],
     generated_headers: [
         "cxx-bridge-header",
+        "libsdv_telemetry_cxx_vhal_client_wrapper_bridge_header",
+    ],
+    generated_sources: [
+        "libsdv_telemetry_cxx_vhal_client_wrapper_bridge_code",
     ],
     export_generated_headers: [
         "cxx-bridge-header",
+        "libsdv_telemetry_cxx_vhal_client_wrapper_bridge_header",
     ],
     static_libs: [
         // keep-sorted start
@@ -59,6 +64,7 @@ cc_library_static {
         // will be truncated!
         "-DLOG_TAG=\"TelemetryVhalClient\"",
     ],
+    visibility: ["//system/software_defined_vehicle/telemetry:__subpackages__"],
 }
 
 cc_test {
@@ -72,6 +78,7 @@ cc_test {
     static_libs: [
         // keep-sorted start
         "libgmock",
+        "libsdv_telemetry_cxx_vhal_client_wrapper_bridge",
         "libsdv_telemetry_vhal_client_wrapper",
         "libvhalclient",
         // keep-sorted end

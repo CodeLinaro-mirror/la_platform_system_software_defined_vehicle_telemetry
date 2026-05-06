@@ -14,9 +14,10 @@
 
 #include "vhal_client_wrapper.h"
 
+#include "vehicle_property_accessor/vhal_cxx_bridge.rs.h"
+
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include <rust/cxx.h>
 
 #include <AidlHalPropValue.h>
 

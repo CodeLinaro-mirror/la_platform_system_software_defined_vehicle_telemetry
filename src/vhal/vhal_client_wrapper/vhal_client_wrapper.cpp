@@ -14,6 +14,8 @@
 
 #include "vhal_client_wrapper.h"
 
+#include "vehicle_property_accessor/vhal_cxx_bridge.rs.h"
+
 #include <android-base/logging.h>
 
 namespace google::sdv::telemetry {
