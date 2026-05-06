@@ -96,6 +96,9 @@ impl VisitMut for WrapAwaitWithTimeoutVisitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use googletest::assert_that;
+    use googletest::matchers::anything;
+    use googletest::matchers::err;
 
     use quote::quote;
 
@@ -115,7 +118,7 @@ mod tests {
             ),
         );
 
-        assert!(result.is_err());
+        assert_that!(result, err(anything()));
     }
 
     #[test]

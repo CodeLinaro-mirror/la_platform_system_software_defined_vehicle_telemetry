@@ -120,7 +120,12 @@ impl MultiLevelCountdownLatchBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use googletest::assert_that;
+    use googletest::matchers::err;
+    use googletest::matchers::ok;
+    use googletest::matchers::pat;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::time::error::Elapsed;
     use tokio::time::{timeout, Duration};
 
     #[sdv_telemetry_test_utils::timeout]
@@ -163,7 +168,7 @@ mod tests {
         latch.count_down(Level(1)).await;
 
         // Waiter should complete after countdown reaches 0
-        assert!(waiter.await.is_ok());
+        assert_that!(waiter.await, ok(()));
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -246,9 +251,9 @@ mod tests {
         latch.count_down(Level(1)).await;
 
         // Assert waiter1 completes
-        assert!(waiter1.await.is_ok());
+        assert_that!(waiter1.await, ok(()));
         // Assert waiter2 does NOT complete
-        assert!(timeout(Duration::from_millis(50), waiter2).await.is_err());
+        assert_that!(timeout(Duration::from_millis(50), waiter2).await, err(pat!(Elapsed { .. })));
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -279,7 +284,7 @@ mod tests {
             latch.wait_on_level(Level(1)).await;
         });
 
-        assert!(timeout(Duration::from_secs(1), late_waiter).await.is_ok());
+        assert_that!(timeout(Duration::from_millis(50), late_waiter).await, ok(ok(())));
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -311,7 +316,7 @@ mod tests {
         }
 
         // The waiter should complete within a reasonable time
-        assert!(waiter.await.is_ok());
+        assert_that!(waiter.await, ok(()));
         // Check that the waiter task actually ran to completion
         assert_eq!(completion_count.load(Ordering::Acquire), 1);
     }
@@ -354,7 +359,7 @@ mod tests {
         // Kick off the entire chain by counting down the first level.
         latch.count_down(Level(0)).await;
 
-        assert!(phase_2_handle.await.is_ok());
+        assert_that!(phase_2_handle.await, ok(()));
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -396,7 +401,7 @@ mod tests {
         latch.count_down(Level(1)).await;
 
         // Waiter should complete now
-        waiter.await.unwrap();
+        assert_that!(waiter.await, ok(()));
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -420,7 +425,7 @@ mod tests {
         latch.count_down(Level(2)).await;
 
         // Waiter should complete now
-        waiter.await.unwrap();
+        assert_that!(waiter.await, ok(()));
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -445,6 +450,6 @@ mod tests {
         latch.count_down(Level(0)).await;
 
         // Waiter should complete now
-        waiter.await.unwrap();
+        assert_that!(waiter.await, ok(()));
     }
 }

@@ -25,7 +25,6 @@ rust_defaults {
     flags: [
         // keep-sorted start
         "-D clippy::allow_attributes_without_reason",
-        "-D clippy::assertions_on_result_states",
         "-D clippy::branches_sharing_code",
         "-D clippy::cast_lossless",
         "-D clippy::cast_possible_truncation",

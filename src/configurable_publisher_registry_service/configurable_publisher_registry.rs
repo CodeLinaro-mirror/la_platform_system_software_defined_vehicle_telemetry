@@ -432,6 +432,7 @@ mod tests {
     use sdv_telemetry_test_utils::parameterized_test;
     use sdv_telemetry_test_utils::match_unwrap;
     use googletest::expect_that;
+    use googletest::assert_that;
     use googletest::matchers::{err, ok, eq, pat};
 
     const SERVICE_NAME: &str = "TEST_SERVICE_NAME";
@@ -889,10 +890,10 @@ mod tests {
             }
         );
 
-        let res = configurable_publisher_registry.unregister_publisher(SERVICE_NAME2).await;
+        let result = configurable_publisher_registry.unregister_publisher(SERVICE_NAME2).await;
 
         assert!(configurable_publisher_registry.publisher_entries.contains_key(SERVICE_NAME));
-        assert!(res.is_ok());
+        assert_that!(result, ok(()));
     }
 
     #[sdv_telemetry_test_utils::timeout]

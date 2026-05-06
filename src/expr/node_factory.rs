@@ -452,6 +452,7 @@ mod tests {
     use super::*;
 
     use googletest::assert_that;
+    use googletest::matchers::anything;
     use googletest::matchers::{elements_are, eq, ok, some};
     use protobuf::{EnumOrUnknown, MessageFull};
     use sdv_telemetry_proto_rust::expression::combination_node::{
@@ -842,7 +843,7 @@ mod tests {
         let nodes = node_factory.validate(&all_proto_nodes, &context);
 
         // assert
-        assert!(nodes.is_ok());
+        assert_that!(nodes, ok(anything()));
     }
 
     #[test]
@@ -1020,7 +1021,7 @@ mod tests {
         let nodes = node_factory.validate(&all_proto_nodes, &context);
 
         // assert
-        assert!(nodes.is_ok());
+        assert_that!(nodes, ok(anything()));
     }
 
     #[test]
@@ -1050,7 +1051,7 @@ mod tests {
         let nodes = node_factory.validate(&all_proto_nodes, &context);
 
         // assert
-        assert!(nodes.is_ok());
+        assert_that!(nodes, ok(anything()));
     }
 
     #[test]
@@ -1234,7 +1235,7 @@ mod tests {
         let nodes = node_factory.validate(&all_proto_nodes, &context);
 
         // assert
-        assert!(nodes.is_ok());
+        assert_that!(nodes, ok(anything()));
     }
 
     #[test]

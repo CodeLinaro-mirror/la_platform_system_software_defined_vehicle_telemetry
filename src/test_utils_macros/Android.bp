@@ -49,6 +49,9 @@ rust_test_host {
     name: "sdv_mt_telemetry_unit_test_utils_macros_test",
     host_cross_supported: false,
     defaults: ["libsdv_telemetry_test_utils_macros_defaults"],
+    rustlibs: [
+        "libgoogletest_rust",
+    ],
     test_suites: [
         // keep-sorted start
         "automotive-sdv-tests",

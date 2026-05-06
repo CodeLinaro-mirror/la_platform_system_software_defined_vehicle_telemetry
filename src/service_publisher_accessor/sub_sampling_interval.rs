@@ -54,6 +54,9 @@ impl TryFrom<Duration> for SubSamplingInterval {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use googletest::assert_that;
+    use googletest::matchers::anything;
+    use googletest::matchers::err;
 
     #[test]
     fn sub_sampling_interval_zero_is_zero() {
@@ -66,7 +69,7 @@ mod tests {
 
         let sub_sampling_interval = SubSamplingInterval::try_from(duration);
 
-        assert!(sub_sampling_interval.is_err());
+        assert_that!(sub_sampling_interval, err(anything()));
     }
 
     #[test]
