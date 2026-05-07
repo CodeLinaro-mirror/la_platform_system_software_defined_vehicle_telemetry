@@ -56,7 +56,8 @@ ServiceHolder* get_telemetry_service() {
             if (maybeClient.has_value()) {
                 client = std::move(maybeClient.value());
             } else {
-                LOG(ERROR) << "Failed to create TelemetryServiceClient: " << maybeClient.error();
+                LOG(ERROR) << "Failed to create TelemetryServiceClient: "
+                           << maybeClient.error().message;
             }
         }
 
