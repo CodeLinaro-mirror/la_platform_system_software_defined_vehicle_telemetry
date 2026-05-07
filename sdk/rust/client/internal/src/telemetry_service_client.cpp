@@ -73,7 +73,7 @@ Status::Status(TelemetryServiceStatusCodes code, std::string message) :
       code(code), message(std::move(message)) {}
 
 //  static
-android::base::expected<std::unique_ptr<TelemetryServiceClient>, ndk::ScopedAStatus>
+android::base::expected<std::unique_ptr<TelemetryServiceClient>, Status>
 TelemetryServiceClient::Create() {
     const auto descriptor = std::string(ITelemetryService::descriptor) + "/default";
     LOG(DEBUG) << "Waiting for service " << descriptor;
@@ -82,7 +82,8 @@ TelemetryServiceClient::Create() {
 
     if (!binderService) {
         LOG(ERROR) << "Failed to bind service " << descriptor;
-        return android::base::unexpected(ndk::ScopedAStatus::fromExceptionCode(EX_NULL_POINTER));
+        return android::base::unexpected(
+                Status::fromBinderStatus(ndk::ScopedAStatus::fromExceptionCode(EX_NULL_POINTER)));
     }
 
     auto service = std::unique_ptr<TelemetryServiceClient>(
@@ -90,7 +91,7 @@ TelemetryServiceClient::Create() {
     auto status = service->registerListeners();
     if (!status.isOk()) {
         LOG(ERROR) << "Failed to register listeners: " << status;
-        return android::base::unexpected(std::move(status));
+        return android::base::unexpected(Status::fromBinderStatus(status));
     }
 
     LOG(INFO) << "TelemetryServiceClient created";

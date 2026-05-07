@@ -57,8 +57,7 @@ struct Status {
 // Acts as the mediator between the OEM client and the telemetry service.
 class TelemetryServiceClient {
 public:
-    static android::base::expected<std::unique_ptr<TelemetryServiceClient>, ndk::ScopedAStatus>
-    Create();
+    static android::base::expected<std::unique_ptr<TelemetryServiceClient>, Status> Create();
 
     TelemetryServiceClient(const TelemetryServiceClient&) = delete;
     TelemetryServiceClient& operator=(const TelemetryServiceClient&) = delete;
