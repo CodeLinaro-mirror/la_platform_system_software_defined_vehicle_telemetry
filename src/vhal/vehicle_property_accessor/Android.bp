@@ -20,7 +20,16 @@ rust_defaults {
         // keep-sorted start
         "libanyhow",
         "libcxx",
+        "libmockall",
+        "libparking_lot",
+        "libprotobuf",
+        "libsdv_telemetry_service_publisher_accessor",
+        "libtokio",
+        "libvehicle_hal_property_protos",
         // keep-sorted end
+    ],
+    proc_macros: [
+        "libasync_trait",
     ],
     static_libs: [
         // keep-sorted start
@@ -59,6 +68,7 @@ rust_test {
     rustlibs: [
         // keep-sorted start
         "libgoogletest_rust",
+        "libsdv_telemetry_test_utils",
         // keep-sorted end
     ],
     static_libs: [

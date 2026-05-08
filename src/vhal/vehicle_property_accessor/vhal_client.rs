@@ -18,17 +18,45 @@ use cxx::UniquePtr;
 
 use crate::cxx_bridge;
 
+/// A trait representing the operations on a VHAL client.
+#[mockall::automock]
+pub trait VhalClient: Send + Sync
+where
+    Self: std::marker::Sized,
+{
+    /// Attempts to create a new `VhalClient`.
+    fn try_create() -> Option<Self>;
+
+    /// Retrieves a VHAL property value synchronously.
+    ///
+    /// # Arguments
+    ///
+    /// * `prop_id` - The integer ID of the vehicle property to get.
+    /// * `area_id` - The area ID (e.g. specific seat or zone), or 0 for global.
+    fn get_value_sync(
+        &mut self,
+        prop_id: i32,
+        area_id: i32,
+    ) -> crate::cxx_bridge::ffi::VhalPropertyValue;
+}
+
 /// A Rust client for interacting with the VHAL via the cxx bridge.
-pub struct VhalClient {
+pub struct VhalClientImpl {
     wrapper: UniquePtr<cxx_bridge::ffi::VhalClientWrapper>,
 }
 
-impl VhalClient {
-    /// Attempts to create a new `VhalClient`.
-    ///
+// SAFETY: The underlying VHAL client and C++ wrapper are designed to be thread-safe.
+// Allowing Send lets us hold and use VhalClient within threads and across await boundaries.
+unsafe impl Send for VhalClientImpl {}
+
+// SAFETY: The underlying VHAL client and C++ wrapper are designed to be thread-safe.
+// Allowing Sync lets us hold and share VhalClient within threads and across await boundaries.
+unsafe impl Sync for VhalClientImpl {}
+
+impl VhalClient for VhalClientImpl {
     /// Returns `Some(VhalClient)` if successful, or `None` if the C++ wrapper
     /// could not be created (e.g., if the underlying VHAL service is unavailable).
-    pub fn try_create() -> Option<Self> {
+    fn try_create() -> Option<Self> {
         let wrapper = cxx_bridge::ffi::create_vhal_client_wrapper();
         if wrapper.is_null() {
             return None;
@@ -37,16 +65,7 @@ impl VhalClient {
     }
 
     /// Retrieves a VHAL property value synchronously.
-    ///
-    /// # Arguments
-    ///
-    /// * `prop_id` - The integer ID of the vehicle property to get.
-    /// * `area_id` - The area ID (e.g. specific seat or zone), or 0 for global.
-    pub fn get_value_sync(
-        &mut self,
-        prop_id: i32,
-        area_id: i32,
-    ) -> cxx_bridge::ffi::VhalPropertyValue {
+    fn get_value_sync(&mut self, prop_id: i32, area_id: i32) -> cxx_bridge::ffi::VhalPropertyValue {
         self.wrapper.pin_mut().getValueSync(prop_id, area_id)
     }
 }
@@ -59,6 +78,6 @@ mod tests {
     fn test_vhal_client_creation_does_not_crash() {
         // Verifies that the FFI bridge and wrapper can be successfully loaded and created
         // (either returning Some(client) or None depending on Binder service availability).
-        let _client = VhalClient::try_create();
+        let _client = VhalClientImpl::try_create();
     }
 }
