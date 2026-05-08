@@ -15,4 +15,5 @@
 //! Service Publisher Accessor that provides dynamic access to VHAL properties on IVI.
 
 pub mod cxx_bridge;
+pub mod vehicle_property_id;
 pub mod vhal_client;
