@@ -1,0 +1,68 @@
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Generates the Java source file from the test proto
+genrule {
+    name: "sdv_mt_telemetry_unit_sdk_descriptor_generator_java_test_gen",
+    tools: ["sdv_telemetry_sdk_descriptor_generator_java"],
+    srcs: ["reference_files/TestMessageSchema.proto"],
+    out: ["reference_files/TestMessageSchema.java"],
+    cmd: "$(location sdv_telemetry_sdk_descriptor_generator_java) " +
+        "--proto_file $(in) " +
+        "--proto_path $$(dirname $(in)) " +
+        "--output_file $(out) " +
+        "--output_package com.google.android.sdv.telemetry.schemas " +
+        "--output_class TestMessageSchema " +
+        "--message_full_name com.google.sdv.telemetry.test.TestMessage",
+}
+
+java_test_host {
+    name: "sdv_mt_telemetry_unit_sdk_descriptor_generator_java_test",
+    srcs: [
+        // keep-sorted start
+        ":sdv_mt_telemetry_unit_sdk_descriptor_generator_java_test_gen",
+        "src/com/android/sdv/telemetry/sdk/descriptor_generator/DescriptorGeneratorTest.java",
+        // keep-sorted end
+    ],
+    data: [
+        // keep-sorted start
+        "reference_files/InvalidMessageSchema.proto",
+        "reference_files/TestMessageSchema.proto",
+        // keep-sorted end
+    ],
+    static_libs: [
+        // keep-sorted start
+        "junit",
+        "libprotobuf-java-full",
+        "sdv_telemetry_sdk_descriptor_generator_java",
+        "truth",
+        // keep-sorted end
+    ],
+    data_native_bins: [
+        // keep-sorted start
+        "aprotoc",
+        // keep-sorted end
+    ],
+    test_options: {
+        unit_test: true,
+    },
+    auto_gen_config: true,
+    test_suites: [
+        // keep-sorted start
+        "automotive-sdv-tests",
+        "general-tests",
+        "sdv-host-unit-tests",
+        // keep-sorted end
+    ],
+}
