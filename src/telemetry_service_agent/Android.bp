@@ -82,11 +82,15 @@ rust_binary {
     visibility: ["//device/google/sdv"],
     defaults: ["sdv_telemetry_service_agent_defaults"],
     features: [
+        // keep-sorted start
         "platform_abstraction_layer_ivi",
+        "vehicle_properties",
+        // keep-sorted end
     ],
     rustlibs: [
         // keep-sorted start
         "libsdv_telemetry_platform_abstraction_layer_ivi",
+        "libsdv_telemetry_vehicle_property_accessor",
         // keep-sorted end
     ],
     system_ext_specific: true,

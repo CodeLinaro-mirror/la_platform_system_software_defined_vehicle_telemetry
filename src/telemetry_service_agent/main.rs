@@ -63,6 +63,14 @@ fn create_comms_stack_accessor(
     Arc::new(CommsStackAccessor::new(ctx_future))
 }
 
+#[cfg(feature = "vehicle_properties")]
+fn create_vehicle_property_accessor() -> Arc<dyn ServicePublisherAccessor> {
+    use sdv_telemetry_vehicle_property_accessor::{
+        VehiclePropertyAccessor, vhal_client::VhalClientImpl,
+    };
+    Arc::new(VehiclePropertyAccessor::<VhalClientImpl>::new())
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     sdv_log::init_logger(LOG_TAG)?;
@@ -80,6 +88,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Arc::clone(&configurable_publisher_registry) as Arc<dyn ServicePublisherAccessor>,
         #[cfg(feature = "comms_stack")]
         create_comms_stack_accessor(&dump_manager),
+        #[cfg(feature = "vehicle_properties")]
+        create_vehicle_property_accessor(),
     ];
 
     // Create Service Publisher Manager

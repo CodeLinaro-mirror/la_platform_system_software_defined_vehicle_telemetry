@@ -59,6 +59,9 @@ rust_library {
     ],
     system_ext_specific: true,
     min_sdk_version: "35",
+    visibility: [
+        "//system/software_defined_vehicle/telemetry/src/telemetry_service_agent:__subpackages__",
+    ],
 }
 
 rust_test {
