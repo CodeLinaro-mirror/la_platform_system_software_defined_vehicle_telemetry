@@ -104,7 +104,7 @@ fn get_error_code_and_message(err: ConfigManagerError) -> (StatusCodes, String) 
 /// This struct is defined to implement ITelemetryService AIDL interface.
 pub struct SdvTelemetryService {
     data: Arc<SdvTelemetryServiceData>,
-    dump_manager: Arc<sdv_dump::DumpManager>,
+    dump_manager: Arc<sdv_debug_utils::DebugManager>,
 }
 
 struct SdvTelemetryServiceData {
@@ -134,7 +134,7 @@ impl SdvTelemetryService {
         config_store_size: usize,
         service_publisher_manager: Arc<dyn ServicePublisherAccessor>,
         pal: Arc<dyn PlatformAbstractionLayer>,
-        dump_manager: Arc<sdv_dump::DumpManager>,
+        dump_manager: Arc<sdv_debug_utils::DebugManager>,
     ) -> Option<Self> {
         let (active_dir_path, inactive_dir_path) = if !root_path.is_empty() {
             (
@@ -895,7 +895,7 @@ mod tests {
                 MAX_PERSISTENT_CONFIGURATION_SIZE_MB,
                 Arc::new(MockServicePublisherAccessor::new()),
                 new_stub_pal(),
-                Arc::new(sdv_dump::DumpManager::new("Test Dump Manager")),
+                Arc::new(sdv_debug_utils::DebugManager::new("Test Dump Manager")),
             )
             .await
             .unwrap();

@@ -37,7 +37,7 @@ use async_trait::async_trait;
 use log::debug;
 use parking_lot::Mutex;
 use protobuf::well_known_types::timestamp::Timestamp;
-use sdv_dump::DumpStateReporter;
+use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::node_factory::{NodeFactory, NodeFactoryContext, NodeFactoryImpl};
 use sdv_telemetry_expr::{
     node::Node, node_error::NodeError, node_evaluation_context::NodeEvaluationContext,
@@ -172,7 +172,7 @@ pub(super) struct MetricsConfigOrchestratorImpl {
     node_factory: Box<dyn NodeFactory>,
     publisher_factory: Box<dyn PublisherFactory>,
     trigger_factory: Box<dyn TriggerFactory>,
-    dump_manager: Arc<sdv_dump::DumpManager>,
+    dump_manager: Arc<sdv_debug_utils::DebugManager>,
 
     /// Used to fetch data from service publishers
     service_publisher_manager: Arc<dyn ServicePublisherAccessor>,
@@ -642,7 +642,7 @@ impl MetricsConfigOrchestratorImpl {
             + 'static,
         report_ready_callback: impl Fn(MetricsReport) + Send + Sync + 'static,
         status_reporter: Arc<dyn StatusReporter>,
-        dump_manager: Arc<sdv_dump::DumpManager>,
+        dump_manager: Arc<sdv_debug_utils::DebugManager>,
     ) -> Self {
         let message_builder_factory = Arc::new(MessageBuilderFactoryImpl::new());
         let service_adapter = Arc::new(ServiceAdapterImpl::new(
@@ -1514,7 +1514,7 @@ mod tests {
                 service_publisher_manager: Arc::new(
                     MockServicePublisherAccessor::new().with_next_descriptor(Empty::descriptor()),
                 ),
-                dump_manager: Arc::new(sdv_dump::DumpManager::new("Mocked Dump Manager")),
+                dump_manager: Arc::new(sdv_debug_utils::DebugManager::new("Mocked Dump Manager")),
             }
         }
 

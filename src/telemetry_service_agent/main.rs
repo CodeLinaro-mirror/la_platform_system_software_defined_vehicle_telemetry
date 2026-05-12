@@ -36,7 +36,7 @@ const DUMP_REPORT_TITLE: &str = "SDV Agent dump - Telemetry";
 
 #[cfg(feature = "comms_stack")]
 fn create_comms_stack_accessor(
-    dump_manager: &sdv_dump::DumpManager,
+    dump_manager: &sdv_debug_utils::DebugManager,
 ) -> Arc<dyn ServicePublisherAccessor> {
     use futures::FutureExt;
     use sdv_comms::id::ServiceFqin;
@@ -69,7 +69,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     sdv_tracing::init_tracing();
     binder::ProcessState::start_thread_pool();
 
-    let dump_manager = Arc::new(sdv_dump::DumpManager::new(DUMP_REPORT_TITLE));
+    let dump_manager = Arc::new(sdv_debug_utils::DebugManager::new(DUMP_REPORT_TITLE));
     dump_manager.set_agent_state("Initializing...");
 
     // Create Configurable Publishers

@@ -95,7 +95,7 @@ async fn create_manager(
         report_ready_callback,
         status_reporter,
         Box::new(MetricsConfigOrchestratorFactoryImpl),
-        Arc::new(sdv_dump::DumpManager::new("Component Tests Dump Manager")),
+        Arc::new(sdv_debug_utils::DebugManager::new("Component Tests Dump Manager")),
     )
     .await
     .unwrap();

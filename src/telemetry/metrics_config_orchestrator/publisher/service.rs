@@ -19,7 +19,7 @@ use futures::{future::BoxFuture, FutureExt};
 use log::{info, warn};
 use parking_lot::Mutex;
 use protobuf::{well_known_types::any::Any, MessageDyn};
-use sdv_dump::DumpStateReporter;
+use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::dynamic_message::DynamicMessage;
 use sdv_telemetry_service_publisher_accessor::{
     AvailabilityCallbackRegistration, MessageId, ServicePublisherAccessorError, SubSamplingInterval,

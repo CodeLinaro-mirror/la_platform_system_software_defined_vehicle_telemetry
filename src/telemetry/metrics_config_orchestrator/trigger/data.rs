@@ -13,7 +13,7 @@
 // limitations under the License.
 
 use async_trait::async_trait;
-use sdv_dump::DumpStateReporter;
+use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
 use std::sync::{Arc, Weak};
 use tokio::sync::mpsc;
