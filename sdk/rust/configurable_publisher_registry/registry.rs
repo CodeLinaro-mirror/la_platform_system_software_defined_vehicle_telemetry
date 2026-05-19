@@ -20,9 +20,9 @@ use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::c
 use binder::BinderFeatures;
 use binder::Strong;
 
-use crate::publisher::PublisherBinder;
 use crate::Publisher;
 use crate::Registration;
+use crate::publisher::PublisherBinder;
 
 /// Proxy of the Configurable Publisher Registry Binder service.
 #[non_exhaustive]
@@ -88,9 +88,9 @@ mod tests {
     use protobuf::well_known_types::wrappers::StringValue;
     use std::sync::LazyLock;
 
-    use crate::codec::ProtobufCodec;
     use crate::PublisherMetadata;
     use crate::PublisherName;
+    use crate::codec::ProtobufCodec;
 
     static METADATA: LazyLock<PublisherMetadata> = LazyLock::new(|| PublisherMetadata {
         name: "test_publisher".parse::<PublisherName>().unwrap(),

@@ -215,11 +215,7 @@ mod tests {
 
     impl ComputeOrder for String {
         fn compute_order(&self) -> u32 {
-            if self == KEY2 {
-                1
-            } else {
-                0
-            }
+            if self == KEY2 { 1 } else { 0 }
         }
     }
 

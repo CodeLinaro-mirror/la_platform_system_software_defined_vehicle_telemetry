@@ -126,7 +126,9 @@ impl PublishingStrategy for PublishingStrategyImpl {
         };
 
         self.registry.unregisterPublisher(&service_name).with_context(|| {
-            format!("Failed to unregister publisher {service_name} from configurable publisher registry")
+            format!(
+                "Failed to unregister publisher {service_name} from configurable publisher registry"
+            )
         })?;
 
         Ok(())

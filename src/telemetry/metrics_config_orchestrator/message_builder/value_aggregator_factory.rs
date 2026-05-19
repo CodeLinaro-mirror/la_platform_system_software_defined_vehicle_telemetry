@@ -12,13 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use protobuf::{reflect::FieldDescriptor, well_known_types::any::Any, MessageFull};
+use protobuf::{MessageFull, reflect::FieldDescriptor, well_known_types::any::Any};
 use sdv_telemetry_expr::node::Node;
 use sdv_telemetry_expr::node_value_type::{NodeValueType, NodeValueTypeExtension};
 use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::field_assignment::Aggregated_field_value as AggregatedFieldValueProto;
 use sdv_telemetry_utils::descriptor_utils::message_descriptor_eq;
 use std::sync::Arc;
 
+use crate::metrics_config_orchestrator::message_builder::ValueAggregator;
 use crate::metrics_config_orchestrator::message_builder::value_aggregator::{
     avg_aggregator::AvgAggregator, count_aggregator::CountAggregator,
     delta_aggregator::DeltaAggregator, max_aggregator::MaxAggregator,
@@ -26,7 +27,6 @@ use crate::metrics_config_orchestrator::message_builder::value_aggregator::{
     std_dev_aggregator::StdDevAggregator, sum_aggregator::SumAggregator,
     vector_aggregator::VectorAggregator,
 };
-use crate::metrics_config_orchestrator::message_builder::ValueAggregator;
 
 #[derive(thiserror::Error, Debug)]
 pub(crate) enum ValueAggregatorFactoryError {
@@ -273,9 +273,9 @@ impl AggregatedFieldValueExtension for AggregatedFieldValueProto {
                         _ => {
                             return Err(ValueAggregatorFactoryError::IncompatibleAggregation {
                                 msg: format!(
-                                "Cannot apply vector aggregation on node output type {node_type:?}"
-                            ),
-                            })
+                                    "Cannot apply vector aggregation on node output type {node_type:?}"
+                                ),
+                            });
                         }
                     };
                     Some(aggregated_type)
@@ -360,7 +360,7 @@ impl AggregatedFieldValueExtension for AggregatedFieldValueProto {
             _ => {
                 return Err(ValueAggregatorFactoryError::UnknownAggregationType {
                     msg: format!("{self:?}"),
-                })
+                });
             }
         };
 

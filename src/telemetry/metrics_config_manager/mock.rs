@@ -20,7 +20,7 @@ use std::sync::Arc;
 use crate::metrics_config_orchestrator::MetricsConfigOrchestratorError as ConfigOrchestratorError;
 use crate::metrics_config_uuid::MetricsConfigUuid;
 use crate::{
-    metrics_config_manager::MetricsConfigManagerError as ConfigManagerError, MetricsConfigManager,
+    MetricsConfigManager, metrics_config_manager::MetricsConfigManagerError as ConfigManagerError,
 };
 use sdv_telemetry_proto_rust::metrics_configuration::MetricsConfig;
 

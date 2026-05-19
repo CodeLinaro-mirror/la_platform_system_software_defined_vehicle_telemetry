@@ -14,11 +14,11 @@
 
 use parking_lot::Mutex;
 use sdv_telemetry_expr::node_value::NodeValue;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::metrics_config_orchestrator::message_builder::{
-    value_aggregator::AggregationError, ValueAggregator,
+    ValueAggregator, value_aggregator::AggregationError,
 };
 
 /// Implementation of ValueAggregator that has preset output for `compute()`.

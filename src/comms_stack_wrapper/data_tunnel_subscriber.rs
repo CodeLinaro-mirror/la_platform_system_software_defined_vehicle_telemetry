@@ -18,13 +18,13 @@ use anyhow::Context;
 use async_trait::async_trait;
 use futures::StreamExt;
 use log::debug;
+use protobuf::MessageDyn;
 use protobuf::reflect::MessageDescriptor;
 use protobuf::well_known_types::any::Any;
-use protobuf::MessageDyn;
+use sdv_comms::ContextRef;
 use sdv_comms::dt;
 use sdv_comms::id::UnitIdentifier;
 use sdv_comms::sd::ServiceUnitDefinition;
-use sdv_comms::ContextRef;
 use sdv_config_provider::vsidl_provider_api::PublicationDescriptor;
 use sdv_config_provider::vsidl_provider_api::VsidlConfigProvider;
 use sdv_status_rs::SdvResult;
@@ -261,8 +261,8 @@ mod tests {
     use super::*;
 
     use googletest::prelude::*;
-    use protobuf::well_known_types::wrappers::Int32Value;
     use protobuf::MessageFull;
+    use protobuf::well_known_types::wrappers::Int32Value;
     use sdv_config_provider::vsidl_provider_api::{
         MockVsidlConfigProvider, PublicationDescriptor, SizeMetadata,
     };

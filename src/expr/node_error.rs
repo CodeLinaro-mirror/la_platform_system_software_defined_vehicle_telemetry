@@ -98,7 +98,9 @@ pub enum NodeEvaluationError {
     LogicalOperatorIncompatibleOperands,
     #[error("Comparison operators requires numeric operands")]
     ComparisonOperatorIncomptaibleOperands,
-    #[error("EQ operator with left operand being a list requires right operand to be a scalar of a type compatible to the list values")]
+    #[error(
+        "EQ operator with left operand being a list requires right operand to be a scalar of a type compatible to the list values"
+    )]
     ComparisonOperatorListIncompatibleOperands,
     #[error("Arithmetic operator requires numeric operands")]
     ArithmeticOperatorIncompatibleOperands,
@@ -108,7 +110,9 @@ pub enum NodeEvaluationError {
     ModuloOperatorIncompatibleOperands,
     #[error("Arithmetic operation cannot divide or mod by zero")]
     DivideByZero,
-    #[error("Contains operator requires left operand is a list, right operand is a scalar of compatible type to the list value")]
+    #[error(
+        "Contains operator requires left operand is a list, right operand is a scalar of compatible type to the list value"
+    )]
     ContainsOperatorIncompatibleOperands,
 
     // errors related to converting a node value into a protobuf reflection object

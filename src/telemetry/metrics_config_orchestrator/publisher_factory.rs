@@ -13,12 +13,12 @@
 // limitations under the License.
 
 use anyhow::anyhow;
-use protobuf::{well_known_types::any::Any, EnumOrUnknown};
+use protobuf::{EnumOrUnknown, well_known_types::any::Any};
 use sdv_telemetry_expr::node::Node;
 use sdv_telemetry_proto_rust::metrics_configuration::{
-    data_source::ConnectionType as ConnectionTypeProto, source::Source_type as SourceTypeProto,
     Aggregator as AggregationPublisherProto, DataSource as ServicePublisherProto,
-    Source as PublisherProto,
+    Source as PublisherProto, data_source::ConnectionType as ConnectionTypeProto,
+    source::Source_type as SourceTypeProto,
 };
 use sdv_telemetry_service_publisher_accessor::SubSamplingInterval;
 use sdv_telemetry_utils::countdown_latch::MultiLevelCountdownLatch;
@@ -33,8 +33,8 @@ use crate::metrics_config_orchestrator::message_builder_factory::{
 use crate::metrics_config_orchestrator::publisher::aggregation::AggregationPublisher;
 use crate::metrics_config_orchestrator::publisher::service::{ConnectionType, ServicePublisher};
 use crate::metrics_config_orchestrator::{
-    message_builder::MessageBuilder, node_evaluation_context_factory::NodeEvaluationContextFactory,
-    service_adapter::ServiceAdapter, NodeValueType, Publisher, Trigger,
+    NodeValueType, Publisher, Trigger, message_builder::MessageBuilder,
+    node_evaluation_context_factory::NodeEvaluationContextFactory, service_adapter::ServiceAdapter,
 };
 use crate::metrics_config_uuid::MetricsConfigUuid;
 use crate::status_reporter::StatusReporter;
@@ -342,6 +342,7 @@ mod tests {
     use std::sync::OnceLock;
     use std::time::Duration;
 
+    use crate::StatusReporterImpl;
     use crate::metrics_config_orchestrator::service_adapter::{
         GetMessageProviderOutcome, NewMessageCallback, ServiceSubscription,
     };
@@ -350,7 +351,6 @@ mod tests {
         node_evaluation_context_factory::NodeEvaluationContextFactoryImpl,
         publisher::mock::MockPublisher, trigger::mock::MockTrigger,
     };
-    use crate::StatusReporterImpl;
 
     static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
         LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
@@ -490,9 +490,11 @@ mod tests {
                       reset_on_get,
                       triggers,
                       _status_reporter| {
-                    assert!(data_holder_clone
-                        .set(AggregationPublisherData { reset_on_get, triggers })
-                        .is_ok());
+                    assert!(
+                        data_holder_clone
+                            .set(AggregationPublisherData { reset_on_get, triggers })
+                            .is_ok()
+                    );
                     Box::new(MockPublisher::new(name, metrics_config_uuid))
                 },
             );
@@ -514,15 +516,17 @@ mod tests {
                       _service_adapter,
                       _status_reporter,
                       _subscription_waiter| {
-                    assert!(data_holder_clone
-                        .set(ServicePublisherData {
-                            fetch_last_message,
-                            configuration,
-                            connection_type,
-                            service_name,
-                            sub_sampling_interval,
-                        })
-                        .is_ok());
+                    assert!(
+                        data_holder_clone
+                            .set(ServicePublisherData {
+                                fetch_last_message,
+                                configuration,
+                                connection_type,
+                                service_name,
+                                sub_sampling_interval,
+                            })
+                            .is_ok()
+                    );
                     Box::new(MockPublisher::new(name, metrics_config_uuid))
                 },
             );

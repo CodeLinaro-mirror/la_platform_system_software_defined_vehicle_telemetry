@@ -107,7 +107,7 @@ mod tests {
     use googletest::matchers::{eq, ge, le, none, ok, some};
     use googletest::{assert_that, expect_that};
     use sdv_telemetry_test_utils::parameterized_test;
-    use sdv_telemetry_time_wrapper::{get_monotonic_time_since_boot, Microseconds};
+    use sdv_telemetry_time_wrapper::{Microseconds, get_monotonic_time_since_boot};
     use std::time::Duration;
     use tokio::sync::mpsc;
 

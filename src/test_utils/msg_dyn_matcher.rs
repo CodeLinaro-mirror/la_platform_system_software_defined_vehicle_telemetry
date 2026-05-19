@@ -14,7 +14,7 @@
 
 use googletest::description::Description;
 use googletest::matcher::{Matcher, MatcherBase, MatcherResult};
-use protobuf::{reflect::ReflectEqMode, MessageDyn};
+use protobuf::{MessageDyn, reflect::ReflectEqMode};
 use std::fmt::Debug;
 use std::ops::Deref;
 

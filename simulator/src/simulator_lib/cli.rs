@@ -13,7 +13,7 @@
 // limitations under the License.
 
 use chrono::Duration as ChronoDuration;
-use clap::{error::ErrorKind, ArgAction::Append, Args, Error, Parser, Subcommand};
+use clap::{ArgAction::Append, Args, Error, Parser, Subcommand, error::ErrorKind};
 use std::{fmt, path::PathBuf, time::Duration};
 
 use crate::util::printable_duration;

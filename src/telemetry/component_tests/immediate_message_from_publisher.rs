@@ -23,13 +23,14 @@ use protobuf::well_known_types::{
     wrappers::{BoolValue, Int64Value},
 };
 use protobuf::{Message, MessageField, MessageFull};
-use sdv_telemetry_proto_rust::expression::{node::Node_type, FieldLeafNode, Node};
+use sdv_telemetry_proto_rust::expression::{FieldLeafNode, Node, node::Node_type};
 use sdv_telemetry_proto_rust::metrics_configuration::{
-    data_source::ConnectionType, proto_message_builder::field_assignment::Aggregated_field_value,
-    proto_message_builder::field_assignment::NoAggregation, proto_message_builder::FieldAssignment,
-    source::Source_type, trigger::Trigger_type, Aggregator, DataSource, DataTrigger,
-    MetricsConfig as MetricsConfigProto, MetricsReport as MetricsReportProto, MetricsReportConfig,
-    ProtoMessageBuilder, Source, Trigger,
+    Aggregator, DataSource, DataTrigger, MetricsConfig as MetricsConfigProto,
+    MetricsReport as MetricsReportProto, MetricsReportConfig, ProtoMessageBuilder, Source, Trigger,
+    data_source::ConnectionType, proto_message_builder::FieldAssignment,
+    proto_message_builder::field_assignment::Aggregated_field_value,
+    proto_message_builder::field_assignment::NoAggregation, source::Source_type,
+    trigger::Trigger_type,
 };
 use sdv_telemetry_service_publisher_accessor::{
     CreateSubscriptionOutcome, FetchLastMessageOutcome, MockServicePublisherAccessor,

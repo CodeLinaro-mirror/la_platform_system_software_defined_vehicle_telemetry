@@ -133,8 +133,8 @@ mod integration_tests {
 
     use googletest::expect_that;
     use googletest::matchers::{eq, is_false, is_true, not};
-    use protobuf::well_known_types::any::Any;
     use protobuf::MessageFull;
+    use protobuf::well_known_types::any::Any;
 
     use crate::test_utils;
 

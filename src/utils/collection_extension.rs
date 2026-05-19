@@ -103,11 +103,7 @@ impl<K: Eq + Hash, V> HashMapExtension<K, V> for HashMap<K, V> {
         }
 
         // if every vertex appears in sorted list, sort is successful.
-        if sorted_order.len() >= self.len() {
-            Some(sorted_order)
-        } else {
-            None
-        }
+        if sorted_order.len() >= self.len() { Some(sorted_order) } else { None }
     }
 
     fn get_key_dependencies<'a, F: Fn(&V) -> &[K]>(

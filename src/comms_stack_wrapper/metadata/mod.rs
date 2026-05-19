@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use protobuf::MessageFull;
 use protobuf::reflect::MessageDescriptor;
 use protobuf::well_known_types::any::Any;
-use protobuf::MessageFull;
 use sdv_telemetry_utils::descriptor_utils::message_descriptor_eq;
 use sdv_telemetry_utils::option_extension::OptionExtension;
 
@@ -59,10 +59,10 @@ mod tests {
     use googletest::expect_that;
     use googletest::matchers::eq;
     use googletest::matchers::not;
+    use protobuf::MessageFull;
     use protobuf::well_known_types::any::Any;
     use protobuf::well_known_types::empty::Empty;
     use protobuf::well_known_types::timestamp::Timestamp;
-    use protobuf::MessageFull;
     use sdv_telemetry_test_proto_bool_value::test_bool_value_1::BoolValue as TestBoolValue1;
     use sdv_telemetry_test_proto_bool_value::test_bool_value_2::BoolValue as TestBoolValue2;
     use sdv_telemetry_test_utils::parameterized_test;

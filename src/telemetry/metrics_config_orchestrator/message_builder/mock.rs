@@ -14,14 +14,14 @@
 
 use super::*;
 
+use futures::FutureExt;
 use futures::future;
 use futures::future::BoxFuture;
-use futures::FutureExt;
 use parking_lot::Mutex;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
 use sdv_telemetry_test_proto::test_message::TestMessage;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
 
@@ -127,12 +127,13 @@ impl MockMessageBuilder {
     pub(crate) fn set_result_callback(
         &self,
         callback: impl Fn(
-                &Arc<NodeEvaluationContext>,
-            )
-                -> BoxFuture<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)>
-            + Send
-            + Sync
-            + 'static,
+            &Arc<NodeEvaluationContext>,
+        ) -> BoxFuture<
+            'static,
+            (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>),
+        > + Send
+        + Sync
+        + 'static,
     ) {
         self.result_callback.lock().replace(Box::new(callback));
     }

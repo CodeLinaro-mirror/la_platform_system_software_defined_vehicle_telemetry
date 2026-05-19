@@ -18,9 +18,10 @@
 
 use anyhow::Context;
 use futures::StreamExt;
-use protobuf::well_known_types::wrappers::Int64Value;
 use protobuf::Message;
 use protobuf::MessageFull;
+use protobuf::well_known_types::wrappers::Int64Value;
+use sdv_comms::ContextRef;
 use sdv_comms::dt;
 use sdv_comms::id::ServiceFqin;
 use sdv_comms::rpc;
@@ -29,7 +30,6 @@ use sdv_comms::sd::ServiceUnitDefinition;
 use sdv_comms::sd::{
     PublisherUnitMetadata, ServerUnitMetadata, UnitMetadata, UnitRegistrationArgs, UnitType,
 };
-use sdv_comms::ContextRef;
 use sdv_proto_reflection_rs::message_metadata::MessageMetadata;
 use sdv_status_rs::SdvResult;
 use sdv_telemetry_comms_utils::ServiceName;
@@ -257,11 +257,7 @@ pub(super) fn create_publisher_in_new_process(
         .find_map(|line| {
             let line = line.unwrap();
             let (command, payload) = line.split_once(":")?;
-            if command == "fqin" {
-                Some(payload.to_owned())
-            } else {
-                None
-            }
+            if command == "fqin" { Some(payload.to_owned()) } else { None }
         })
         .unwrap();
     let child_fqin = ServiceFqin::from_str(&child_fqin)

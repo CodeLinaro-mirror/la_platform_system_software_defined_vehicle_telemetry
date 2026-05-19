@@ -193,8 +193,8 @@ mod tests {
         }
     }
 
-    fn connect_to_service(
-    ) -> Result<binder::Strong<dyn IConfigurablePublisherRegistry>, binder::StatusCode> {
+    fn connect_to_service()
+    -> Result<binder::Strong<dyn IConfigurablePublisherRegistry>, binder::StatusCode> {
         let configurable_publisher_registry_descriptor = format!(
             "{}/default",
             <BpConfigurablePublisherRegistry as IConfigurablePublisherRegistry>::get_descriptor()

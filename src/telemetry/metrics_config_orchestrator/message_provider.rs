@@ -147,7 +147,9 @@ mod tests {
 
         assert_eq!(
             err.to_string(),
-            format!("Error when trying to retrieve latest message: Failed to parse message: {ERROR_MESSAGE}"),
+            format!(
+                "Error when trying to retrieve latest message: Failed to parse message: {ERROR_MESSAGE}"
+            ),
             "Unexpected error: {err:?}"
         );
     }

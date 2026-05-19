@@ -16,16 +16,22 @@
 
 use std::fmt;
 use std::{ffi::OsString, str::FromStr};
-use uuid::{fmt::Hyphenated as HyphenatedUuid, Uuid};
+use uuid::{Uuid, fmt::Hyphenated as HyphenatedUuid};
 
 #[derive(thiserror::Error, Debug)]
 pub(crate) enum MetricsConfigUuidParseError {
-    #[error("Metrics Config ID is formatted incorrectly ({err}); must be a valid UUID in lowercase hyphenated format (e.g., 'a1a2a3a4-b1b2-c1c2-d1d2-d3d4d5d6d7d8'), but got: '{input}'")]
+    #[error(
+        "Metrics Config ID is formatted incorrectly ({err}); must be a valid UUID in lowercase hyphenated format (e.g., 'a1a2a3a4-b1b2-c1c2-d1d2-d3d4d5d6d7d8'), but got: '{input}'"
+    )]
     InvalidFormat { input: String, err: String },
 
-    #[error("Metrics Config ID must not be the Nil UUID (https://www.ietf.org/rfc/rfc9562.html#name-nil-uuid), but got: '{input}'")]
+    #[error(
+        "Metrics Config ID must not be the Nil UUID (https://www.ietf.org/rfc/rfc9562.html#name-nil-uuid), but got: '{input}'"
+    )]
     IsNil { input: String },
-    #[error("Metrics Config ID must not be the Max UUID (https://www.ietf.org/rfc/rfc9562.html#name-max-uuid), but got: '{input}'")]
+    #[error(
+        "Metrics Config ID must not be the Max UUID (https://www.ietf.org/rfc/rfc9562.html#name-max-uuid), but got: '{input}'"
+    )]
     IsMax { input: String },
 }
 

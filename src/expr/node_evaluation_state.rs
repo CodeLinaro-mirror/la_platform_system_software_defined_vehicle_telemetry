@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use dashmap::{mapref::entry::Entry as DashMapEntry, DashMap};
-use futures::future::{self, BoxFuture};
+use dashmap::{DashMap, mapref::entry::Entry as DashMapEntry};
 use futures::FutureExt;
+use futures::future::{self, BoxFuture};
 use sdv_telemetry_utils::operation_result::OperationResult;
 use std::sync::Arc;
 

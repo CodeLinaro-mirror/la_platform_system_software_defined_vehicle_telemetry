@@ -14,31 +14,31 @@
 
 #![cfg(test)]
 
-use futures::{future, stream, Stream, StreamExt};
+use futures::{Stream, StreamExt, future, stream};
 use googletest::matchers::{eq, ok, pat, result_of};
 use googletest::verify_that;
 use log::{debug, info};
 use protobuf::reflect::{FileDescriptor, ReflectValueRef};
 use protobuf::well_known_types::{empty::Empty, wrappers::Int32Value};
 use protobuf::{EnumOrUnknown, Message, MessageDyn, MessageFull};
+use sdv_comms::ContextRef;
 use sdv_comms::id::ServiceFqin;
 use sdv_comms::sd::UnitType;
-use sdv_comms::ContextRef;
-use sdv_mw_rs_com_sdv_telemetry_sample_tire_sensors_reader::{publisher, TireSensorsReader};
+use sdv_mw_rs_com_sdv_telemetry_sample_tire_sensors_reader::{TireSensorsReader, publisher};
 use sdv_mw_rs_sdv_comms::SdvComms;
 use sdv_proto_reflection_rs::message_metadata::MessageMetadata;
 use sdv_status_rs::SdvResult;
 use sdv_telemetry_comms_stack_wrapper::data_tunnel_publisher::DataTunnelPublisher;
 use sdv_telemetry_comms_utils::wait_for_sdv_agents_and_create_context;
 use sdv_telemetry_proto_rust::expression::{
-    combination_node::ArithmeticOperator, combination_node::Operator,
-    constant_leaf_node::Node_value, node::Node_type, CombinationNode, ConstantLeafNode, Node,
+    CombinationNode, ConstantLeafNode, Node, combination_node::ArithmeticOperator,
+    combination_node::Operator, constant_leaf_node::Node_value, node::Node_type,
 };
 use sdv_telemetry_proto_rust::metrics_configuration::{
+    Aggregator as AggregationPublisher, ConditionalTrigger, DataTrigger, MetricsConfig,
+    MetricsReportConfig, PeriodicTrigger, ProtoMessageBuilder, Source as Publisher, Trigger,
     conditional_trigger::Condition_type, metrics_report::ReportReason, source::Source_type,
-    trigger::Trigger_type, Aggregator as AggregationPublisher, ConditionalTrigger, DataTrigger,
-    MetricsConfig, MetricsReportConfig, PeriodicTrigger, ProtoMessageBuilder, Source as Publisher,
-    Trigger,
+    trigger::Trigger_type,
 };
 use sdv_telemetry_rust_wrapper::{
     ConditionalTriggerErrorDetails, StatusDetails, TelemetryServiceHolder,
@@ -56,7 +56,7 @@ use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::{Arc, Once};
 use std::time::Duration;
-use tokio::sync::{mpsc, OnceCell};
+use tokio::sync::{OnceCell, mpsc};
 
 const LOG_TAG: &str = validated_log_tag("TelemetryIntegrTests");
 const VSOMEIP_SERVER_BINARY: &str = "/vendor/bin/sdv_vsomeip_group_tester";
@@ -610,8 +610,8 @@ async fn telemetry_service_status_reporting_test() {
 /// The test is not perfect, and failures usually only show up when running it multiple times.
 #[sdv_telemetry_test_utils::timeout(30_000)]
 #[tokio::test]
-async fn telemetry_service_no_aggregation_publisher_race_condition_during_metrics_config_deactivation(
-) {
+async fn telemetry_service_no_aggregation_publisher_race_condition_during_metrics_config_deactivation()
+ {
     setup_once();
 
     const NUM_PUBLISHERS: usize = 500;
@@ -679,8 +679,8 @@ async fn telemetry_service_no_aggregation_publisher_race_condition_during_metric
 /// The test is not perfect, and failures usually only show up when running it multiple times.
 #[sdv_telemetry_test_utils::timeout(30_000)]
 #[tokio::test]
-async fn telemetry_service_no_conditional_trigger_race_condition_during_metrics_config_deactivation(
-) {
+async fn telemetry_service_no_conditional_trigger_race_condition_during_metrics_config_deactivation()
+ {
     setup_once();
 
     const NUM_ENTITIES: usize = 500;

@@ -19,21 +19,20 @@ use protobuf::well_known_types::{any::Any, timestamp::Timestamp};
 use sdv_telemetry_expr::dynamic_message::DynamicMessage;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
 use sdv_telemetry_proto_rust::metrics_configuration::{
-    metrics_report::ReportReason, MetricsReport, MetricsReportConfig,
+    MetricsReport, MetricsReportConfig, metrics_report::ReportReason,
 };
 use sdv_telemetry_utils::countdown_latch::{Level, MultiLevelCountdownLatch};
 use std::fmt::Display;
 use std::marker::{Send, Sync};
-use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, Ordering};
 use tokio::sync::Mutex as AsyncMutex;
 use uuid::Uuid;
 
 use crate::metrics_config_orchestrator::message_builder::{MessageBuilder, MessageBuilderError};
 use crate::metrics_config_orchestrator::{
-    error_status_codes::ErrorStatusCodes,
+    Trigger, error_status_codes::ErrorStatusCodes,
     node_evaluation_context_factory::NodeEvaluationContextFactory, trigger::TriggerSubscriber,
-    Trigger,
 };
 use crate::metrics_config_uuid::MetricsConfigUuid;
 use crate::status_reporter::StatusReporter;
@@ -272,14 +271,14 @@ mod test {
     use std::{future, sync::atomic::AtomicU32, thread, time::Duration};
     use tokio::sync::mpsc;
 
+    use crate::StatusReporterImpl;
     use crate::metrics_config_orchestrator::message_builder::{
-        mock::MockMessageBuilder, MessageBuilderError, MessageBuilderErrorType,
+        MessageBuilderError, MessageBuilderErrorType, mock::MockMessageBuilder,
     };
     use crate::metrics_config_orchestrator::{
         node_evaluation_context_factory::NodeEvaluationContextFactoryImpl,
         protobuf_dynamic_message::ProtobufDynamicMessage, trigger::mock::MockTrigger,
     };
-    use crate::StatusReporterImpl;
 
     static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
         LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());

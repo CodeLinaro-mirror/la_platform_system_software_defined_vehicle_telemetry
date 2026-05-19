@@ -14,7 +14,7 @@
 
 //! Abstraction of Comms Stack service names.
 
-use anyhow::{anyhow, Context};
+use anyhow::{Context, anyhow};
 use sdv_comms::id::ServiceFqin;
 use sdv_comms::sd::UnitType;
 use std::fmt;

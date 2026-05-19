@@ -94,7 +94,9 @@ pub(crate) enum MetricsConfigManagerError {
         #[from]
         error: io::Error,
     },
-    #[error("UUID '{uuid}' is either incorrectly formatted or no matching metrics configuration exists.")]
+    #[error(
+        "UUID '{uuid}' is either incorrectly formatted or no matching metrics configuration exists."
+    )]
     InvalidConfigUuid { uuid: String },
     #[error("Error in reading metrics config from memory: {error}")]
     ConfigReadError { error: io::Error },
@@ -618,7 +620,7 @@ mod tests {
     use sdv_telemetry_proto_rust::metrics_configuration::MetricsConfig as MetricsConfigProto;
     use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::{oneshot_callback, parameterized_test};
-    use std::fs::{create_dir, create_dir_all, File};
+    use std::fs::{File, create_dir, create_dir_all};
     use std::io::Write;
     use std::path::Path;
     use std::sync::LazyLock;

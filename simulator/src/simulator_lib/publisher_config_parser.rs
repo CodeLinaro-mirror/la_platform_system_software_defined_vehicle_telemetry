@@ -18,11 +18,11 @@ use protobuf::{
     reflect::{FieldDescriptor, MessageDescriptor, RuntimeType},
 };
 use sdv_telemetry_simulator_proto::simulation_publisher::{
+    PublishingStrategy as PublishingStrategyProto, SimulationPublisher,
     data_generator::Data_source,
     publishing_strategy::ConfigurablePublisherRegistry as ConfigurablePublisherRegistryProto,
     publishing_strategy::SdvCommsDataTunnel as SdvCommsDataTunnelProto,
     publishing_strategy::SdvCommsRpc as SdvCommsRpcProto, publishing_strategy::Type as TypeProto,
-    PublishingStrategy as PublishingStrategyProto, SimulationPublisher,
 };
 use sdv_telemetry_simulator_publishing_strategy::PublishingStrategyType;
 use sdv_telemetry_utils::{
@@ -210,7 +210,11 @@ fn get_message_descriptor_tree_and_expected_headers_recursively(
 
     for field_descriptor in message_descriptor.fields() {
         if !field_descriptor.is_singular() {
-            warn!("Repeated fields in simulation publisher message descriptor are not supported yet, field \'{}\' in message \'{}\' will be ignored.\n", field_descriptor.name(), message_descriptor.full_name());
+            warn!(
+                "Repeated fields in simulation publisher message descriptor are not supported yet, field \'{}\' in message \'{}\' will be ignored.\n",
+                field_descriptor.name(),
+                message_descriptor.full_name()
+            );
             continue;
         }
         let field_name = base_name.clone() + field_descriptor.name().trim();
@@ -260,7 +264,7 @@ mod tests {
 
     use googletest::assert_that;
     use googletest::matchers::{container_eq, eq, err, ok, pat};
-    use protobuf::{text_format, MessageFull};
+    use protobuf::{MessageFull, text_format};
     use sdv_telemetry_simulator_proto::simulation_publisher::{
         CSVFile, DataGenerator, SimulationPublisher,
     };
@@ -439,7 +443,9 @@ mod tests {
         assert_that!(
             result,
             err(pat!(SimulatorError::FailedToParseFile {
-                error_message: eq("Specifying a publisher configuration is not allowed for SDV Comms Data Tunnel publishers."),
+                error_message: eq(
+                    "Specifying a publisher configuration is not allowed for SDV Comms Data Tunnel publishers."
+                ),
                 ..
             }))
         );

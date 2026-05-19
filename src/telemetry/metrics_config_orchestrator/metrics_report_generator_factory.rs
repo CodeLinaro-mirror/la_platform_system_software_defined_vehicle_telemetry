@@ -24,8 +24,8 @@ use crate::metrics_config_orchestrator::message_builder_factory::{
     MessageBuilderFactoryValidateContext,
 };
 use crate::metrics_config_orchestrator::{
-    node_evaluation_context_factory::NodeEvaluationContextFactory, MetricsReportGenerator,
-    MetricsReportGeneratorImpl, Trigger,
+    MetricsReportGenerator, MetricsReportGeneratorImpl, Trigger,
+    node_evaluation_context_factory::NodeEvaluationContextFactory,
 };
 use crate::metrics_config_uuid::MetricsConfigUuid;
 use crate::status_reporter::StatusReporter;
@@ -229,15 +229,15 @@ mod tests {
     use std::sync::LazyLock;
     use std::time::Duration;
 
+    use crate::StatusReporterImpl;
     use crate::metrics_config_orchestrator::message_builder_factory::mock::{
-        get_test_file_descriptors, get_test_node_types, get_test_nodes, MockMessageBuilderFactory,
+        MockMessageBuilderFactory, get_test_file_descriptors, get_test_node_types, get_test_nodes,
     };
     use crate::metrics_config_orchestrator::node_evaluation_context_factory::NodeEvaluationContextFactoryImpl;
     use crate::metrics_config_orchestrator::trigger::{
-        mock::MockTrigger, periodic::PeriodicTrigger, TriggerSubscriber,
+        TriggerSubscriber, mock::MockTrigger, periodic::PeriodicTrigger,
     };
     use crate::metrics_config_uuid::MetricsConfigUuid;
-    use crate::StatusReporterImpl;
 
     static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
         LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());

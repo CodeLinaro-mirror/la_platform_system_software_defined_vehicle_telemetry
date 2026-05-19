@@ -15,7 +15,7 @@
 use async_trait::async_trait;
 use sdv_telemetry_expr::node_factory::DescriptorProvider;
 use sdv_telemetry_proto_rust::metrics_configuration::{
-    source::Source_type as SourceTypeProto, Source as SourceProto,
+    Source as SourceProto, source::Source_type as SourceTypeProto,
 };
 use sdv_telemetry_service_publisher_accessor::{
     ServicePublisherAccessor, ServicePublisherAccessorError,
@@ -38,7 +38,9 @@ pub(crate) trait DescriptorProviderFactory: Send + Sync {
 
 #[derive(thiserror::Error, Debug)]
 pub(crate) enum DescriptorProviderFactoryError {
-    #[error("AggregationPublisher {pub_name} is invalid because it did not specify a ProtoMessageBuilder")]
+    #[error(
+        "AggregationPublisher {pub_name} is invalid because it did not specify a ProtoMessageBuilder"
+    )]
     InvalidAggregationPublisher { pub_name: String },
     #[error(
         "AggregationPublisher {pub_name} is invalid because its field assignments \
@@ -104,12 +106,12 @@ mod tests {
     use super::*;
 
     use anyhow::anyhow;
-    use protobuf::reflect::MessageDescriptor;
     use protobuf::MessageFull;
+    use protobuf::reflect::MessageDescriptor;
     use sdv_telemetry_expr::node_error::DescriptorProviderError;
     use sdv_telemetry_proto_rust::metrics_configuration::{
-        source::Source_type as SourceTypeProto, Aggregator, ProtoMessageBuilder,
-        Source as SourceProto,
+        Aggregator, ProtoMessageBuilder, Source as SourceProto,
+        source::Source_type as SourceTypeProto,
     };
     use sdv_telemetry_test_proto::test_message::{TestMessage, TestNestedMessage};
     use sdv_telemetry_test_utils::assert_matches;

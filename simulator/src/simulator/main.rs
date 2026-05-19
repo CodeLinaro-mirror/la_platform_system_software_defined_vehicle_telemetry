@@ -17,7 +17,7 @@
 
 use clap::Parser;
 use log::error;
-use sdv_telemetry_simulator_lib::{run, CliArgs};
+use sdv_telemetry_simulator_lib::{CliArgs, run};
 use sdv_telemetry_simulator_publishing_strategy::PublishingStrategyFactory;
 use sdv_telemetry_simulator_publishing_strategy_configurable_publisher_registry::PublishingStrategyFactoryImpl as ConfigurablePublisherRegistryPublishingStrategyFactory;
 use sdv_telemetry_utils::logging::validated_log_tag;
@@ -26,8 +26,8 @@ mod test_support;
 
 const LOG_TAG: &str = validated_log_tag("SdvTelemetrySimulator");
 
-fn get_publishing_strategy_factories(
-) -> [Box<dyn PublishingStrategyFactory>; 1 + if cfg!(feature = "comms_stack") { 1 } else { 0 }] {
+fn get_publishing_strategy_factories()
+-> [Box<dyn PublishingStrategyFactory>; 1 + if cfg!(feature = "comms_stack") { 1 } else { 0 }] {
     [
         Box::new(ConfigurablePublisherRegistryPublishingStrategyFactory::new())
             as Box<dyn PublishingStrategyFactory>,
@@ -38,7 +38,7 @@ fn get_publishing_strategy_factories(
 
 #[cfg(feature = "comms_stack")]
 fn create_comms_publishing_strategy_factory() -> Box<dyn PublishingStrategyFactory> {
-    use sdv_comms::{id::ServiceFqin, ContextRef};
+    use sdv_comms::{ContextRef, id::ServiceFqin};
     use sdv_telemetry_comms_utils::wait_for_sdv_agents_and_create_context;
     use sdv_telemetry_simulator_publishing_strategy_sdv_comms::PublishingStrategyFactoryImpl as SdvCommsPublishingStrategyFactory;
     use std::str::FromStr;
@@ -86,23 +86,23 @@ mod tests {
     use protobuf::well_known_types::any::Any;
     use protobuf::well_known_types::wrappers::Int32Value;
     use protobuf::{EnumOrUnknown, Message, MessageField, MessageFull};
-    use sdv_telemetry_proto_rust::expression::{node::Node_type, FieldLeafNode, Node};
+    use sdv_telemetry_proto_rust::expression::{FieldLeafNode, Node, node::Node_type};
     use sdv_telemetry_proto_rust::metrics_configuration::{
-        metrics_report::ReportReason,
-        proto_message_builder::field_assignment::Aggregated_field_value,
-        proto_message_builder::field_assignment::NoAggregation,
-        proto_message_builder::FieldAssignment, source::Source_type, trigger::Trigger_type,
         DataSource, DataTrigger, MetricsConfig, MetricsReport, MetricsReportConfig,
-        PeriodicTrigger, ProtoMessageBuilder, Source, Trigger,
+        PeriodicTrigger, ProtoMessageBuilder, Source, Trigger, metrics_report::ReportReason,
+        proto_message_builder::FieldAssignment,
+        proto_message_builder::field_assignment::Aggregated_field_value,
+        proto_message_builder::field_assignment::NoAggregation, source::Source_type,
+        trigger::Trigger_type,
     };
     use sdv_telemetry_simulator_proto::simulation_publisher::{
-        data_generator::Data_source, publishing_strategy, CSVFile, DataGenerator,
-        PublishingStrategy, SimulationPublisher,
+        CSVFile, DataGenerator, PublishingStrategy, SimulationPublisher,
+        data_generator::Data_source, publishing_strategy,
     };
     use sdv_telemetry_test_utils::parameterized_test;
     use std::{fs, path::Path, time::Duration};
     use tempfile::tempdir;
-    use test_support::{into_csv_bytes, CsvRow};
+    use test_support::{CsvRow, into_csv_bytes};
 
     const SERVICE_NAME: &str = "com.google.sdv.telemetry.tests.simulator.SomeService|unit-name";
 

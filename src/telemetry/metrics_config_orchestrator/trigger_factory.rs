@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use anyhow::{anyhow, Context};
-use protobuf::{well_known_types::duration::Duration as DurationProto, Message};
+use anyhow::{Context, anyhow};
+use protobuf::{Message, well_known_types::duration::Duration as DurationProto};
 use sdv_telemetry_expr::{
     node::Node, node_error::NodeEvaluationError, node_value_type::NodeValueType,
     node_value_type::OperatorProtoExtension,
@@ -22,13 +22,14 @@ use sdv_telemetry_proto_rust::expression::{
     combination_node::Operator as OperatorProto, combination_node::RelationalOperator,
 };
 use sdv_telemetry_proto_rust::metrics_configuration::{
+    ConditionalTrigger as ConditionalTriggerProto, PeriodicTrigger as PeriodicTriggerProto,
+    Source as PublisherProto, Trigger as TriggerProto,
+    conditional_trigger::Condition_type as ConditionTypeProto,
     conditional_trigger::ConditionTypeAllChanges, conditional_trigger::ConditionTypeFallingEdge,
     conditional_trigger::ConditionTypeRisingEdge,
-    conditional_trigger::Condition_type as ConditionTypeProto,
     conditional_trigger::EdgeOptions as EdgeOptionsProto,
     data_source::ConnectionType as ConnectionTypeProto, source::Source_type as SourceTypeProto,
-    trigger::Trigger_type as TriggerTypeProto, ConditionalTrigger as ConditionalTriggerProto,
-    PeriodicTrigger as PeriodicTriggerProto, Source as PublisherProto, Trigger as TriggerProto,
+    trigger::Trigger_type as TriggerTypeProto,
 };
 use sdv_telemetry_utils::duration_utils::try_into_duration;
 use std::num::NonZero;
@@ -40,7 +41,7 @@ use super::trigger::conditional::{
 use super::trigger::data::DataTrigger;
 use super::trigger::periodic::PeriodicTrigger;
 use crate::metrics_config_orchestrator::{
-    node_evaluation_context_factory::NodeEvaluationContextFactory, Publisher, Trigger,
+    Publisher, Trigger, node_evaluation_context_factory::NodeEvaluationContextFactory,
 };
 use crate::metrics_config_uuid::MetricsConfigUuid;
 use crate::status_reporter::StatusReporter;
@@ -110,7 +111,9 @@ pub(crate) enum TriggerFactoryError {
     InvalidEdgeOptions { edge_options: EdgeOptionsProto, error: anyhow::Error },
     #[error("Condition type is invalid: {error:#}")]
     InvalidConditionTypeProto { error: anyhow::Error },
-    #[error("initialize_node_index has type which is not compatible with type of selector_node_index: {error:#}")]
+    #[error(
+        "initialize_node_index has type which is not compatible with type of selector_node_index: {error:#}"
+    )]
     IncompatibleNodeTypes { error: NodeEvaluationError },
 }
 
@@ -253,7 +256,7 @@ impl TriggerFactory for TriggerFactoryImpl {
                             ConnectionTypeProto::ON_DEMAND => {
                                 return Err(TriggerFactoryError::UnableToListenToSourceOnDemand {
                                     source_name: publisher.name.clone(),
-                                })
+                                });
                             }
                             ConnectionTypeProto::SUBSCRIPTION => {
                                 // Subscription Publishers are allowed.
@@ -444,7 +447,7 @@ impl TriggerFactoryImpl {
             unknown_condition_type => {
                 return Err(TriggerFactoryError::UnknownConditionTypeProto {
                     condition_type: unknown_condition_type.clone(),
-                })
+                });
             }
         };
 
@@ -589,19 +592,11 @@ impl TriggerFactoryImpl {
     }
 
     fn verify_name_set(trigger_proto: &TriggerProto) -> Result<(), TriggerFactoryError> {
-        if trigger_proto.name.is_empty() {
-            Err(TriggerFactoryError::NameNotSet)
-        } else {
-            Ok(())
-        }
+        if trigger_proto.name.is_empty() { Err(TriggerFactoryError::NameNotSet) } else { Ok(()) }
     }
 
     fn verify_has_parent_triggers(names: &[String]) -> Result<(), TriggerFactoryError> {
-        if names.is_empty() {
-            Err(TriggerFactoryError::NoParentTriggers)
-        } else {
-            Ok(())
-        }
+        if names.is_empty() { Err(TriggerFactoryError::NoParentTriggers) } else { Ok(()) }
     }
 
     fn are_edge_options_set(edge_options: &EdgeOptionsProto) -> bool {
@@ -621,8 +616,8 @@ mod tests {
     use sdv_telemetry_expr::node_value::NodeValue;
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
     use sdv_telemetry_proto_rust::metrics_configuration::{
-        conditional_trigger::Condition_type as ConditionTypeProto,
         DataSource as ServicePublisherProto,
+        conditional_trigger::Condition_type as ConditionTypeProto,
     };
     use sdv_telemetry_service_publisher_accessor::SubSamplingInterval;
     use sdv_telemetry_test_utils::assert_matches;
@@ -636,6 +631,7 @@ mod tests {
     use std::sync::OnceLock;
     use std::time::Duration;
 
+    use crate::StatusReporterImpl;
     use crate::metrics_config_orchestrator::publisher::service::{
         ConnectionType, ServicePublisher,
     };
@@ -643,7 +639,6 @@ mod tests {
         node_evaluation_context_factory::NodeEvaluationContextFactoryImpl,
         service_adapter::mock::MockServiceAdapter, trigger::mock::MockTrigger,
     };
-    use crate::StatusReporterImpl;
 
     static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
         LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
@@ -784,13 +779,15 @@ mod tests {
                       triggers,
                       _node_evaluation_context_factory,
                       _status_reporter| {
-                    assert!(data_holder_clone
-                        .set(ConditionalTriggerData {
-                            condition_type,
-                            selector_expression,
-                            triggers,
-                        })
-                        .is_ok());
+                    assert!(
+                        data_holder_clone
+                            .set(ConditionalTriggerData {
+                                condition_type,
+                                selector_expression,
+                                triggers,
+                            })
+                            .is_ok()
+                    );
                     Arc::new(MockTrigger::new(name, metrics_config_uuid))
                 },
             );
@@ -809,9 +806,11 @@ mod tests {
                       _node_evaluation_context_factory| {
                     let trigger_names =
                         parent_triggers.iter().map(|t| t.get_name().to_owned()).collect();
-                    assert!(data_holder_clone
-                        .set(PeriodicTriggerData { trigger_names, interval, count })
-                        .is_ok());
+                    assert!(
+                        data_holder_clone
+                            .set(PeriodicTriggerData { trigger_names, interval, count })
+                            .is_ok()
+                    );
                     Arc::new(MockTrigger::new(name, metrics_config_uuid))
                 },
             );

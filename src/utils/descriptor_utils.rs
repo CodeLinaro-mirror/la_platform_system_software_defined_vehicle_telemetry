@@ -107,11 +107,11 @@ mod tests {
     use googletest::matchers::{
         contains_substring, eq, err, len, none, ok, pat, pointwise, result_of_ref, some,
     };
+    use protobuf::MessageFull;
     use protobuf::reflect::MessageDescriptor;
     use protobuf::well_known_types::wrappers::BoolValue as WktBoolValue;
     use protobuf::well_known_types::wrappers::StringValue as WktStringValue;
     use protobuf::well_known_types::{api::Api, empty::Empty};
-    use protobuf::MessageFull;
     use sdv_telemetry_test_proto::test_message::TestMessage;
     use sdv_telemetry_test_proto_bool_value::test_bool_value_1::BoolValue as TestBoolValue1;
     use sdv_telemetry_test_proto_bool_value::test_bool_value_2::BoolValue as TestBoolValue2;

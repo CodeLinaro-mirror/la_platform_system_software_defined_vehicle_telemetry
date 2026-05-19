@@ -19,8 +19,8 @@ mod rpc;
 
 use anyhow::bail;
 use protobuf::descriptor::FileDescriptorProto;
-use rand::{rng, Rng};
-use sdv_comms::{sd::UnitType, ContextRef};
+use rand::{Rng, rng};
+use sdv_comms::{ContextRef, sd::UnitType};
 use sdv_proto_reflection_rs::message_metadata::MessageMetadata;
 use sdv_telemetry_comms_utils::ServiceName;
 use sdv_telemetry_simulator_publishing_strategy::{
@@ -88,7 +88,9 @@ fn prepare_registration_args(
             Ok((unit_type, unit_name.unwrap_or_else(|| random_unit_name(&mut rng())), metadata))
         }
         ServiceName::FqinBased { .. } => {
-            bail!("Unsupported service name format. Only Unit Type-based service names are supported by the simulator.");
+            bail!(
+                "Unsupported service name format. Only Unit Type-based service names are supported by the simulator."
+            );
         }
     }
 }
@@ -101,15 +103,15 @@ fn random_unit_name(rng: &mut (impl Rng + ?Sized)) -> String {
 mod tests {
     use super::*;
 
-    use futures::{future, StreamExt};
+    use futures::{StreamExt, future};
     use googletest::expect_that;
     use googletest::matchers::{
         all, container_eq, contains_substring, displays_as, eq, err, none, ok, pat, predicate,
         some, starts_with,
     };
     use mockall::mock;
-    use protobuf::well_known_types::empty::Empty;
     use protobuf::MessageFull;
+    use protobuf::well_known_types::empty::Empty;
     use rand::RngCore;
     use sdv_comms::sd::{ServiceDiscoveryManager, ServiceUnitDefinition, UnitRegistrationArgs};
     use sdv_telemetry_test_utils::match_unwrap;

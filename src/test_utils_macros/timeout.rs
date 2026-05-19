@@ -13,11 +13,11 @@
 // limitations under the License.
 
 use proc_macro2::TokenStream;
-use quote::{quote_spanned, ToTokens};
+use quote::{ToTokens, quote_spanned};
 use std::time::Duration;
 use syn::spanned::Spanned;
 use syn::visit_mut::{self, VisitMut};
-use syn::{parse2, Attribute, Expr, ItemFn, LitInt};
+use syn::{Attribute, Expr, ItemFn, LitInt, parse2};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(1);
 

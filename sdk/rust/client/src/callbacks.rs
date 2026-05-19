@@ -15,7 +15,7 @@
 use log::{error, info};
 use protobuf::Message;
 use sdv_telemetry_sdk_client_internal as rust_to_c;
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{CStr, c_char, c_void};
 use std::slice;
 use tokio::sync::oneshot;
 
@@ -326,7 +326,7 @@ mod tests {
     use googletest::{assert_that, expect_that};
     use sdv_telemetry_test_utils::oneshot_callback;
     use tokio::join;
-    use tokio::time::{error::Elapsed, sleep, timeout, Duration};
+    use tokio::time::{Duration, error::Elapsed, sleep, timeout};
 
     type AsyncReturnValue = String;
     // In reality the callback would be a function pointer.

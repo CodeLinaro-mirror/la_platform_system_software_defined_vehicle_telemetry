@@ -28,8 +28,8 @@ use binder::BinderFeatures;
 use binder::IntoBinderResult;
 use tokio_util::sync::CancellationToken;
 
-use crate::codec::Codec;
 use crate::PublisherMetadata;
+use crate::codec::Codec;
 
 /// Trait implemented by publishers.
 pub trait Publisher: Send + 'static
@@ -174,9 +174,9 @@ mod tests {
     use std::sync::LazyLock;
     use tokio::task::yield_now;
 
-    use crate::codec::ProtobufCodec;
     use crate::PublisherName;
     use crate::Registry;
+    use crate::codec::ProtobufCodec;
 
     static METADATA: LazyLock<PublisherMetadata> = LazyLock::new(|| PublisherMetadata {
         name: "test_publisher".parse::<PublisherName>().unwrap(),

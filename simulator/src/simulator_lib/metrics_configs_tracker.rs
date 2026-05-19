@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use protobuf::{text_format::print_to_string_pretty, MessageDyn};
+use protobuf::{MessageDyn, text_format::print_to_string_pretty};
 use sdv_telemetry_proto_rust::metrics_configuration::source::Source_type as SourceTypeProto;
 use sdv_telemetry_proto_rust::metrics_configuration::{MetricsConfig, MetricsReport};
 use sdv_telemetry_rust_wrapper::TelemetryServiceHolder;
@@ -24,12 +24,11 @@ use std::{
 };
 
 use crate::{
-    io,
+    SimulatorError, io,
     io::{create_report_log, write_report_to_file},
     metrics_config_info::{MetricsConfigInfo, MetricsConfigStatus, ReportConfigStatus},
     output_strings::report_log_entry,
     protobuf_parsing::{decode_report, parse_descriptor_protos},
-    SimulatorError,
 };
 
 pub struct MetricsConfigsTracker {

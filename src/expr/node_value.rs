@@ -16,12 +16,12 @@
 //! Should be able to hold all the values in a ConstantLeafNode protobuf
 //! message, as well as all the values that a FieldLeafNode can select.
 
+use sdv_telemetry_proto_rust::expression::ConstantLeafNode as ConstantLeafNodeProto;
 use sdv_telemetry_proto_rust::expression::combination_node::{
     ArithmeticOperator, LogicalOperator, Operator as OperatorProto, RelationalOperator,
     RoundingOperator,
 };
 use sdv_telemetry_proto_rust::expression::constant_leaf_node::Node_value as NodeValueProto;
-use sdv_telemetry_proto_rust::expression::ConstantLeafNode as ConstantLeafNodeProto;
 use std::{borrow::Cow, convert::From, sync::Arc};
 
 use crate::dynamic_message::DynamicMessage;
@@ -155,11 +155,7 @@ impl NodeValue {
 
     /// Returns the bool value or `None` if `Self` is not a bool.
     pub fn get_bool(&self) -> Option<bool> {
-        if let NodeValue::Bool(val) = self {
-            Some(*val)
-        } else {
-            None
-        }
+        if let NodeValue::Bool(val) = self { Some(*val) } else { None }
     }
 
     /// Returns the int value or `None` if `Self` is not an int.
@@ -184,29 +180,17 @@ impl NodeValue {
 
     /// Returns the Message value or `None` if `Self` is not a Message.
     pub fn get_message(&self) -> Option<&Arc<dyn DynamicMessage>> {
-        if let NodeValue::Message(msg) = self {
-            Some(msg)
-        } else {
-            None
-        }
+        if let NodeValue::Message(msg) = self { Some(msg) } else { None }
     }
 
     /// Returns the string value or `None` if `Self` is not a string.
     pub fn get_string(&self) -> Option<&str> {
-        if let NodeValue::String(val) = self {
-            Some(val)
-        } else {
-            None
-        }
+        if let NodeValue::String(val) = self { Some(val) } else { None }
     }
 
     /// Returns the bytes value or `None` if `Self` is not bytes.
     pub fn get_bytes(&self) -> Option<&[u8]> {
-        if let NodeValue::ByteList(val) = self {
-            Some(val)
-        } else {
-            None
-        }
+        if let NodeValue::ByteList(val) = self { Some(val) } else { None }
     }
 
     pub fn get_node_value_type(&self) -> Option<NodeValueType> {
@@ -262,7 +246,7 @@ impl NodeValue {
             _ => {
                 return Err(NodeEvaluationError::InternalError {
                     msg: format!("is_zero() invoked on non-numeric NodeValue: {self:?}"),
-                })
+                });
             }
         })
     }
@@ -280,7 +264,7 @@ impl NodeValue {
             Some(node_value) => {
                 return Err(NodeEvaluationError::ConstantValueNotSupported {
                     node_value: node_value.clone(),
-                })
+                });
             }
             None => return Err(NodeEvaluationError::ConstantValueNotSet),
         })
@@ -321,7 +305,7 @@ impl NodeValue {
                     Err(i) => {
                         return Err(NodeEvaluationError::UnknownOperator {
                             op: format!("Arithmetic operator with enum value {i}"),
-                        })
+                        });
                     }
                 };
 
@@ -337,7 +321,7 @@ impl NodeValue {
                     Err(i) => {
                         return Err(NodeEvaluationError::UnknownOperator {
                             op: format!("Logical operator with enum value {i}"),
-                        })
+                        });
                     }
                 };
 
@@ -350,7 +334,7 @@ impl NodeValue {
                     Err(i) => {
                         return Err(NodeEvaluationError::UnknownOperator {
                             op: format!("Relational operator with enum value {i}"),
-                        })
+                        });
                     }
                 };
 
@@ -366,7 +350,7 @@ impl NodeValue {
                     Err(i) => {
                         return Err(NodeEvaluationError::UnknownOperator {
                             op: format!("Rounding operator with enum value {i}"),
-                        })
+                        });
                     }
                 };
 
@@ -642,7 +626,9 @@ impl NodeValue {
                 self.contains(other).map(|x| !x)
             }
             RelationalOperator::ALL_EQ => {
-                panic!("ALL_EQ operator usage: this expression should have been skipped after validation");
+                panic!(
+                    "ALL_EQ operator usage: this expression should have been skipped after validation"
+                );
             }
         }?))
     }
@@ -676,8 +662,8 @@ impl NodeValue {
     fn handle_binary<'a>(
         self_cow: Cow<'a, Self>,
         handler: impl FnOnce(&NodeValue, &NodeValue) -> Result<NodeValue, NodeEvaluationError>
-            + Send
-            + 'a,
+        + Send
+        + 'a,
     ) -> Result<OperationState<'a>, NodeEvaluationError> {
         Ok(OperationState::RightOperandRequired(Box::new(move |right| {
             if right.is_none() {

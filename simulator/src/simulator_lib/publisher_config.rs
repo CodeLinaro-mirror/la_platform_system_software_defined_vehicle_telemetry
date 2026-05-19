@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use protobuf::{descriptor::FileDescriptorProto, MessageDyn};
+use protobuf::{MessageDyn, descriptor::FileDescriptorProto};
 use sdv_telemetry_simulator_publishing_strategy::PublishingStrategyType;
 use std::{
     fmt,

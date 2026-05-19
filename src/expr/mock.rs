@@ -17,7 +17,7 @@
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
 use protobuf::MessageFull;
-use protobuf::{reflect::MessageDescriptor, MessageDyn};
+use protobuf::{MessageDyn, reflect::MessageDescriptor};
 use sdv_telemetry_proto_rust::expression::combination_node::{
     ArithmeticOperator, LogicalOperator, Operator as OperatorProto, RelationalOperator,
     RoundingOperator,

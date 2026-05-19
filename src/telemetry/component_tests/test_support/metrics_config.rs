@@ -14,26 +14,19 @@
 
 #![cfg(test)]
 
-use protobuf::reflect::MessageDescriptor;
 use protobuf::EnumOrUnknown;
 use protobuf::MessageFull;
+use protobuf::reflect::MessageDescriptor;
+use sdv_telemetry_proto_rust::expression::CombinationNode;
+use sdv_telemetry_proto_rust::expression::ConstantLeafNode;
+use sdv_telemetry_proto_rust::expression::FieldLeafNode;
+use sdv_telemetry_proto_rust::expression::Node;
 use sdv_telemetry_proto_rust::expression::combination_node::ArithmeticOperator;
 use sdv_telemetry_proto_rust::expression::combination_node::LogicalOperator;
 use sdv_telemetry_proto_rust::expression::combination_node::Operator;
 use sdv_telemetry_proto_rust::expression::combination_node::RelationalOperator;
 use sdv_telemetry_proto_rust::expression::constant_leaf_node::Node_value;
 use sdv_telemetry_proto_rust::expression::node::Node_type;
-use sdv_telemetry_proto_rust::expression::CombinationNode;
-use sdv_telemetry_proto_rust::expression::ConstantLeafNode;
-use sdv_telemetry_proto_rust::expression::FieldLeafNode;
-use sdv_telemetry_proto_rust::expression::Node;
-use sdv_telemetry_proto_rust::metrics_configuration::data_source::ConnectionType;
-use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::field_assignment::Aggregated_field_value;
-use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::field_assignment::CountAggregation;
-use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::field_assignment::NoAggregation;
-use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::FieldAssignment;
-use sdv_telemetry_proto_rust::metrics_configuration::source::Source_type;
-use sdv_telemetry_proto_rust::metrics_configuration::trigger::Trigger_type;
 use sdv_telemetry_proto_rust::metrics_configuration::Aggregator;
 use sdv_telemetry_proto_rust::metrics_configuration::DataSource;
 use sdv_telemetry_proto_rust::metrics_configuration::DataTrigger;
@@ -42,6 +35,13 @@ use sdv_telemetry_proto_rust::metrics_configuration::MetricsReportConfig;
 use sdv_telemetry_proto_rust::metrics_configuration::ProtoMessageBuilder;
 use sdv_telemetry_proto_rust::metrics_configuration::Source;
 use sdv_telemetry_proto_rust::metrics_configuration::Trigger;
+use sdv_telemetry_proto_rust::metrics_configuration::data_source::ConnectionType;
+use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::FieldAssignment;
+use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::field_assignment::Aggregated_field_value;
+use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::field_assignment::CountAggregation;
+use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::field_assignment::NoAggregation;
+use sdv_telemetry_proto_rust::metrics_configuration::source::Source_type;
+use sdv_telemetry_proto_rust::metrics_configuration::trigger::Trigger_type;
 use sdv_telemetry_test_proto::test_message::TestMessage;
 use sdv_telemetry_test_utils::assert_matches;
 use std::iter;

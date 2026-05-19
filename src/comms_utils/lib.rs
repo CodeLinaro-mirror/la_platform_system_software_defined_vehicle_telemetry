@@ -18,10 +18,10 @@
 mod service_name;
 
 use log::info;
-use sdv_comms::id::ServiceFqin;
 use sdv_comms::ContextRef;
+use sdv_comms::id::ServiceFqin;
 use sdv_comms_ctx::wait_for_agents;
-use tokio::time::{sleep, Duration};
+use tokio::time::{Duration, sleep};
 
 pub use service_name::ServiceName;
 

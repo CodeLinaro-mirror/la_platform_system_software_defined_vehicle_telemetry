@@ -14,7 +14,7 @@
 
 use async_trait::async_trait;
 use log::error;
-use protobuf::{well_known_types::any::Any, MessageDyn};
+use protobuf::{MessageDyn, well_known_types::any::Any};
 use sdv_telemetry_service_publisher_accessor::{
     AvailabilityCallbackRegistration, CancellationCallback, CreateSubscriptionOutcome,
     FetchLastMessageOutcome, GetMessageProviderOutcome as AccessorGetMessageProviderOutcome,
@@ -22,10 +22,10 @@ use sdv_telemetry_service_publisher_accessor::{
     ServicePublisherMessageProvider, ServicePublisherSubscription, SubSamplingInterval,
 };
 use sdv_telemetry_utils::atomic::{SequenceNumber, SequenceNumberType};
-use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
-use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex};
+use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 use tokio::task;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
@@ -567,8 +567,8 @@ pub(super) mod tests {
     use sdv_telemetry_test_utils::oneshot_callback;
     use tokio::sync::mpsc;
 
-    use crate::mock_service_publisher_accessor::MockServicePublisherAccessor;
     use crate::StatusReporterImpl;
+    use crate::mock_service_publisher_accessor::MockServicePublisherAccessor;
 
     const ERROR_MESSAGE: &str = "Error 42";
     const SERVICE_NAME: &str = "service";
@@ -1330,10 +1330,10 @@ pub(super) mod tests {
 mod tests_with_mockall {
     use super::*;
 
-    use futures::{stream, StreamExt};
+    use futures::{StreamExt, stream};
     use googletest::expect_that;
     use googletest::matchers::{container_eq, eq};
-    use mockall::{predicate as m, Sequence};
+    use mockall::{Sequence, predicate as m};
     use protobuf::well_known_types::wrappers::Int32Value;
     use rand::random_bool;
     use sdv_telemetry_service_publisher_accessor::{
@@ -1529,8 +1529,8 @@ mod tests_with_mockall {
 
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
-    async fn subscribe_without_config_and_supported_fetch_last_message_shares_subscription_for_same_fetch_last_message_value(
-    ) {
+    async fn subscribe_without_config_and_supported_fetch_last_message_shares_subscription_for_same_fetch_last_message_value()
+     {
         let fetch_last_message_values = [
             random_bool(0.5),
             random_bool(0.5),

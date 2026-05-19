@@ -14,9 +14,9 @@
 
 use async_stream::stream;
 use futures::{Stream, StreamExt, TryStreamExt};
+use sdv_comms::ContextRef;
 use sdv_comms::dt;
 use sdv_comms::id::UnitIdentifier;
-use sdv_comms::ContextRef;
 use sdv_status_rs::{SdvResult, SdvStatus};
 use sdv_telemetry_service_publisher_accessor::SubSamplingInterval;
 use sdv_telemetry_utils::conversions::u32_into_usize;
@@ -98,7 +98,7 @@ mod integration_tests {
     use sdv_proto_reflection_rs::message_metadata::MessageMetadata;
     use std::pin::pin;
     use std::thread;
-    use tokio::time::{sleep, timeout_at, Duration, Instant};
+    use tokio::time::{Duration, Instant, sleep, timeout_at};
 
     use crate::data_tunnel_publisher::DataTunnelPublisher;
     use crate::data_tunnel_subscriber;

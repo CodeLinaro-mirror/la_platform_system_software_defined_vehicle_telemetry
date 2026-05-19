@@ -19,7 +19,7 @@ extern crate proc_macro;
 use proc_macro2::TokenStream;
 use quote::quote_spanned;
 use syn::{
-    parse2, spanned::Spanned, ItemTrait, Path, TraitBound, TraitBoundModifier, TypeParamBound,
+    ItemTrait, Path, TraitBound, TraitBoundModifier, TypeParamBound, parse2, spanned::Spanned,
 };
 
 /// Applies the provided super trait to the trait. Its main use is to conditionally add a super

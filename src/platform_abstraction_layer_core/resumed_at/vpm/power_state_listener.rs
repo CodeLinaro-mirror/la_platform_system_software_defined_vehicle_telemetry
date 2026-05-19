@@ -26,8 +26,8 @@ use sdv_telemetry_time_wrapper::get_monotonic_time_since_boot;
 use std::sync::Arc;
 use tokio::sync::watch;
 
-use crate::resumed_at::log_error;
 use crate::ResumedAt;
+use crate::resumed_at::log_error;
 
 /// Subscribes to the VPM as a power state client. Whenever it receives a power state report about
 /// the VM having resumed, it sends the timestamp via the provided `resumed_at_tx` sender.
@@ -77,9 +77,9 @@ impl PowerStateListener {
     pub(super) fn blocking_subscribe(
         resumed_at_tx: watch::Sender<ResumedAt>,
         power_state_client_api_factory: impl Fn() -> binder::Strong<dyn IPowerStateClientApi>
-            + Send
-            + Sync
-            + 'static,
+        + Send
+        + Sync
+        + 'static,
     ) -> Arc<dyn BinderConnectionManager<dyn IPowerStateClientApi>> {
         let tokio_runtime_handle = tokio::runtime::Handle::current();
 

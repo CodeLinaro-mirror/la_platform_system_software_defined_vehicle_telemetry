@@ -23,8 +23,8 @@ use sdv_telemetry_utils::countdown_latch::{Level, MultiLevelCountdownLatch};
 use sdv_telemetry_utils::operation_result::OperationResult;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
-use tokio::sync::mpsc;
 use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::mpsc;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
 use super::base::BaseTrigger;
@@ -457,9 +457,9 @@ mod tests {
     };
     use googletest::matchers::{contains_substring, eq, none, pat, result_of_ref, some};
     use googletest::{assert_that, expect_that};
+    use protobuf::MessageDyn;
     use protobuf::reflect::ReflectEqMode;
     use protobuf::well_known_types::wrappers::{BoolValue, Int32Value};
-    use protobuf::MessageDyn;
     use sdv_telemetry_expr::{
         dynamic_message::DynamicMessage, mock::MockMessageProvider, node::Node,
         node_error::MessageProviderError,
@@ -475,14 +475,14 @@ mod tests {
     use std::collections::HashMap;
     use std::future;
     use std::sync::LazyLock;
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
+    use crate::StatusReporterImpl;
     use crate::metrics_config_orchestrator::node_evaluation_context_factory::NodeEvaluationContextFactoryImpl;
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
     use crate::metrics_config_orchestrator::trigger::mock::{
         MockCallbackListener, MockSubscriptionManager, MockTrigger,
     };
-    use crate::StatusReporterImpl;
 
     const TRIGGER_NAME: &str = "trigger";
     const PARENT_TRIGGER_NAME: &str = "parent_trigger";

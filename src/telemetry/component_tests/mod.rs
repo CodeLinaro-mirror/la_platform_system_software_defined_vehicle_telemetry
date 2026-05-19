@@ -31,14 +31,14 @@ use std::sync::Arc;
 use tempfile::TempDir;
 use tokio::{
     sync::mpsc,
-    time::{sleep, Duration},
+    time::{Duration, sleep},
 };
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
 use crate::{
+    MetricsConfigManagerImpl, MetricsConfigOrchestratorFactoryImpl, StatusReporterImpl,
     metrics_config_manager::MetricsConfigManager, metrics_config_uuid::MetricsConfigUuid,
-    service_publisher_manager::ServicePublisherManager, MetricsConfigManagerImpl,
-    MetricsConfigOrchestratorFactoryImpl, StatusReporterImpl,
+    service_publisher_manager::ServicePublisherManager,
 };
 
 /// Uses polling to wait for a Metrics Config with the provided UUID to become inactive. Will fail

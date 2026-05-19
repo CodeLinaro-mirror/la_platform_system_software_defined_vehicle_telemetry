@@ -91,7 +91,7 @@ mod tests {
         container_eq, contains_substring, displays_as, err, none, ok, some,
     };
     use protobuf::Message;
-    use protobuf::{well_known_types::wrappers::Int32Value, MessageFull};
+    use protobuf::{MessageFull, well_known_types::wrappers::Int32Value};
     use sdv_comms::{rpc, sd::UnitType};
     use sdv_status_rs::{SdvStatus, SdvStatusCode};
     use std::str::FromStr;

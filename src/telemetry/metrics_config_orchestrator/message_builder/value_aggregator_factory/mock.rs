@@ -16,12 +16,12 @@ use sdv_telemetry_expr::node::Node;
 use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::field_assignment::Aggregated_field_value as AggregatedFieldValueProto;
 use std::sync::Arc;
 
+use crate::metrics_config_orchestrator::message_builder::ValueAggregator;
 use crate::metrics_config_orchestrator::message_builder::value_aggregator::mock::MockValueAggregator;
 use crate::metrics_config_orchestrator::message_builder::value_aggregator_factory::{
     ValueAggregatorFactory, ValueAggregatorFactoryCreateContext, ValueAggregatorFactoryError,
     ValueAggregatorFactoryValidateContext,
 };
-use crate::metrics_config_orchestrator::message_builder::ValueAggregator;
 
 pub(crate) struct MockValueAggregatorFactory {
     fail_create: bool,

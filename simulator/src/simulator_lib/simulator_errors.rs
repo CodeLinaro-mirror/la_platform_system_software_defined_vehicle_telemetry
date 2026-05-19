@@ -34,7 +34,9 @@ pub enum SimulatorError {
     )]
     TelemetryServiceError { file_name: Option<OsString>, error: TelemetryError },
 
-    #[error("Received a report for report config \"{report_config_name}\" but failed to decode its data: \"{error}\"")]
+    #[error(
+        "Received a report for report config \"{report_config_name}\" but failed to decode its data: \"{error}\""
+    )]
     FailedToDecodeReport { report_config_name: String, error: protobuf::Error },
 
     #[error("Failed to parse file \"{}\":\n{error_message}", file_name.display())]

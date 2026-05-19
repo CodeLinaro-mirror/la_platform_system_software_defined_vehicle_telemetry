@@ -23,12 +23,12 @@
 use std::env;
 use std::fmt::Write;
 use std::fs;
-use std::path::{absolute, Path, PathBuf};
+use std::path::{Path, PathBuf, absolute};
 
 use anyhow::bail;
 use clap::Parser as ClapParser;
-use protobuf::text_format;
 use protobuf::Message;
+use protobuf::text_format;
 use protobuf_parse::Parser as ProtoParser;
 
 #[derive(ClapParser, Debug)]
@@ -151,8 +151,8 @@ fn to_comma_separated_hex(message: &impl Message) -> anyhow::Result<Vec<u8>> {
 mod tests {
     use super::*;
 
-    use protobuf::descriptor::{FileDescriptorProto, FileDescriptorSet};
     use protobuf::Message;
+    use protobuf::descriptor::{FileDescriptorProto, FileDescriptorSet};
 
     fn contains_message(file_descriptor_proto: &FileDescriptorProto) -> bool {
         file_descriptor_proto

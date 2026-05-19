@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use protobuf::reflect::{MessageDescriptor, ReflectFieldRef, RuntimeType as ProtobufRuntimeType};
 use protobuf::MessageDyn;
+use protobuf::reflect::{MessageDescriptor, ReflectFieldRef, RuntimeType as ProtobufRuntimeType};
 use sdv_telemetry_expr::dynamic_message::{DynamicMessage, ProtobufConversionError};
 use sdv_telemetry_expr::node_error::NodeEvaluationError;
 use sdv_telemetry_expr::node_value::NodeValue;

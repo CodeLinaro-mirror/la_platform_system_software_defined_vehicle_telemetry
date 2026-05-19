@@ -29,15 +29,15 @@ mod telemetry_service_handler;
 mod util;
 
 use anyhow::{Context, Error};
-use futures::{future, stream, StreamExt, TryStreamExt};
+use futures::{StreamExt, TryStreamExt, future, stream};
 use log::{error, info};
 use protobuf::well_known_types::duration::Duration as DurationProto;
 use sdv_telemetry_rust_wrapper::{ReportInfo, TelemetryServiceHolder, TelemetryServiceStatus};
 use sdv_telemetry_simulator_proto::simulation_actions::{
-    metrics_config_action::ActionType as MetricsConfigActionTypeProto,
-    simulation_action::Action as SimulationActionTypeProto,
     MetricsConfigAction as MetricsConfigActionProto, SimulationAction as SimulationActionProto,
     SimulationActions as SimulationActionsProto,
+    metrics_config_action::ActionType as MetricsConfigActionTypeProto,
+    simulation_action::Action as SimulationActionTypeProto,
 };
 use sdv_telemetry_simulator_publishing_strategy::PublishingStrategyFactory;
 use sdv_telemetry_utils::proto_reader;
@@ -48,15 +48,15 @@ use std::{
     collections::HashMap, collections::HashSet, ops::DerefMut, path::Path, path::PathBuf, pin::pin,
     sync::Arc, time::Duration,
 };
-use tokio::time::{error::Elapsed, interval, sleep_until, timeout, Instant, MissedTickBehavior};
-use tokio::{sync::mpsc::UnboundedReceiver, sync::Mutex as AsyncMutex, task};
+use tokio::time::{Instant, MissedTickBehavior, error::Elapsed, interval, sleep_until, timeout};
+use tokio::{sync::Mutex as AsyncMutex, sync::mpsc::UnboundedReceiver, task};
 use tokio_stream::wrappers::IntervalStream;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     cli::Commands,
-    io::create_output_directory,
     io::REPORTS_DIR_NAME,
+    io::create_output_directory,
     metrics_configs_tracker::MetricsConfigsTracker,
     publisher_config_parser::parse_publisher_config,
     simulation_publisher::SimulationPublisher,
@@ -247,9 +247,9 @@ async fn run_telemetry_client(
         num_reports += 1;
     }
 
-    telemetry_service.remove_all_metrics_configs().await.with_context(|| {
-        "Failed to remove all Metrics Configurations after simulation finished."
-    })?;
+    telemetry_service.remove_all_metrics_configs().await.with_context(
+        || "Failed to remove all Metrics Configurations after simulation finished.",
+    )?;
 
     // Stop and unregister publishers.
     drop(run_publishers_cancellation_drop_guard);

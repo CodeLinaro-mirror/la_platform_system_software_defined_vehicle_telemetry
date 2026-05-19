@@ -27,10 +27,10 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::{Arc, Weak};
-use tokio::sync::{mpsc, Mutex as AsyncMutex};
+use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
-use super::{base::BasePublisher, CallbackFn, Publisher};
+use super::{CallbackFn, Publisher, base::BasePublisher};
 use crate::metrics_config_orchestrator::async_event_processor::{
     AsyncEventHandler, AsyncEventProcessor,
 };
@@ -382,8 +382,8 @@ mod tests {
         TelemetryServiceStatus::TelemetryServiceStatus,
         TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes,
     };
-    use protobuf::well_known_types::wrappers::Int32Value;
     use protobuf::MessageDyn;
+    use protobuf::well_known_types::wrappers::Int32Value;
     use sdv_telemetry_expr::dynamic_message::DynamicMessage;
     use sdv_telemetry_expr::node_error::NodeEvaluationError;
     use sdv_telemetry_test_proto::test_message::TestMessage;
@@ -395,11 +395,11 @@ mod tests {
     use std::time::Duration;
     use tokio::time::sleep;
 
-    use crate::metrics_config_orchestrator::message_builder::mock::MockMessageBuilder;
+    use crate::StatusReporterImpl;
     use crate::metrics_config_orchestrator::message_builder::MessageBuilderErrorType;
+    use crate::metrics_config_orchestrator::message_builder::mock::MockMessageBuilder;
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
     use crate::metrics_config_orchestrator::trigger::mock::MockTrigger;
-    use crate::StatusReporterImpl;
 
     static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
         LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());

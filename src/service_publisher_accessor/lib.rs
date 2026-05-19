@@ -19,9 +19,9 @@ mod sub_sampling_interval;
 pub use sub_sampling_interval::SubSamplingInterval;
 
 use async_trait::async_trait;
+use protobuf::MessageDyn;
 use protobuf::reflect::MessageDescriptor;
 use protobuf::well_known_types::any::Any;
-use protobuf::MessageDyn;
 use sdv_status_rs::SdvStatus;
 use std::fmt;
 use std::fmt::Debug;
@@ -169,11 +169,7 @@ pub enum FetchLastMessageOutcome {
 impl FetchLastMessageOutcome {
     /// Creates an instance of `Self` that is either `Self::Enabled` or `Self::Disabled`.
     pub fn new_supported(enabled: bool) -> Self {
-        if enabled {
-            Self::Enabled
-        } else {
-            Self::Disabled
-        }
+        if enabled { Self::Enabled } else { Self::Disabled }
     }
 }
 

@@ -101,11 +101,7 @@ impl CurrentMetadataGenerations {
     /// This is due to the fact that Telemetry currently only handles services that have exactly one
     /// instance running at a time.
     pub(crate) fn get(&self) -> Option<&MetadataGeneration> {
-        if let [ref metadata_generation] = self.0[..] {
-            Some(metadata_generation)
-        } else {
-            None
-        }
+        if let [ref metadata_generation] = self.0[..] { Some(metadata_generation) } else { None }
     }
 
     /// Consume `Self` and get the `MetadataGeneration` if we currently have exactly one. Otherwise
@@ -114,11 +110,7 @@ impl CurrentMetadataGenerations {
     /// This is due to the fact that Telemetry currently only handles services that have exactly one
     /// instance running at a time.
     pub(crate) fn get_owned(mut self) -> Option<MetadataGeneration> {
-        if self.0.len() == 1 {
-            self.0.pop()
-        } else {
-            None
-        }
+        if self.0.len() == 1 { self.0.pop() } else { None }
     }
 }
 

@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use anyhow::Context;
 use anyhow::anyhow;
 use anyhow::bail;
-use anyhow::Context;
 use log::debug;
 use protobuf::Message;
 use sdv_comms::sd::ServiceUnitDefinition;
@@ -54,7 +54,9 @@ where
 {
     let app_metadata = service_unit_definition.get_application_metadata();
     if !app_metadata.is_empty() {
-        debug!("Service unit definition for {service_name} contains application metadata, using it to retrieve descriptor");
+        debug!(
+            "Service unit definition for {service_name} contains application metadata, using it to retrieve descriptor"
+        );
 
         fetch_metadata_from_service_unit_definition_app_metadata(&app_metadata)
     } else if let Some(ref vsidl_provider) = vsidl_provider_factory().await {
@@ -62,9 +64,13 @@ where
 
         fetch_metadata_from_vsidl_provider(service_unit_definition, vsidl_provider.as_ref()).await
     } else {
-        debug!("Neither service unit definition application metadata, nor the VSIDL provider are available for {service_name}");
+        debug!(
+            "Neither service unit definition application metadata, nor the VSIDL provider are available for {service_name}"
+        );
 
-        bail!("Neither service unit definition application metadata, nor the VSIDL provider are available.");
+        bail!(
+            "Neither service unit definition application metadata, nor the VSIDL provider are available."
+        );
     }
 }
 

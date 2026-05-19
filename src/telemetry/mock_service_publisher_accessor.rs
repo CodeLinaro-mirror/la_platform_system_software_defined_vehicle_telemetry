@@ -18,7 +18,7 @@
 
 use async_trait::async_trait;
 use parking_lot::Mutex;
-use protobuf::{reflect::MessageDescriptor, well_known_types::any::Any, MessageDyn};
+use protobuf::{MessageDyn, reflect::MessageDescriptor, well_known_types::any::Any};
 use sdv_telemetry_service_publisher_accessor::{
     AvailabilityCallback, AvailabilityCallbackRegistration, CancellationCallback,
     CreateSubscriptionOutcome, FetchLastMessageOutcome, GetMessageProviderOutcome, MessageId,

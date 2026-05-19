@@ -51,7 +51,7 @@ impl NodeValueExtension for NodeValue {
             _ => {
                 return Err(AggregationError::VectorInitializationError {
                     value: format!("{self:?}"),
-                })
+                });
             }
         })
     }

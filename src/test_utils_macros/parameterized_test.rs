@@ -15,8 +15,8 @@
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote_spanned};
 use syn::{
-    parenthesized, parse::Parse, parse::ParseStream, punctuated::Pair, punctuated::Punctuated,
-    spanned::Spanned, Attribute, Expr, ExprClosure, Ident, Token,
+    Attribute, Expr, ExprClosure, Ident, Token, parenthesized, parse::Parse, parse::ParseStream,
+    punctuated::Pair, punctuated::Punctuated, spanned::Spanned,
 };
 
 pub(crate) struct MacroInput {

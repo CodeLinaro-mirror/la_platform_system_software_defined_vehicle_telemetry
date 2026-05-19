@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use crate::callbacks::{call_api_with_config_list_callback, call_api_with_status_callback};
 use crate::TelemetryResult;
 use crate::TelemetryServiceHolder;
+use crate::callbacks::{call_api_with_config_list_callback, call_api_with_status_callback};
 
 use sdv_telemetry_sdk_client_internal as rust_to_c;
 use std::ffi::CString;

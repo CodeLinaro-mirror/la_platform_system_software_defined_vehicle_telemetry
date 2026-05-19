@@ -32,7 +32,9 @@ pub(crate) enum AggregationError {
         #[from]
         e: NodeEvaluationError,
     },
-    #[error("Numeric aggregation requires expressions to output numeric values, but the value is {value}")]
+    #[error(
+        "Numeric aggregation requires expressions to output numeric values, but the value is {value}"
+    )]
     NumericAggregationTypeMismatch { value: String },
     #[error("Cannot create a vector containing elements of type: {value}.")]
     VectorInitializationError { value: String },

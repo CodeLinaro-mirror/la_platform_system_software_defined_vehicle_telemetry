@@ -19,10 +19,10 @@ use parking_lot::Mutex;
 use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
 use sdv_telemetry_utils::countdown_latch::{Level, MultiLevelCountdownLatch};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
-use tokio::sync::mpsc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::mpsc;
 
 use crate::metrics_config_orchestrator::subscription_manager::{ActivationId, SubscriptionManager};
 use crate::metrics_config_uuid::MetricsConfigUuid;

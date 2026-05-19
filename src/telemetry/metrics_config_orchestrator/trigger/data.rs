@@ -16,18 +16,18 @@ use async_trait::async_trait;
 use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
 use std::sync::{Arc, Weak};
-use tokio::sync::mpsc;
 use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::mpsc;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
-use super::base::BaseTrigger;
 use super::Trigger;
+use super::base::BaseTrigger;
+use crate::metrics_config_orchestrator::Publisher;
 use crate::metrics_config_orchestrator::async_event_processor::{
     AsyncEventHandler, AsyncEventProcessor,
 };
 use crate::metrics_config_orchestrator::subscription_manager::{Activatable, ActivationId};
 use crate::metrics_config_orchestrator::trigger::{TriggerCallbackFn, TriggerSubscriber};
-use crate::metrics_config_orchestrator::Publisher;
 use crate::metrics_config_uuid::MetricsConfigUuid;
 
 #[derive(strum_macros::Display)]

@@ -157,8 +157,8 @@ mod tests {
     use super::*;
 
     use anyhow::anyhow;
-    use protobuf::well_known_types::{empty::Empty, wrappers::Int32Value};
     use protobuf::MessageFull;
+    use protobuf::well_known_types::{empty::Empty, wrappers::Int32Value};
     use sdv_telemetry_service_publisher_accessor::FetchLastMessageOutcome;
     use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::match_unwrap;

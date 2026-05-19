@@ -104,7 +104,7 @@ impl ComputeOrder for TriggerSubscriber {
 #[cfg(test)]
 mod tests {
     use crate::metrics_config_orchestrator::{
-        subscription_manager::ComputeOrder, TriggerSubscriber,
+        TriggerSubscriber, subscription_manager::ComputeOrder,
     };
 
     #[test]

@@ -29,7 +29,7 @@ use log::info;
 use sdv_telemetry_proto_rust::metrics_configuration::MetricsReport;
 use sdv_telemetry_sdk_client_internal as rust_to_c;
 use sdv_telemetry_sdk_client_internal::ServiceHolder;
-use std::ffi::{c_void, CStr};
+use std::ffi::{CStr, c_void};
 
 use crate::callbacks::call_api_with_status_callback;
 use crate::managers::metrics_config_manager;

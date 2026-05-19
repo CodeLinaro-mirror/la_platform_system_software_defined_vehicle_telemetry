@@ -15,17 +15,17 @@
 //! Telemetry subscription logic for SDV RPC.
 
 use crate::unit_identifier_to_string;
-use anyhow::{anyhow, bail, Context};
+use anyhow::{Context, anyhow, bail};
 use async_trait::async_trait;
 use futures::StreamExt;
 use log::debug;
 use protobuf::reflect::MessageDescriptor;
 use protobuf::well_known_types::{any::Any, empty::Empty};
 use protobuf::{Message, MessageDyn};
+use sdv_comms::ContextRef;
 use sdv_comms::id::UnitIdentifier;
 use sdv_comms::rpc;
 use sdv_comms::sd::ServiceUnitDefinition;
-use sdv_comms::ContextRef;
 use sdv_config_provider::vsidl_provider_api::RpcMethodDescriptor;
 use sdv_config_provider::vsidl_provider_api::VsidlConfigProvider;
 use sdv_status_rs::SdvResult;
@@ -355,8 +355,8 @@ fn get_either_or_ensure_equal(
 mod tests {
     use super::*;
 
-    use protobuf::well_known_types::wrappers::{Int32Value, StringValue};
     use protobuf::MessageFull;
+    use protobuf::well_known_types::wrappers::{Int32Value, StringValue};
 
     #[test]
     fn any_full_name_matches_descriptor() {

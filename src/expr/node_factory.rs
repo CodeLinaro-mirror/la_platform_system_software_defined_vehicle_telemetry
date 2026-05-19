@@ -13,9 +13,10 @@
 // limitations under the License.
 use protobuf::reflect::MessageDescriptor;
 use sdv_telemetry_proto_rust::expression::{
+    FunctionLeafNode as FunctionLeafNodeProto, Node as NodeProto,
     function_leaf_node::Function_type as FunctionLeafNodeTypeProto,
     get_current_timestamp_function::TimeSource as TimeSourceProto,
-    node::Node_type as NodeTypeProto, FunctionLeafNode as FunctionLeafNodeProto, Node as NodeProto,
+    node::Node_type as NodeTypeProto,
 };
 use sdv_telemetry_utils::operation_result::OperationResult;
 use std::marker::{Send, Sync};
@@ -275,10 +276,10 @@ impl NodeFactoryImpl {
                         return Err(NodeError {
                             index,
                             err: NodeEvaluationError::NodeTypeNotSupported,
-                        })
+                        });
                     }
                     None => {
-                        return Err(NodeError { index, err: NodeEvaluationError::NodeTypeNotSet })
+                        return Err(NodeError { index, err: NodeEvaluationError::NodeTypeNotSet });
                     }
                 };
 
@@ -311,7 +312,7 @@ impl NodeFactoryImpl {
                             error: FunctionLeafNodeArgumentError::GetCurrentTimestampError(
                                 FunctionLeafNodeGetCurrentTimestampArgumentError::TimeSourceNotSet,
                             ),
-                        })
+                        });
                     }
                     TimeSourceProto::REALTIME_CLOCK => TimeSource::RealtimeClock,
                     TimeSourceProto::MONOTONIC_TIME_SINCE_BOOT => {

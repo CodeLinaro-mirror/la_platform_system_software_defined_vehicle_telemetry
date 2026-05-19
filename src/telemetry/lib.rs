@@ -29,7 +29,6 @@ pub mod service_publisher_manager;
 // External dependencies.
 use async_trait::async_trait;
 use google_sdv_telemetry::aidl::google::sdv::telemetry::{
-    status::TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes,
     ITelemetryApiStatusListener::ITelemetryApiStatusListener,
     ITelemetryConfigListListener::ITelemetryConfigListListener,
     ITelemetryMiscStatusListener::ITelemetryMiscStatusListener,
@@ -37,6 +36,7 @@ use google_sdv_telemetry::aidl::google::sdv::telemetry::{
     ITelemetryReportListener::ITelemetryReportListener,
     ITelemetryReportReadyListener::ITelemetryReportReadyListener,
     ITelemetryService::ITelemetryServiceAsyncServer,
+    status::TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes,
 };
 use log::{error, info, warn};
 use protobuf::Message;
@@ -550,7 +550,6 @@ mod tests {
 
     use binder::BinderFeatures;
     use google_sdv_telemetry::aidl::google::sdv::telemetry::{
-        status::TelemetryServiceStatus::TelemetryServiceStatus,
         ITelemetryApiStatusListener::BnTelemetryApiStatusListener,
         ITelemetryConfigListListener::BnTelemetryConfigListListener,
         ITelemetryMiscStatusListener::BnTelemetryMiscStatusListener,
@@ -558,6 +557,7 @@ mod tests {
         ITelemetryReportListener::BnTelemetryReportListener,
         ITelemetryReportReadyListener::BnTelemetryReportReadyListener,
         MetricsReportInfo::MetricsReportInfo,
+        status::TelemetryServiceStatus::TelemetryServiceStatus,
     };
     use parking_lot::Mutex;
     use protobuf::Message;
@@ -1263,9 +1263,11 @@ mod tests {
         let (status_code, _status_message) = status_receiver.await.unwrap();
         assert_eq!(StatusCodes::TELEMETRY_SERVICE_API_CALL_SUCCESS, status_code);
         assert_eq!(1, test_environment.get_num_get_active_config_calls());
-        assert!(config_uuids
-            .iter()
-            .all(|item| config_list_listener.get_metrics_config_list().contains(item)));
+        assert!(
+            config_uuids
+                .iter()
+                .all(|item| config_list_listener.get_metrics_config_list().contains(item))
+        );
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -1297,9 +1299,11 @@ mod tests {
         let (status_code, _status_message) = status_receiver.await.unwrap();
         assert_eq!(StatusCodes::TELEMETRY_SERVICE_API_CALL_SUCCESS, status_code);
         assert_eq!(1, test_environment.get_num_get_inactive_config_calls());
-        assert!(config_uuids
-            .iter()
-            .all(|item| config_list_listener.get_metrics_config_list().contains(item)));
+        assert!(
+            config_uuids
+                .iter()
+                .all(|item| config_list_listener.get_metrics_config_list().contains(item))
+        );
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -1616,9 +1620,11 @@ mod tests {
         let (status_code, status_message) = status_receiver.await.unwrap();
         assert_eq!(status_code, StatusCodes::TELEMETRY_SERVICE_API_CALL_SUCCESS);
         assert_eq!(status_message, "Number of ready reports: 0");
-        assert!(ready_reports_info_listener
-            .get_ready_reports_info()
-            .expect("Ready reports info should be set")
-            .is_empty());
+        assert!(
+            ready_reports_info_listener
+                .get_ready_reports_info()
+                .expect("Ready reports info should be set")
+                .is_empty()
+        );
     }
 }

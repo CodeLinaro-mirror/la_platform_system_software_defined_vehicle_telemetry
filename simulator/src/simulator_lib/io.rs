@@ -24,7 +24,7 @@ use std::{
     path::Path,
 };
 
-use crate::{output_strings::report_log_header, SimulatorError};
+use crate::{SimulatorError, output_strings::report_log_header};
 
 pub const REPORTS_DIR_NAME: &str = "reports";
 

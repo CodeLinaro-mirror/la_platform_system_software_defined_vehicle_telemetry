@@ -14,7 +14,7 @@
 
 //! Defines value holder that can be either immediately available, or when a future is resolved.
 
-use futures::{future::BoxFuture, FutureExt};
+use futures::{FutureExt, future::BoxFuture};
 use std::future;
 
 /// Holder of a value that can be either immediately available, or when a future is resolved.

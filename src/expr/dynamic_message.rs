@@ -15,7 +15,7 @@
 //! Defines an abstraction of a dynamic message
 
 use log::warn;
-use protobuf::{reflect::MessageDescriptor, MessageDyn};
+use protobuf::{MessageDyn, reflect::MessageDescriptor};
 use sdv_telemetry_utils::descriptor_utils::message_descriptor_eq;
 use std::fmt::Debug;
 use std::sync::Arc;

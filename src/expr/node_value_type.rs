@@ -16,11 +16,11 @@
 
 use protobuf::reflect::{MessageDescriptor, RuntimeFieldType, RuntimeType};
 use sdv_telemetry_proto_rust::expression::{
+    ConstantLeafNode, FieldLeafNode, FunctionLeafNode,
     combination_node::Operator as OperatorProto,
     combination_node::{ArithmeticOperator, LogicalOperator, RelationalOperator},
     constant_leaf_node::Node_value as NodeValueProto,
     function_leaf_node::Function_type as FunctionLeafNodeTypeProto,
-    ConstantLeafNode, FieldLeafNode, FunctionLeafNode,
 };
 use std::fmt;
 
@@ -160,7 +160,7 @@ impl NodeValueTypeExtension for ConstantLeafNode {
                 _ => {
                     return Err(NodeEvaluationError::ConstantValueNotSupported {
                         node_value: node_value.clone(),
-                    })
+                    });
                 }
             },
             None => return Err(NodeEvaluationError::ConstantValueNotSet),
@@ -504,7 +504,7 @@ mod tests {
     use googletest::assert_that;
     use googletest::matchers::{eq, err, none, ok, pat, some};
     use protobuf::{
-        well_known_types::wrappers::FloatValue, well_known_types::wrappers::Int32Value, MessageFull,
+        MessageFull, well_known_types::wrappers::FloatValue, well_known_types::wrappers::Int32Value,
     };
     use sdv_telemetry_proto_rust::expression::combination_node::RoundingOperator;
     use sdv_telemetry_test_utils::parameterized_test;

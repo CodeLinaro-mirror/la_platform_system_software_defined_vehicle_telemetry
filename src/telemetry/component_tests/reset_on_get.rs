@@ -14,17 +14,17 @@
 
 #![cfg(test)]
 
-use futures::future::BoxFuture;
 use futures::FutureExt;
 use futures::StreamExt;
+use futures::future::BoxFuture;
 use googletest::expect_that;
 use googletest::matchers::eq;
 use googletest::matchers::pat;
 use googletest::matchers::some;
 use googletest::matchers::unordered_elements_are;
-use protobuf::well_known_types::wrappers::Int64Value;
 use protobuf::Message;
 use protobuf::MessageFull;
+use protobuf::well_known_types::wrappers::Int64Value;
 use sdv_telemetry_proto_rust::expression::combination_node::ArithmeticOperator;
 use sdv_telemetry_proto_rust::expression::combination_node::LogicalOperator;
 use sdv_telemetry_proto_rust::expression::combination_node::RelationalOperator;
@@ -41,9 +41,10 @@ use sdv_telemetry_test_utils::parameterized_test;
 use std::array;
 use std::fmt;
 use std::sync::Arc;
-use tokio::time::sleep;
 use tokio::time::Duration;
+use tokio::time::sleep;
 
+use super::test_support::metrics_config::Aggregation;
 use super::test_support::metrics_config::make_aggregator;
 use super::test_support::metrics_config::make_arithmetic_combination_node;
 use super::test_support::metrics_config::make_constant_expression_node;
@@ -53,7 +54,6 @@ use super::test_support::metrics_config::make_message_builder;
 use super::test_support::metrics_config::make_metrics_config;
 use super::test_support::metrics_config::make_relational_combination_node;
 use super::test_support::metrics_config::make_report_config;
-use super::test_support::metrics_config::Aggregation;
 use crate::metrics_config_manager::MetricsConfigManager;
 
 const CONFIG_UUID: &str = "b9e9e36c-e8b9-4524-86f4-768551b57103";

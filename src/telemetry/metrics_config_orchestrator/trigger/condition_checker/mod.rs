@@ -20,7 +20,7 @@ pub(crate) use constant::ConstantConditionChecker;
 pub(crate) use edge::EdgeConditionChecker;
 pub(crate) use previous_value_relational::PreviousValueRelationalConditionChecker;
 
-use anyhow::{bail, Context};
+use anyhow::{Context, bail};
 use sdv_telemetry_expr::node_value::NodeValue;
 use sdv_telemetry_proto_rust::expression::combination_node::{Operator, RelationalOperator};
 

@@ -13,8 +13,8 @@
 // limitations under the License.
 
 use protobuf::{
-    reflect::{MessageDescriptor, ReflectValueBox, RuntimeType},
     MessageDyn,
+    reflect::{MessageDescriptor, ReflectValueBox, RuntimeType},
 };
 use sdv_telemetry_proto_rust::metrics_configuration::{MetricsConfig, MetricsReport};
 use sdv_telemetry_utils::descriptor_utils::FileDescriptorsAndWkts;
@@ -25,9 +25,9 @@ use std::{
 };
 
 use crate::{
+    SimulatorError,
     publisher_config::ParsedDataEntry,
     publisher_config_parser::{FieldNode, MessageDescriptorTree},
-    SimulatorError,
 };
 
 pub const DELAY_FIELD_NAME: &str = "_delay_before_publishing";
@@ -185,15 +185,13 @@ impl CsvToProtoMessagesParser {
             let value = parse_value(
                 csv_value,
                 node.field_descriptor.singular_runtime_type(),
-                |value_type: &str| {
-                    SimulatorError::FailedToParseFile {
-                file_name: self.file_name.clone(),
-                error_message: format!(
-                    "Could not parse field \"{}\" for record #{record_num}: Could not parse \"{csv_value}\" as {}",
-                    node.csv_field_name,
-                    value_type.to_owned()
-                ),
-            }
+                |value_type: &str| SimulatorError::FailedToParseFile {
+                    file_name: self.file_name.clone(),
+                    error_message: format!(
+                        "Could not parse field \"{}\" for record #{record_num}: Could not parse \"{csv_value}\" as {}",
+                        node.csv_field_name,
+                        value_type.to_owned()
+                    ),
                 },
             )?;
             node.field_descriptor.set_singular_field(message, value);

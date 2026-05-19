@@ -20,7 +20,7 @@ mod msg_dyn_matcher;
 
 use log::trace;
 use parking_lot::Mutex;
-use rand::{distr::Alphanumeric, rng, Rng};
+use rand::{Rng, distr::Alphanumeric, rng};
 use sdv_telemetry_test_proto::test_message::{TestEnum, TestMessage, TestNestedMessage};
 use std::fmt::Debug;
 use std::future::Future;
@@ -69,7 +69,10 @@ pub static TEST_MESSAGE: LazyLock<TestMessage> = LazyLock::new(|| {
 pub fn unique_dt_topic_name() -> String {
     const PREFIX: &str = "TelemetryTest";
     const SUFFIX_LEN: usize = 30;
-    const _: () = assert!(PREFIX.len() + SUFFIX_LEN <= 48, "Generated data tunnel topic name must be less than or equal to Data Tunnel's maximum topic name length.");
+    const _: () = assert!(
+        PREFIX.len() + SUFFIX_LEN <= 48,
+        "Generated data tunnel topic name must be less than or equal to Data Tunnel's maximum topic name length."
+    );
 
     let suffix =
         rng().sample_iter(&Alphanumeric).take(SUFFIX_LEN).map(char::from).collect::<String>();
@@ -110,7 +113,7 @@ mod tests {
     use super::*;
 
     use std::thread;
-    use tokio::time::{sleep, Duration};
+    use tokio::time::{Duration, sleep};
 
     // These tests cannot be inside of the `sdv_telemetry_test_utils_macros`, because that crate is
     // a proc macro crate.

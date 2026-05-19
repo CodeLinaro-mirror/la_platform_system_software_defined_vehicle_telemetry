@@ -18,8 +18,8 @@ use google_sdv_telemetry::aidl::google::sdv::telemetry::ITelemetryService::{
 };
 use log::info;
 use rustutils::android::system_properties::PropertyWatcher;
-use sdv_telemetry::service_publisher_manager::ServicePublisherManager;
 use sdv_telemetry::SdvTelemetryService;
+use sdv_telemetry::service_publisher_manager::ServicePublisherManager;
 use sdv_telemetry_platform_abstraction_layer::PlatformAbstractionLayer;
 use std::sync::Arc;
 

@@ -14,15 +14,15 @@
 
 #![cfg(test)]
 
-use futures::future::join_all;
 use futures::StreamExt;
+use futures::future::join_all;
 use googletest::expect_that;
 use googletest::matchers::{eq, ok, pat, pointwise, predicate, result_of_ref, some};
 use mockall::predicate as m;
 use protobuf::well_known_types::any::Any;
 use protobuf::well_known_types::empty::Empty;
 use protobuf::well_known_types::wrappers::Int64Value;
-use protobuf::{text_format, Message, MessageField, MessageFull};
+use protobuf::{Message, MessageField, MessageFull, text_format};
 use sdv_telemetry_proto_rust::metrics_configuration::{
     MetricsConfig as MetricsConfigProto, MetricsReport as MetricsReportProto,
 };
@@ -36,7 +36,7 @@ use std::str::FromStr;
 use std::sync::{Arc, LazyLock};
 use tokio::sync::mpsc;
 use tokio::task;
-use tokio::time::{sleep, Duration};
+use tokio::time::{Duration, sleep};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
 use crate::metrics_config_manager::MetricsConfigManager;

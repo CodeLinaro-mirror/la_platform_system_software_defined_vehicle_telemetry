@@ -23,8 +23,8 @@ use tokio::time::{Duration, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 use tokio_util::sync::DropGuard;
 
-use super::base::BaseTrigger;
 use super::Trigger;
+use super::base::BaseTrigger;
 use crate::metrics_config_orchestrator::node_evaluation_context_factory::NodeEvaluationContextFactory;
 use crate::metrics_config_orchestrator::subscription_manager::{Activatable, ActivationId};
 use crate::metrics_config_orchestrator::trigger::{TriggerCallbackFn, TriggerSubscriber};
@@ -246,7 +246,7 @@ mod tests {
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
     use std::sync::LazyLock;
     use std::time::Duration;
-    use tokio::sync::{mpsc, Notify};
+    use tokio::sync::{Notify, mpsc};
 
     use crate::metrics_config_orchestrator::node_evaluation_context_factory::NodeEvaluationContextFactoryImpl;
     use crate::metrics_config_orchestrator::subscription_manager::{
@@ -294,8 +294,8 @@ mod tests {
         create_periodic_trigger_with_params(vec![], None)
     }
 
-    fn create_valid_periodic_trigger_with_mock_subscription_manager(
-    ) -> (Arc<PeriodicTrigger>, MockSubscriptionManager) {
+    fn create_valid_periodic_trigger_with_mock_subscription_manager()
+    -> (Arc<PeriodicTrigger>, MockSubscriptionManager) {
         create_periodic_trigger_with_mock_subscription_manager_and_params(vec![], None)
     }
 

@@ -26,7 +26,7 @@ use tokio::{sync::watch, task::JoinError};
 use tokio_util::task::AbortOnDropHandle;
 
 use self::power_state_listener::PowerStateListener;
-use crate::resumed_at::{log_error, ResumedAt};
+use crate::resumed_at::{ResumedAt, log_error};
 
 fn blocking_wait_for_power_state_client_api() -> binder::Strong<dyn IPowerStateClientApi> {
     let descriptor =
@@ -72,9 +72,9 @@ impl VpmClient {
     pub(crate) fn with_custom_power_state_client_api_factory(
         resumed_at_tx: watch::Sender<ResumedAt>,
         power_state_client_api_factory: impl Fn() -> binder::Strong<dyn IPowerStateClientApi>
-            + Send
-            + Sync
-            + 'static,
+        + Send
+        + Sync
+        + 'static,
     ) -> Self {
         // We do not want to wait for the connection to the VPM, so that the Telemetry Service
         // startup is as fast as possible. Hence, we spawn a new task to create the connection.
@@ -106,8 +106,8 @@ mod tests {
     use googletest::matcher::MatcherBase;
     use googletest::matchers::{anything, eq, ge, le, none, ok, some};
     use sdv_telemetry_test_utils::parameterized_test;
-    use sdv_telemetry_time_wrapper::get_monotonic_time_since_boot;
     use sdv_telemetry_time_wrapper::Microseconds;
+    use sdv_telemetry_time_wrapper::get_monotonic_time_since_boot;
     use std::time::Duration;
     use tokio::{select, sync::mpsc, time::sleep};
 

@@ -65,8 +65,8 @@ mod tests {
     use super::*;
 
     use sdv_telemetry_expr::dynamic_message::DynamicMessage;
-    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::TEST_MESSAGE;
+    use sdv_telemetry_test_utils::assert_matches;
     use std::sync::Arc;
 
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;

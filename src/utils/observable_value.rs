@@ -77,7 +77,7 @@ mod tests {
         expect_that,
         matchers::{anything, eq, err, none, ok, pat, some},
     };
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
     use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
     #[googletest::test]

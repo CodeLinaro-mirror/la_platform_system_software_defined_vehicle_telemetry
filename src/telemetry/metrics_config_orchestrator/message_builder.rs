@@ -15,10 +15,10 @@
 mod value_aggregator;
 pub(super) mod value_aggregator_factory;
 
-use futures::future::BoxFuture;
-use futures::stream::FuturesUnordered;
 use futures::FutureExt;
 use futures::StreamExt;
+use futures::future::BoxFuture;
+use futures::stream::FuturesUnordered;
 use log::trace;
 use parking_lot::Mutex;
 use protobuf::reflect::MessageDescriptor;
@@ -195,10 +195,10 @@ pub(crate) mod mock;
 mod tests {
     use super::*;
 
-    use futures::{future, FutureExt};
+    use futures::{FutureExt, future};
     use googletest::assert_that;
     use protobuf::well_known_types::any::Any;
-    use protobuf::{reflect::ReflectEqMode, MessageField, MessageFull};
+    use protobuf::{MessageField, MessageFull, reflect::ReflectEqMode};
     use sdv_telemetry_expr::dynamic_message::DynamicMessage;
     use sdv_telemetry_expr::mock::MockMessageProvider;
     use sdv_telemetry_expr::node_error::MessageProviderError;
@@ -206,7 +206,7 @@ mod tests {
     use sdv_telemetry_proto_rust::expression::combination_node::{ArithmeticOperator, Operator};
     use sdv_telemetry_test_proto::test_message::{TestEnum, TestMessage, TestNestedMessage};
     use sdv_telemetry_test_utils::assert_matches;
-    use sdv_telemetry_test_utils::{msg_dyn_eq, TEST_MESSAGE};
+    use sdv_telemetry_test_utils::{TEST_MESSAGE, msg_dyn_eq};
     use std::sync::Arc;
     use std::sync::LazyLock;
     use value_aggregator::mock::MockValueAggregator;

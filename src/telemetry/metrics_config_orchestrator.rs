@@ -49,9 +49,9 @@ use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::fiel
     MinAggregation, NoAggregation, StdDevAggregation, SumAggregation, VectorAggregation,
 };
 use sdv_telemetry_proto_rust::metrics_configuration::{
-    metrics_report::ReportReason, source::Source_type as SourceTypeProto,
-    trigger::Trigger_type as TriggerTypeProto, MetricsConfig as MetricsConfigProto, MetricsReport,
-    Source as SourceProto, Trigger as TriggerProto,
+    MetricsConfig as MetricsConfigProto, MetricsReport, Source as SourceProto,
+    Trigger as TriggerProto, metrics_report::ReportReason, source::Source_type as SourceTypeProto,
+    trigger::Trigger_type as TriggerTypeProto,
 };
 use sdv_telemetry_service_publisher_accessor::ServicePublisherAccessor;
 use sdv_telemetry_utils::collection_extension::HashMapExtension;
@@ -436,7 +436,9 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
             match configs.try_insert_value(uuid, Arc::clone(&config)) {
                 Ok(val) => val,
                 Err(_) => {
-                    return Err(MetricsConfigOrchestratorError::DuplicateMetricsConfigUuid { uuid })
+                    return Err(MetricsConfigOrchestratorError::DuplicateMetricsConfigUuid {
+                        uuid,
+                    });
                 }
             };
         };
@@ -636,10 +638,14 @@ impl MetricsConfigOrchestratorImpl {
     pub(super) fn new(
         service_publisher_manager: Arc<dyn ServicePublisherAccessor>,
         pal: Arc<dyn PlatformAbstractionLayer>,
-        finish_trigger_fired_callback: impl Fn(MetricsConfigUuid, Arc<NodeEvaluationContext>, Level, MultiLevelCountdownLatch)
-            + Send
-            + Sync
-            + 'static,
+        finish_trigger_fired_callback: impl Fn(
+            MetricsConfigUuid,
+            Arc<NodeEvaluationContext>,
+            Level,
+            MultiLevelCountdownLatch,
+        ) + Send
+        + Sync
+        + 'static,
         report_ready_callback: impl Fn(MetricsReport) + Send + Sync + 'static,
         status_reporter: Arc<dyn StatusReporter>,
         dump_manager: Arc<sdv_debug_utils::DebugManager>,
@@ -1136,11 +1142,11 @@ mod tests {
     use googletest::matchers::{eq, err, len, pat, unordered_elements_are};
     use parking_lot::Mutex;
     use protobuf::descriptor::{
-        field_descriptor_proto, DescriptorProto, FieldDescriptorProto, FileDescriptorProto,
+        DescriptorProto, FieldDescriptorProto, FileDescriptorProto, field_descriptor_proto,
     };
     use protobuf::reflect::ReflectEqMode;
     use protobuf::well_known_types::{empty::Empty, wrappers::Int32Value};
-    use protobuf::{well_known_types, MessageFull};
+    use protobuf::{MessageFull, well_known_types};
     use protobuf_dynamic_message::ProtobufDynamicMessage;
     use sdv_telemetry_expr::{
         node_error::NodeEvaluationError, node_factory::MessageProvider, node_value::NodeValue,
@@ -1148,20 +1154,21 @@ mod tests {
     };
     use sdv_telemetry_proto_rust::expression::{FieldLeafNode, Node as NodeProto};
     use sdv_telemetry_proto_rust::metrics_configuration::{
-        proto_message_builder, Aggregator, ConditionalTrigger as ConditionalTriggerProto,
-        DataSource as DataSourceProto, DataTrigger as DataTriggerProto,
-        MetricsConfig as MetricsConfigProto, MetricsReportConfig,
+        Aggregator, ConditionalTrigger as ConditionalTriggerProto, DataSource as DataSourceProto,
+        DataTrigger as DataTriggerProto, MetricsConfig as MetricsConfigProto, MetricsReportConfig,
         PeriodicTrigger as PeriodicTriggerProto, ProtoMessageBuilder, Source as SourceProto,
-        Trigger as TriggerProto,
+        Trigger as TriggerProto, proto_message_builder,
     };
     use sdv_telemetry_test_proto::test_message;
     use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::match_unwrap;
     use sdv_telemetry_test_utils::{msg_dyn_eq, oneshot_callback, parameterized_test};
     use std::collections::HashMap;
-    use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::LazyLock;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
+    use crate::StatusReporterImpl;
+    use crate::metrics_config_orchestrator::MetricsConfigOrchestratorImpl;
     use crate::metrics_config_orchestrator::descriptor_provider_factory::mock::MockDescriptorProviderFactory;
     use crate::metrics_config_orchestrator::message_builder::mock::MockMessageBuilder;
     use crate::metrics_config_orchestrator::message_builder_factory::mock::MockMessageBuilderFactory;
@@ -1171,9 +1178,7 @@ mod tests {
     };
     use crate::metrics_config_orchestrator::trigger::mock::MockTrigger;
     use crate::metrics_config_orchestrator::trigger_factory::TriggerFactory;
-    use crate::metrics_config_orchestrator::MetricsConfigOrchestratorImpl;
     use crate::mock_service_publisher_accessor::MockServicePublisherAccessor;
-    use crate::StatusReporterImpl;
 
     type MockedMetricsConfigOrchestratorImpl = MetricsConfigOrchestratorImpl;
 

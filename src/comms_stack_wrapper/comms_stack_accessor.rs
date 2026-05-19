@@ -16,16 +16,16 @@
 
 use anyhow::anyhow;
 use async_trait::async_trait;
+use futures::Stream;
 use futures::future::OptionFuture;
 use futures::future::{self, BoxFuture};
-use futures::Stream;
 use futures::{FutureExt, StreamExt};
 use log::warn;
 use log::{error, info};
-use protobuf::well_known_types::any::Any;
 use protobuf::MessageDyn;
-use sdv_comms::sd::{ServiceDiscoveryManager, ServiceUnitDefinition};
+use protobuf::well_known_types::any::Any;
 use sdv_comms::ContextRef;
+use sdv_comms::sd::{ServiceDiscoveryManager, ServiceUnitDefinition};
 use sdv_config_provider::{vsidl_provider, vsidl_provider_api::VsidlConfigProvider};
 use sdv_status_rs::SdvStatusCode;
 use sdv_telemetry_comms_utils::ServiceName;
@@ -415,7 +415,7 @@ impl CommsStackAccessor {
 mod integration_tests {
     use super::*;
 
-    use futures::{stream, FutureExt};
+    use futures::{FutureExt, stream};
     use googletest::description::Description;
     use googletest::matcher::{Matcher, MatcherBase, MatcherResult};
     use googletest::matchers::{
@@ -424,14 +424,14 @@ mod integration_tests {
     };
     use googletest::{assert_that, expect_that};
     use parking_lot::Mutex;
+    use protobuf::Message;
+    use protobuf::MessageDyn;
+    use protobuf::MessageFull;
     use protobuf::descriptor::FileDescriptorProto;
     use protobuf::reflect::MessageDescriptor;
     use protobuf::reflect::ReflectValueRef;
     use protobuf::well_known_types::empty::Empty;
     use protobuf::well_known_types::wrappers::{BoolValue, Int32Value};
-    use protobuf::Message;
-    use protobuf::MessageDyn;
-    use protobuf::MessageFull;
     use sdv_comms::dt;
     use sdv_comms::rpc;
     use sdv_config_provider::vsidl_provider_api::{MockVsidlConfigProvider, RpcMethodDescriptor};
@@ -453,8 +453,8 @@ mod integration_tests {
     use std::sync::LazyLock;
     use std::time::Duration;
     use tokio::sync::mpsc;
-    use tokio::time::sleep;
     use tokio::time::Instant;
+    use tokio::time::sleep;
 
     use crate::data_tunnel_publisher::DataTunnelPublisher;
     use crate::test_utils::{self, UNIT_NAME};
@@ -1120,14 +1120,20 @@ mod integration_tests {
             // The first notification should arrive almost instantly, but to avoid flakiness, add
             // 20% of leeway.
             let max_elapsed = notification_interval.as_duration().mul_f64(0.2);
-            assert!(elapsed <= max_elapsed, "Elapsed time before notification should be at most {max_elapsed:?}, but was {elapsed:?}");
+            assert!(
+                elapsed <= max_elapsed,
+                "Elapsed time before notification should be at most {max_elapsed:?}, but was {elapsed:?}"
+            );
         }
         {
             let elapsed = message3_received_at.duration_since(message1_received_at);
             // The second notification should arrive `notification_interval` after the first
             // notification. To avoid flakiness, add 20% of leeway.
             let min_elapsed = notification_interval.as_duration().mul_f64(0.8);
-            assert!(elapsed >= min_elapsed, "Elapsed time before notification should be at least {min_elapsed:?}, but was {elapsed:?}");
+            assert!(
+                elapsed >= min_elapsed,
+                "Elapsed time before notification should be at least {min_elapsed:?}, but was {elapsed:?}"
+            );
         }
     }
 
@@ -1645,8 +1651,8 @@ mod integration_tests {
     // Unit Type + Unit Name -> 1 match
     #[sdv_telemetry_test_utils::timeout(5_000)]
     #[tokio::test]
-    async fn discover_service_by_unit_type_and_unit_name_when_exactly_one_matching_service_exists_success(
-    ) {
+    async fn discover_service_by_unit_type_and_unit_name_when_exactly_one_matching_service_exists_success()
+     {
         let ctx = test_utils::make_context().await;
 
         let unit_type = test_utils::make_unique_unit_type();

@@ -15,8 +15,8 @@
 use protobuf::reflect::{FieldDescriptor, MessageDescriptor};
 use sdv_telemetry_expr::{node::Node, node_value_type::NodeValueType};
 use sdv_telemetry_proto_rust::metrics_configuration::{
-    proto_message_builder::field_assignment::Aggregated_field_value as AggregatedFieldValueProto,
     ProtoMessageBuilder,
+    proto_message_builder::field_assignment::Aggregated_field_value as AggregatedFieldValueProto,
 };
 use sdv_telemetry_utils::collection_extension::HashMapExtension;
 use sdv_telemetry_utils::descriptor_utils::FileDescriptorsAndWkts;
@@ -246,7 +246,7 @@ mod tests {
     use googletest::matchers::ok;
 
     use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::{
-        field_assignment::NoAggregation, FieldAssignment,
+        FieldAssignment, field_assignment::NoAggregation,
     };
 
     use self::mock::get_test_file_descriptors;

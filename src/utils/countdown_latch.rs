@@ -53,11 +53,7 @@ impl MultiLevelCountdownLatch {
             self.notifiers.lock().await.get_mut(&level).and_then(|(count, notifier)| {
                 let do_notify = *count == 1;
                 *count = count.saturating_sub(1);
-                if do_notify {
-                    Some(notifier)
-                } else {
-                    None
-                }
+                if do_notify { Some(notifier) } else { None }
             })
         {
             notifier.notify_waiters();
@@ -126,7 +122,7 @@ mod tests {
     use googletest::matchers::pat;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::time::error::Elapsed;
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]

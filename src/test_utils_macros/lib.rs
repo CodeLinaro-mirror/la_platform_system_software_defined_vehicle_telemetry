@@ -21,7 +21,7 @@ mod timeout;
 
 use syn::parse_macro_input;
 
-use parameterized_test::{parameterized_test_impl, MacroInput as ParameterizedTestMacroInput};
+use parameterized_test::{MacroInput as ParameterizedTestMacroInput, parameterized_test_impl};
 use timeout::timeout_impl;
 
 /// Fail the test after the specified timeout in `ms`, or the default timeout of 1 second if no

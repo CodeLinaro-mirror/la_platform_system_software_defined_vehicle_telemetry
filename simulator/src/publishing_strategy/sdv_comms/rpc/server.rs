@@ -13,15 +13,14 @@
 // limitations under the License.
 
 use futures::{
-    future,
+    FutureExt, future,
     stream::{StreamExt, TryStreamExt},
-    FutureExt,
 };
 use parking_lot::Mutex;
 use protobuf::Message;
 use sdv_comms::{
-    rpc, sd::ServerUnitMetadata, sd::UnitMetadata, sd::UnitRegistrationArgs, sd::UnitType,
-    ContextRef,
+    ContextRef, rpc, sd::ServerUnitMetadata, sd::UnitMetadata, sd::UnitRegistrationArgs,
+    sd::UnitType,
 };
 use sdv_proto_reflection_rs::message_metadata::MessageMetadata;
 use sdv_status_rs::{SdvStatus, SdvStatusCode};

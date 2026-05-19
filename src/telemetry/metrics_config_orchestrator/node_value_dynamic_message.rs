@@ -16,7 +16,7 @@ mod node_value_to_protobuf_reflection;
 
 use log::trace;
 use parking_lot::Mutex;
-use protobuf::{reflect::MessageDescriptor, MessageDyn};
+use protobuf::{MessageDyn, reflect::MessageDescriptor};
 use sdv_telemetry_expr::dynamic_message::ProtobufConversionError;
 use sdv_telemetry_expr::{
     dynamic_message::DynamicMessage, node_error::NodeEvaluationError, node_value::NodeValue,
@@ -135,9 +135,9 @@ mod tests {
     use googletest::matchers::err;
     use googletest::matchers::ok;
     use googletest::matchers::pat;
-    use protobuf::well_known_types::any::Any;
     use protobuf::Enum;
-    use protobuf::{reflect::ReflectEqMode, MessageField, MessageFull};
+    use protobuf::well_known_types::any::Any;
+    use protobuf::{MessageField, MessageFull, reflect::ReflectEqMode};
     use sdv_telemetry_expr::node_value::NodeValue;
     use sdv_telemetry_test_proto::test_message::{TestEnum, TestMessage, TestNestedMessage};
     use sdv_telemetry_test_utils::msg_dyn_eq;

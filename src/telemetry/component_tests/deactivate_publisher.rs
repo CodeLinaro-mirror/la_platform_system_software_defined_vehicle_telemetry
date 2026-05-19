@@ -16,7 +16,7 @@
 
 use mockall::predicate as m;
 use protobuf::well_known_types::wrappers::Int64Value;
-use protobuf::{text_format, Message, MessageFull};
+use protobuf::{Message, MessageFull, text_format};
 use sdv_telemetry_proto_rust::metrics_configuration::MetricsConfig as MetricsConfigProto;
 use sdv_telemetry_service_publisher_accessor::{
     CreateSubscriptionOutcome, FetchLastMessageOutcome, MockAvailabilityCallbackRegistration,
@@ -26,7 +26,7 @@ use sdv_telemetry_service_publisher_accessor::{
 use std::str::FromStr;
 use std::sync::{Arc, LazyLock};
 use tokio::sync::oneshot;
-use tokio::time::{sleep, Duration};
+use tokio::time::{Duration, sleep};
 
 use crate::metrics_config_manager::MetricsConfigManager;
 use crate::metrics_config_uuid::MetricsConfigUuid;

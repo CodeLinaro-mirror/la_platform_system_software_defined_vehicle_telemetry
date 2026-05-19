@@ -13,10 +13,10 @@
 // limitations under the License.
 
 use google_sdv_telemetry::aidl::google::sdv::telemetry::{
-    status::TelemetryServiceStatus::TelemetryServiceStatus,
-    status::TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes,
     ITelemetryApiStatusListener::ITelemetryApiStatusListener,
     ITelemetryMiscStatusListener::ITelemetryMiscStatusListener,
+    status::TelemetryServiceStatus::TelemetryServiceStatus,
+    status::TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes,
 };
 use log::warn;
 use parking_lot::Mutex;
@@ -181,12 +181,12 @@ mod tests {
     use super::*;
 
     use binder::BinderFeatures;
+    use google_sdv_telemetry::aidl::google::sdv::telemetry::ITelemetryApiStatusListener::BnTelemetryApiStatusListener;
+    use google_sdv_telemetry::aidl::google::sdv::telemetry::ITelemetryMiscStatusListener::BnTelemetryMiscStatusListener;
     use google_sdv_telemetry::aidl::google::sdv::telemetry::status::{
         StatusDetails::AggregationPublisherErrorDetails::AggregationPublisherErrorDetails,
         StatusDetails::StatusDetails,
     };
-    use google_sdv_telemetry::aidl::google::sdv::telemetry::ITelemetryApiStatusListener::BnTelemetryApiStatusListener;
-    use google_sdv_telemetry::aidl::google::sdv::telemetry::ITelemetryMiscStatusListener::BnTelemetryMiscStatusListener;
     use sdv_telemetry_test_utils::assert_matches;
     use std::sync::Arc;
 

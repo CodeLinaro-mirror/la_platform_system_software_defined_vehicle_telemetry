@@ -131,15 +131,16 @@ impl MetricsConfigInfo {
                 message: "Failed to retrieve simulator's report_configs".to_owned(),
             })?;
 
-        let message_descriptor =
-            self.file_descriptors
-                .find_message_by_full_name(&report_config_status.descriptor_proto_name)
-                .ok_or_else(|| SimulatorError::ProgrammingError {
-                    error_message: format!(
+        let message_descriptor = self
+            .file_descriptors
+            .find_message_by_full_name(&report_config_status.descriptor_proto_name)
+            .ok_or_else(|| SimulatorError::ProgrammingError {
+                error_message: format!(
                     "descriptor_protos for metrics config \"{}\" missing descriptor proto \"{}\"",
-                    self.file_name.display(), report_config_status.descriptor_proto_name
+                    self.file_name.display(),
+                    report_config_status.descriptor_proto_name
                 ),
-                })?;
+            })?;
 
         Ok((report_config_status, message_descriptor))
     }

@@ -13,40 +13,40 @@
 // limitations under the License.
 
 use anyhow::Context;
+use futures::Stream;
+use futures::StreamExt;
 use futures::future;
 use futures::future::BoxFuture;
 use futures::future::OptionFuture;
 use futures::future::Shared;
 use futures::stream::BoxStream;
-use futures::Stream;
-use futures::StreamExt;
 use log::error;
 use log::log_enabled;
 use log::trace;
+use sdv_comms::ContextRef;
 use sdv_comms::sd::ServiceDiscoveryManager;
 use sdv_comms::sd::ServiceUnitChangeEvent;
 use sdv_comms::sd::ServiceUnitDefinition;
 use sdv_comms::sd::UnitNameDiscoveryArgs;
-use sdv_comms::ContextRef;
 use sdv_config_provider::vsidl_provider_api::VsidlConfigProvider;
-use sdv_telemetry_comms_utils::debug_format_service_unit_definition;
 use sdv_telemetry_comms_utils::ServiceName;
+use sdv_telemetry_comms_utils::debug_format_service_unit_definition;
 use sdv_telemetry_utils::async_lazy_map::AsyncLazyMap;
 use std::pin::pin;
 use std::sync::Arc;
 use tokio::select;
-use tokio::sync::watch;
 use tokio::sync::OwnedMappedMutexGuard;
+use tokio::sync::watch;
 use tokio_stream::wrappers::WatchStream;
 use tokio_util::sync::CancellationToken;
 use tokio_util::sync::DropGuard;
 
-use super::fetch_metadata;
 use super::CurrentMetadataGenerations;
 use super::MetadataGeneration;
 use super::MetadataGenerationEvent;
 use super::MetadataGenerationId;
 use super::MetadataServiceType;
+use super::fetch_metadata;
 use crate::comms_stack_accessor::CommsStackAccessor;
 
 type VsidlProviderFuture =
@@ -421,8 +421,8 @@ impl MetadataCache {
                 ),
             };
             trace!(
-            "Received {processing_step} service unit change event for '{service_name}': {event}"
-        );
+                "Received {processing_step} service unit change event for '{service_name}': {event}"
+            );
         }
     }
 }
@@ -435,8 +435,8 @@ mod tests {
     use futures::future::FutureExt;
     use googletest::expect_that;
     use googletest::matchers::{anything, eq, is_false, is_true, none, not, pat, some};
-    use protobuf::well_known_types::wrappers::Int32Value;
     use protobuf::MessageFull;
+    use protobuf::well_known_types::wrappers::Int32Value;
     use sdv_comms::dt;
     use sdv_comms::id::UnitIdentifier;
     use sdv_proto_reflection_rs::message_metadata::MessageMetadata;

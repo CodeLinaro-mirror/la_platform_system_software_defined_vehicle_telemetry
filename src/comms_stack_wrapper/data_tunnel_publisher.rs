@@ -14,11 +14,11 @@
 
 //! Telemetry publishing logic for data tunnels.
 
-use anyhow::{anyhow, Context};
+use anyhow::{Context, anyhow};
 use protobuf::CodedOutputStream;
+use sdv_comms::ContextRef;
 use sdv_comms::dt;
 use sdv_comms::sd::{PublisherUnitMetadata, UnitMetadata, UnitRegistrationArgs, UnitType};
-use sdv_comms::ContextRef;
 use sdv_telemetry_utils::conversions::u32_into_usize;
 
 /// Represents the data publisher side of a data tunnel.
@@ -74,7 +74,8 @@ impl DataTunnelPublisher {
             u32_into_usize(self.dt_publisher.get_publisher_unit_metadata().get_message_size());
         if message_bytes.len() != topic_message_size {
             return Err(anyhow!(
-                "Message size ({}) does not match configured message size for topic ({topic_message_size})", message_bytes.len()
+                "Message size ({}) does not match configured message size for topic ({topic_message_size})",
+                message_bytes.len()
             ));
         }
         self.dt_publisher
@@ -143,7 +144,7 @@ mod tests {
     use sdv_status_rs::SdvStatusCode;
     use sdv_telemetry_test_proto::test_message::TestMessage;
 
-    use crate::test_utils::{discover_service, make_context, make_unique_unit_type, UNIT_NAME};
+    use crate::test_utils::{UNIT_NAME, discover_service, make_context, make_unique_unit_type};
 
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]

@@ -89,7 +89,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         feature = "platform_abstraction_layer_core",
         feature = "platform_abstraction_layer_ivi"
     ))]
-    compile_error!("feature \"platform_abstraction_layer_core\" and feature \"platform_abstraction_layer_ivi\" cannot be enabled at the same time");
+    compile_error!(
+        "feature \"platform_abstraction_layer_core\" and feature \"platform_abstraction_layer_ivi\" cannot be enabled at the same time"
+    );
 
     #[cfg(feature = "platform_abstraction_layer_core")]
     let pal = Arc::new(sdv_telemetry_platform_abstraction_layer_core::CorePal::new());

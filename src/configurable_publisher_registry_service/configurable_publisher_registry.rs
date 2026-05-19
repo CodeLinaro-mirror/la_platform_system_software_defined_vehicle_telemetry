@@ -75,7 +75,9 @@ pub(crate) enum ConfigurablePublisherRegistryRegisterError {
         #[from]
         error: protobuf::Error,
     },
-    #[error("Both `fileDescriptorProto` and `fileDescriptorSet` are set. Only one of them can be set. Prefer `fileDescriptorSet` over the deprecated `fileDescriptorProto`.")]
+    #[error(
+        "Both `fileDescriptorProto` and `fileDescriptorSet` are set. Only one of them can be set. Prefer `fileDescriptorSet` over the deprecated `fileDescriptorProto`."
+    )]
     ConflictingFileDescriptorSources,
     #[error("Message type {message_type_name} is not defined in the file descriptor")]
     InvalidMessageTypeName { message_type_name: String },
@@ -249,7 +251,9 @@ impl ConfigurablePublisherRegistry {
                 FileDescriptorSet::parse_from_bytes(file_descriptor_set_bytes)?.file
             }
             (None, Some(file_descriptor_proto_bytes)) => {
-                warn!("Setting the `fileDescriptorProto` field is deprecated, prefer setting `fileDescriptorSet` instead.");
+                warn!(
+                    "Setting the `fileDescriptorProto` field is deprecated, prefer setting `fileDescriptorSet` instead."
+                );
                 vec![FileDescriptorProto::parse_from_bytes(file_descriptor_proto_bytes)?]
             }
             (None, None) => {

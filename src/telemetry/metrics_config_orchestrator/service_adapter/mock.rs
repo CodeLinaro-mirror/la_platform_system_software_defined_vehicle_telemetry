@@ -18,7 +18,7 @@ use parking_lot::Mutex;
 use sdv_telemetry_service_publisher_accessor::CancellationCallback;
 use std::future;
 use std::sync::atomic::{AtomicU32, Ordering};
-use tokio::sync::{oneshot, Notify};
+use tokio::sync::{Notify, oneshot};
 
 pub(crate) struct MockServiceAdapter {
     // Block subscribe call to keep publisher in the Subscribing state.

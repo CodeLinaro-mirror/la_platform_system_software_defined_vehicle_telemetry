@@ -24,7 +24,7 @@ use crate::{
 use log::info;
 use sdv_telemetry_proto_rust::metrics_configuration::MetricsReport;
 use sdv_telemetry_sdk_client_internal as rust_to_c;
-use std::ffi::{c_void, CStr, CString};
+use std::ffi::{CStr, CString, c_void};
 
 /// Callback that handles report ready event.
 ///

@@ -13,8 +13,8 @@
 // limitations under the License.
 
 use anyhow::bail;
-use protobuf::descriptor::FileDescriptorProto;
 use protobuf::Message;
+use protobuf::descriptor::FileDescriptorProto;
 use sdv_comms::ContextRef;
 use sdv_telemetry_comms_stack_wrapper::data_tunnel_publisher::DataTunnelPublisher;
 use sdv_telemetry_simulator_publishing_strategy::PublishingStrategy;
@@ -99,7 +99,7 @@ mod tests {
     use googletest::expect_that;
     use googletest::matchers::{container_eq, contains_substring, displays_as, err, ok};
     use itertools::Itertools;
-    use protobuf::{well_known_types::wrappers::Int32Value, MessageFull};
+    use protobuf::{MessageFull, well_known_types::wrappers::Int32Value};
     use sdv_comms::{dt, sd::UnitType};
     use sdv_telemetry_utils::conversions::u32_into_usize;
     use std::str::FromStr;

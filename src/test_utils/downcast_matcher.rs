@@ -52,12 +52,12 @@ pub struct DowncastMatcher<BaseT: ?Sized, ConcreteT, InnerMatcherT> {
 }
 
 impl<
-        'i,
-        InputT: Deref<Target = BaseT> + Debug,
-        BaseT: Downcast + Debug + ?Sized,
-        ConcreteT: 'static + Debug,
-        InnerMatcherT: Matcher<&'i ConcreteT>,
-    > Matcher<&'i InputT> for DowncastMatcher<BaseT, ConcreteT, InnerMatcherT>
+    'i,
+    InputT: Deref<Target = BaseT> + Debug,
+    BaseT: Downcast + Debug + ?Sized,
+    ConcreteT: 'static + Debug,
+    InnerMatcherT: Matcher<&'i ConcreteT>,
+> Matcher<&'i InputT> for DowncastMatcher<BaseT, ConcreteT, InnerMatcherT>
 {
     fn matches(&self, actual: &'i InputT) -> MatcherResult {
         let Some(concrete) = self.downcast_ref(actual) else {

@@ -15,7 +15,7 @@
 #![cfg(test)]
 
 use protobuf::reflect::ReflectValueRef;
-use protobuf::{reflect::FieldDescriptor, reflect::MessageDescriptor, MessageFull};
+use protobuf::{MessageFull, reflect::FieldDescriptor, reflect::MessageDescriptor};
 use serde::ser::SerializeStruct;
 use std::sync::OnceLock;
 use std::time::Duration;

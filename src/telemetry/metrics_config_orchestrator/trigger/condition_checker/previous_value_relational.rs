@@ -16,7 +16,7 @@ use sdv_telemetry_expr::node_value::NodeValue;
 use sdv_telemetry_proto_rust::expression::combination_node::RelationalOperator;
 use sdv_telemetry_utils::option_extension::OptionExtension;
 
-use super::{apply_relational_operator, ConditionChecker, EvaluatedFirstValuePolicy};
+use super::{ConditionChecker, EvaluatedFirstValuePolicy, apply_relational_operator};
 
 /// Compares current value with the previous value using provided operator.
 pub(crate) struct PreviousValueRelationalConditionChecker {

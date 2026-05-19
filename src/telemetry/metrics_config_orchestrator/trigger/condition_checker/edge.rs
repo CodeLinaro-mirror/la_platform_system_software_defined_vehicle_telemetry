@@ -22,7 +22,7 @@ use tokio::task::AbortHandle;
 use tokio::time::sleep;
 
 use super::super::conditional::EdgeOptions;
-use super::{apply_relational_operator, ConditionChecker, EvaluatedFirstValuePolicy};
+use super::{ConditionChecker, EvaluatedFirstValuePolicy, apply_relational_operator};
 use crate::metrics_config_orchestrator::node_evaluation_context_factory::NodeEvaluationContextFactory;
 
 #[derive(Copy, Clone)]
