@@ -29,6 +29,12 @@
     // {
     //   "name": "sdv_ivi_telemetry_unit_sdk_configurable_publisher_registry_java_test"
     // },
+    // {
+    //   "name": "sdv_ivi_telemetry_unit_vhal_client_wrapper_test"
+    // },
+    // {
+    //   "name": "sdv_ivi_telemetry_unit_vehicle_property_accessor_test"
+    // },
 
     {
       "name": "sdv_mt_telemetry_lib_unit_test"
