@@ -20,6 +20,10 @@ pub mod vhal_client;
 
 use anyhow::anyhow;
 use async_trait::async_trait;
+use futures::FutureExt;
+use futures::TryFutureExt;
+use futures::future::BoxFuture;
+use futures::future::Shared;
 use parking_lot::Mutex;
 use protobuf::EnumOrUnknown;
 use protobuf::MessageDyn;
@@ -37,19 +41,26 @@ use sdv_telemetry_service_publisher_accessor::ServicePublisherMessageProvider;
 use sdv_telemetry_service_publisher_accessor::ServicePublisherMetadata;
 use sdv_telemetry_service_publisher_accessor::SubSamplingInterval;
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
+use tokio_util::sync::DropGuard;
 use vehicle_hal_property_protos::VehiclePropValue::VehiclePropValue as VehiclePropValueProto;
 use vehicle_property_id::VehiclePropertyId;
 use vhal_client::VhalClient;
 
 /// Accessor for VHAL properties on IVI.
 pub struct VehiclePropertyAccessor<T: VhalClient + 'static> {
-    client: Arc<Mutex<Option<T>>>,
+    // Shared future that resolves to the VHAL client
+    client_future: Shared<BoxFuture<'static, Arc<Mutex<Option<T>>>>>,
 }
 
 impl<T: VhalClient + 'static> VehiclePropertyAccessor<T> {
-    /// Creates a new instance of `VehiclePropertyAccessor`.
+    /// Creates a new instance of `VehiclePropertyAccessor`
     pub fn new() -> Self {
-        Self { client: Arc::new(Mutex::new(T::create())) }
+        let join_handle = tokio::task::spawn_blocking(move || Arc::new(Mutex::new(T::create())));
+
+        let client_future =
+            join_handle.unwrap_or_else(|_| Arc::new(Mutex::new(None))).boxed().shared();
+        Self { client_future }
     }
 }
 
@@ -57,6 +68,15 @@ impl<T: VhalClient + 'static> Default for VehiclePropertyAccessor<T> {
     fn default() -> Self {
         Self::new()
     }
+}
+
+struct AvailabilityCallbackRegistrationImpl {
+    _drop_guard: DropGuard,
+}
+
+#[async_trait]
+impl AvailabilityCallbackRegistration for AvailabilityCallbackRegistrationImpl {
+    async fn unregister(self: Box<Self>) {}
 }
 
 #[async_trait]
@@ -83,11 +103,14 @@ impl<T: VhalClient + 'static> ServicePublisherAccessor for VehiclePropertyAccess
             Err(_) => return Ok(GetMessageProviderOutcome::NotRegistered),
         };
 
-        {
-            let client_guard = self.client.lock();
-            if client_guard.is_none() {
-                return Ok(GetMessageProviderOutcome::NotRegistered);
-            }
+        let Some(client) = self.client_future.clone().now_or_never() else {
+            // Connection to VHAL service is still in progress
+            return Ok(GetMessageProviderOutcome::NotRegistered);
+        };
+
+        if client.lock().is_none() {
+            // Connection to VHAL service failed
+            return Ok(GetMessageProviderOutcome::NotRegistered);
         }
 
         struct VhalMessageProvider<T: VhalClient + 'static> {
@@ -133,7 +156,7 @@ impl<T: VhalClient + 'static> ServicePublisherAccessor for VehiclePropertyAccess
         }
 
         Ok(GetMessageProviderOutcome::Success(Box::new(VhalMessageProvider {
-            client: Arc::clone(&self.client),
+            client,
             property_id,
         })))
     }
@@ -160,10 +183,32 @@ impl<T: VhalClient + 'static> ServicePublisherAccessor for VehiclePropertyAccess
 
     async fn register_availability_callback(
         &self,
-        _service_name: &str,
-        _callback: &AvailabilityCallback,
+        service_name: &str,
+        callback: &AvailabilityCallback,
     ) -> anyhow::Result<Option<Box<dyn AvailabilityCallbackRegistration>>> {
-        Ok(None)
+        if vehicle_property_id::parse(service_name).is_err() {
+            return Ok(None);
+        }
+
+        let callback_clone = Arc::clone(callback);
+        let cancellation_token = CancellationToken::new();
+        let cancellation_token_clone = cancellation_token.clone();
+
+        let client_future = self.client_future.clone();
+        tokio::spawn(async move {
+            // Wait until connection to the VHAL client is finished or the registration is dropped
+            if let Some(client) = cancellation_token_clone.run_until_cancelled(client_future).await
+            {
+                // Call the callback only if the VHAL client was initialized successfully
+                if client.lock().is_some() {
+                    callback_clone();
+                }
+            }
+        });
+
+        Ok(Some(Box::new(AvailabilityCallbackRegistrationImpl {
+            _drop_guard: cancellation_token.drop_guard(),
+        })))
     }
 }
 
@@ -181,28 +226,42 @@ mod tests {
     use mockall::predicate as m;
     use protobuf::reflect::MessageDescriptor;
     use sdv_telemetry_test_utils::match_unwrap;
+    use sdv_telemetry_test_utils::oneshot_callback;
     use sdv_telemetry_test_utils::parameterized_test;
+    use std::time::Duration;
+    use tokio::sync::oneshot;
 
     use crate::cxx_bridge::ffi::VhalPropertyValue;
     use crate::vhal_client::MockVhalClient;
+
+    const VALID_SERVICE_NAME: &str = "vhal://0x11600205";
+    const VALID_SERVICE_NAME_WITH_AREA: &str = "vhal://0x11600205/1";
+    const INVALID_SERVICE_NAME: &str = "invalid";
+
+    impl<T: VhalClient + 'static> VehiclePropertyAccessor<T> {
+        async fn wait_for_connection(&self) {
+            let _ = self.client_future.clone().await;
+        }
+    }
 
     parameterized_test!(
         #[sdv_telemetry_test_utils::timeout]
         #[tokio::test]
         test_get_metadata_invalid_service_name,
 
-        |service_name, client| async move {
+        |client| async move {
             let ctx = MockVhalClient::create_context();
             ctx.expect().return_once(move || client);
 
             let accessor = VehiclePropertyAccessor::<MockVhalClient>::new();
-            let result = accessor.get_metadata(service_name).await;
+            accessor.wait_for_connection().await;
 
+            let result = accessor.get_metadata(INVALID_SERVICE_NAME).await;
             assert_that!(result, ok(none()));
         },
 
-        no_client: ("invalid", None),
-        with_client: ("invalid", Some(MockVhalClient::new())),
+        no_client: (None),
+        with_client: (Some(MockVhalClient::new())),
     );
 
     parameterized_test!(
@@ -210,13 +269,14 @@ mod tests {
         #[tokio::test]
         test_get_metadata_valid_service_name,
 
-        |service_name, client| async move {
+        |client| async move {
             let ctx = MockVhalClient::create_context();
             ctx.expect().return_once(move || client);
 
             let accessor = VehiclePropertyAccessor::<MockVhalClient>::new();
-            let result = accessor.get_metadata(service_name).await;
+            accessor.wait_for_connection().await;
 
+            let result = accessor.get_metadata(VALID_SERVICE_NAME).await;
             assert_that!(result, ok(some(pat!(ServicePublisherMetadata {
                 message_descriptor: pat!(&MessageDescriptor {
                     name(): eq("VehiclePropValue")
@@ -224,8 +284,8 @@ mod tests {
             }))));
         },
 
-        no_client: ("vhal://0x11600205", None),
-        with_client: ("vhal://0x11600205", Some(MockVhalClient::new())),
+        no_client: (None),
+        with_client: (Some(MockVhalClient::new())),
     );
 
     parameterized_test!(
@@ -238,24 +298,25 @@ mod tests {
             ctx.expect().return_once(move || client);
 
             let accessor = VehiclePropertyAccessor::<MockVhalClient>::new();
-            let result = accessor.get_message_provider(service_name).await;
+            accessor.wait_for_connection().await;
 
+            let result = accessor.get_message_provider(service_name).await;
             assert_that!(result, expected);
         },
 
-        invalid_service_name_no_client: ("invalid", None, ok(pat!(GetMessageProviderOutcome::NotRegistered))),
-        invalid_service_name_with_client: ("invalid", Some(MockVhalClient::new()), ok(pat!(GetMessageProviderOutcome::NotRegistered))),
-        valid_service_name_no_client: ("vhal://0x11600205", None, ok(pat!(GetMessageProviderOutcome::NotRegistered))),
-        valid_service_name_with_client: ("vhal://0x11600205", Some(MockVhalClient::new()), ok(pat!(GetMessageProviderOutcome::Success(_))))
+        invalid_service_name_no_client: (INVALID_SERVICE_NAME, None, ok(pat!(GetMessageProviderOutcome::NotRegistered))),
+        invalid_service_name_with_client: (INVALID_SERVICE_NAME, Some(MockVhalClient::new()), ok(pat!(GetMessageProviderOutcome::NotRegistered))),
+        valid_service_name_no_client: (VALID_SERVICE_NAME, None, ok(pat!(GetMessageProviderOutcome::NotRegistered))),
+        valid_service_name_with_client: (VALID_SERVICE_NAME, Some(MockVhalClient::new()), ok(pat!(GetMessageProviderOutcome::Success(_))))
     );
 
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn test_get_latest_message_success() {
         let ctx = MockVhalClient::create_context();
-        ctx.expect().once().returning(|| {
+        ctx.expect().return_once(|| {
             let mut mock_client = MockVhalClient::new();
-            mock_client.expect_get_value_sync().once().with(m::eq(0x11600205), m::eq(1)).returning(
+            mock_client.expect_get_value_sync().with(m::eq(0x11600205), m::eq(1)).return_once(
                 |prop_id, area_id| VhalPropertyValue {
                     prop_id,
                     area_id,
@@ -272,7 +333,9 @@ mod tests {
         });
 
         let accessor = VehiclePropertyAccessor::<MockVhalClient>::new();
-        let outcome = accessor.get_message_provider("vhal://0x11600205/1").await;
+        accessor.wait_for_connection().await;
+
+        let outcome = accessor.get_message_provider(VALID_SERVICE_NAME_WITH_AREA).await;
         let message_provider =
             match_unwrap!(outcome, Ok(GetMessageProviderOutcome::Success(p)) => p);
 
@@ -302,9 +365,9 @@ mod tests {
     #[tokio::test]
     async fn test_get_latest_message_vhal_get_value_fails() {
         let ctx = MockVhalClient::create_context();
-        ctx.expect().once().returning(|| {
+        ctx.expect().return_once(|| {
             let mut mock_client = MockVhalClient::new();
-            mock_client.expect_get_value_sync().once().with(m::eq(0x11600205), m::eq(0)).returning(
+            mock_client.expect_get_value_sync().with(m::eq(0x11600205), m::eq(0)).return_once(
                 |prop_id, area_id| VhalPropertyValue {
                     prop_id,
                     area_id,
@@ -321,12 +384,319 @@ mod tests {
         });
 
         let accessor = VehiclePropertyAccessor::<MockVhalClient>::new();
-        let provider_outcome = accessor.get_message_provider("vhal://0x11600205").await;
+        accessor.wait_for_connection().await;
+
+        let provider_outcome = accessor.get_message_provider(VALID_SERVICE_NAME).await;
         let message_provider =
             match_unwrap!(provider_outcome, Ok(GetMessageProviderOutcome::Success(p)) => p);
 
         let result = message_provider.get_latest_message(None).await;
 
         assert_that!(result, err(pat!(ServicePublisherAccessorError::MessageRetrievalFailed(_))));
+    }
+
+    parameterized_test!(
+        #[sdv_telemetry_test_utils::timeout]
+        #[tokio::test]
+        test_register_availability_callback_invalid_service_name,
+
+        |client| async move {
+            let ctx = MockVhalClient::create_context();
+            ctx.expect().return_once(move || client);
+
+            let accessor = VehiclePropertyAccessor::<MockVhalClient>::new();
+            accessor.wait_for_connection().await;
+
+            let callback = Arc::new(move || {
+                panic!("Callback should not be called");
+            }) as AvailabilityCallback;
+
+            let result = accessor
+                .register_availability_callback(INVALID_SERVICE_NAME, &callback)
+                .await
+                .unwrap();
+            assert!(result.is_none());
+
+        },
+
+        no_client: (None),
+        with_client: (Some(MockVhalClient::new())),
+    );
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn test_register_availability_callback_after_connection_failed() {
+        let ctx = MockVhalClient::create_context();
+        ctx.expect().return_once(|| None);
+
+        let accessor = VehiclePropertyAccessor::<MockVhalClient>::new();
+        // Wait for the connection to complete and return None.
+        accessor.wait_for_connection().await;
+
+        let callback = Arc::new(move || {
+            panic!("Callback should not be called");
+        }) as AvailabilityCallback;
+
+        let _registration = accessor
+            .register_availability_callback(VALID_SERVICE_NAME, &callback)
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Sleep for a short amount of time to verify the callback is not called.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn test_register_availability_callback_connect_fails_after_registration() {
+        // A channel used to control that connection to the VHAL service only takes place after
+        // calling `register_availability_callback`.
+        let (tx_connect, rx_connect) = oneshot::channel();
+        let ctx = MockVhalClient::create_context();
+        ctx.expect().return_once(move || {
+            let _ = rx_connect.blocking_recv();
+            None
+        });
+
+        let accessor = VehiclePropertyAccessor::<MockVhalClient>::new();
+        let callback = Arc::new(move || {
+            panic!("Callback should not be called when connection fails");
+        }) as AvailabilityCallback;
+
+        let _registration = accessor
+            .register_availability_callback(VALID_SERVICE_NAME, &callback)
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Unblock connection to the VHAL service.
+        let _ = tx_connect.send(());
+
+        // Wait for the connection to complete and return None.
+        accessor.wait_for_connection().await;
+
+        // Sleep for a short amount of time to verify the callback is not called.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn test_register_availability_callback_already_connected() {
+        let ctx = MockVhalClient::create_context();
+        ctx.expect().return_once(|| Some(MockVhalClient::new()));
+
+        let accessor = VehiclePropertyAccessor::<MockVhalClient>::new();
+        accessor.wait_for_connection().await;
+
+        let (tx, rx) = oneshot_callback();
+        let callback = Arc::new(move || tx(())) as AvailabilityCallback;
+
+        let _registration = accessor
+            .register_availability_callback(VALID_SERVICE_NAME, &callback)
+            .await
+            .unwrap()
+            .unwrap();
+        rx.await;
+
+        let client = accessor.client_future.clone().now_or_never().unwrap();
+        assert!(client.lock().is_some());
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn test_register_availability_callback_connect_after_registration() {
+        // A channel used to control that connection to the VHAL service only takes place after
+        // calling `register_availablilty_callback`
+        let (tx_connect, rx_connect) = oneshot::channel();
+        let ctx = MockVhalClient::create_context();
+        ctx.expect().return_once(move || {
+            // Block until `register_availablilty_callback` is called
+            let _ = rx_connect.blocking_recv();
+            Some(MockVhalClient::new())
+        });
+
+        let accessor = VehiclePropertyAccessor::<MockVhalClient>::new();
+
+        // Availability callback
+        let (tx, rx) = oneshot_callback();
+        let callback = Arc::new(move || tx(())) as AvailabilityCallback;
+
+        let _registration = accessor
+            .register_availability_callback(VALID_SERVICE_NAME, &callback)
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Should not be connected until `register_availablilty_callback` is called
+        assert!(accessor.client_future.clone().now_or_never().is_none());
+
+        // Unblock connection
+        let _ = tx_connect.send(());
+
+        // Wait for availability callback to be called
+        rx.await;
+
+        let client = accessor.client_future.clone().now_or_never().unwrap();
+        assert!(client.lock().is_some());
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn test_register_availability_callback_registration_dropped() {
+        // A channel used to control that connection to the VHAL service only takes place after
+        // the registration created with `register_availablilty_callback` is dropped.
+        let (tx_connect, rx_connect) = oneshot::channel();
+        let ctx = MockVhalClient::create_context();
+        ctx.expect().return_once(move || {
+            let _ = rx_connect.blocking_recv();
+            Some(MockVhalClient::new())
+        });
+
+        let accessor = VehiclePropertyAccessor::<MockVhalClient>::new();
+        let callback = Arc::new(move || {
+            // Even though the VHAL service is successfully connected to, the registration is
+            // dropped before it happens, so the callback should never be called.
+            panic!("Callback should not be called");
+        }) as AvailabilityCallback;
+
+        let registration = accessor
+            .register_availability_callback(VALID_SERVICE_NAME, &callback)
+            .await
+            .unwrap()
+            .unwrap();
+
+        drop(registration);
+
+        // Unblock connection to the VHAL service.
+        let _ = tx_connect.send(());
+
+        // Wait for the VHAL service to be connected.
+        accessor.wait_for_connection().await;
+
+        // Sleep for a short amount of time to make sure the callback is not called.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn test_get_message_provider_after_connection_success() {
+        // A channel used to control that connection to the VHAL service only takes place after
+        // calling `register_availablilty_callback`.
+        let (tx_connect, rx_connect) = oneshot::channel();
+        let ctx = MockVhalClient::create_context();
+        ctx.expect().return_once(move || {
+            let _ = rx_connect.blocking_recv();
+            Some(MockVhalClient::new())
+        });
+
+        let accessor = VehiclePropertyAccessor::<MockVhalClient>::new();
+
+        // Attempt to receive message provider before connecting to the VHAL service.
+        let outcome = accessor.get_message_provider(VALID_SERVICE_NAME).await;
+        assert_that!(outcome, ok(pat!(GetMessageProviderOutcome::NotRegistered)));
+
+        // Subscribe to availability notifications.
+        let (tx, rx) = oneshot_callback();
+        let callback = Arc::new(move || tx(())) as AvailabilityCallback;
+        let _registration = accessor
+            .register_availability_callback(VALID_SERVICE_NAME, &callback)
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Unblock connection to the VHAL service.
+        let _ = tx_connect.send(());
+
+        // Wait for availability callback to be called.
+        rx.await;
+
+        // Attempt to receive message provider again.
+        let outcome = accessor.get_message_provider(VALID_SERVICE_NAME).await;
+        assert_that!(outcome, ok(pat!(GetMessageProviderOutcome::Success(_))));
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn test_register_availability_callback_two_registrations() {
+        // A channel used to control that connection to the VHAL service only takes place after
+        // calling `register_availablilty_callback` twice.
+        let (tx_connect, rx_connect) = oneshot::channel();
+        let ctx = MockVhalClient::create_context();
+        ctx.expect().return_once(move || {
+            let _ = rx_connect.blocking_recv();
+            Some(MockVhalClient::new())
+        });
+
+        let accessor = VehiclePropertyAccessor::<MockVhalClient>::new();
+
+        let (tx1, rx1) = oneshot_callback();
+        let callback1 = Arc::new(move || tx1(())) as AvailabilityCallback;
+        let (tx2, rx2) = oneshot_callback();
+        let callback2 = Arc::new(move || tx2(())) as AvailabilityCallback;
+
+        let _registration1 = accessor
+            .register_availability_callback(VALID_SERVICE_NAME, &callback1)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let _registration2 = accessor
+            .register_availability_callback(VALID_SERVICE_NAME_WITH_AREA, &callback2)
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Unblock connection to the VHAL service.
+        let _ = tx_connect.send(());
+
+        // Wait for both availability callbacks to be called.
+        rx1.await;
+        rx2.await;
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn test_register_availability_callback_two_registrations_one_dropped() {
+        // A channel used to control that connection to the VHAL service only takes place after
+        // one of the registrations is dropped.
+        let (tx_connect, rx_connect) = oneshot::channel();
+        let ctx = MockVhalClient::create_context();
+        ctx.expect().return_once(move || {
+            let _ = rx_connect.blocking_recv();
+            Some(MockVhalClient::new())
+        });
+
+        let accessor = VehiclePropertyAccessor::<MockVhalClient>::new();
+
+        let (tx, rx) = oneshot_callback();
+        let callback1 = Arc::new(move || tx(())) as AvailabilityCallback;
+        let callback2 = Arc::new(move || {
+            // Even though the VHAL service is successfully connected to, the registration is
+            // dropped before it happens, so the callback should never be called.
+            panic!("Callback 2 should not be called");
+        }) as AvailabilityCallback;
+
+        let _registration1 = accessor
+            .register_availability_callback(VALID_SERVICE_NAME, &callback1)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let registration2 = accessor
+            .register_availability_callback(VALID_SERVICE_NAME_WITH_AREA, &callback2)
+            .await
+            .unwrap()
+            .unwrap();
+        drop(registration2);
+
+        // Unblock connection to the VHAL service.
+        let _ = tx_connect.send(());
+
+        // Wait until connection
+        rx.await;
+
+        // Wait to make sure callback2 is not called
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }

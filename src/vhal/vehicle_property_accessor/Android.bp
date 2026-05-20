@@ -20,12 +20,14 @@ rust_defaults {
         // keep-sorted start
         "libanyhow",
         "libcxx",
+        "libfutures",
         "liblog_rust",
         "libmockall",
         "libparking_lot",
         "libprotobuf",
         "libsdv_telemetry_service_publisher_accessor",
         "libtokio",
+        "libtokio_util",
         "libvehicle_hal_property_protos",
         // keep-sorted end
     ],
