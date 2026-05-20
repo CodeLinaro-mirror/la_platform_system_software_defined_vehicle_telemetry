@@ -26,8 +26,11 @@ struct VhalPropertyValue;
 
 class VhalClientWrapper {
 public:
+    // Creates a new instance of `VhalClientWrapper` by waiting for the underlying VHAL
+    // service. May return a null pointer if connection to the service fails.
     friend std::unique_ptr<VhalClientWrapper> create_vhal_client_wrapper();
 
+    // Gets a vehicle property value synchronously.
     VhalPropertyValue getValueSync(int32_t prop_id, int32_t area_id);
 
 private:

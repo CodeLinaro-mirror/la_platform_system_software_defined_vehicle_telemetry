@@ -24,10 +24,10 @@ pub trait VhalClient: Send + Sync
 where
     Self: std::marker::Sized,
 {
-    /// Attempts to create a new `VhalClient`.
-    fn try_create() -> Option<Self>;
+    /// Creates a new `VhalClient` by synchronously waiting for the VHAL service.
+    fn create() -> Option<Self>;
 
-    /// Retrieves a VHAL property value synchronously.
+    /// Retrieves a vehicle property value synchronously.
     ///
     /// # Arguments
     ///
@@ -54,9 +54,9 @@ unsafe impl Send for VhalClientImpl {}
 unsafe impl Sync for VhalClientImpl {}
 
 impl VhalClient for VhalClientImpl {
-    /// Returns `Some(VhalClient)` if successful, or `None` if the C++ wrapper
-    /// could not be created (e.g., if the underlying VHAL service is unavailable).
-    fn try_create() -> Option<Self> {
+    /// Creates a new `VhalClient` by waiting for the VHAL service. Returns `Some(VhalClient)` if
+    /// successful, or `None` if failed to connect to the underlying VHAL service.
+    fn create() -> Option<Self> {
         let wrapper = cxx_bridge::ffi::create_vhal_client_wrapper();
         if wrapper.is_null() {
             return None;
@@ -64,7 +64,7 @@ impl VhalClient for VhalClientImpl {
         Some(Self { wrapper })
     }
 
-    /// Retrieves a VHAL property value synchronously.
+    /// Retrieves a vehicle property value synchronously.
     fn get_value_sync(&mut self, prop_id: i32, area_id: i32) -> cxx_bridge::ffi::VhalPropertyValue {
         self.wrapper.pin_mut().getValueSync(prop_id, area_id)
     }
@@ -75,9 +75,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_vhal_client_creation_does_not_crash() {
+    fn test_vhal_client_create_does_not_crash() {
         // Verifies that the FFI bridge and wrapper can be successfully loaded and created
         // (either returning Some(client) or None depending on Binder service availability).
-        let _client = VhalClientImpl::try_create();
+        let _client = VhalClientImpl::create();
     }
 }

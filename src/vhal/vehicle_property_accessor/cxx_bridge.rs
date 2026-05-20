@@ -45,7 +45,9 @@ pub mod ffi {
         /// C++ class `VhalClientWrapper` exposed to Rust.
         type VhalClientWrapper;
 
-        /// Creates a new instance of `VhalClientWrapper`.
+        /// Creates a new instance of `VhalClientWrapper` by communicating with the C++ client
+        /// wrapper which waits for the underlying VHAL service. May return a null pointer if
+        /// connection to the service fails.
         fn create_vhal_client_wrapper() -> UniquePtr<VhalClientWrapper>;
 
         /// Gets a vehicle property value synchronously.

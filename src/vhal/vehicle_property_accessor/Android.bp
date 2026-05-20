@@ -20,6 +20,7 @@ rust_defaults {
         // keep-sorted start
         "libanyhow",
         "libcxx",
+        "liblog_rust",
         "libmockall",
         "libparking_lot",
         "libprotobuf",

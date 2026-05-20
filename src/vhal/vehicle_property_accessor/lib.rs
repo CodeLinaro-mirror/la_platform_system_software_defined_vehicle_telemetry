@@ -49,7 +49,7 @@ pub struct VehiclePropertyAccessor<T: VhalClient + 'static> {
 impl<T: VhalClient + 'static> VehiclePropertyAccessor<T> {
     /// Creates a new instance of `VehiclePropertyAccessor`.
     pub fn new() -> Self {
-        Self { client: Arc::new(Mutex::new(T::try_create())) }
+        Self { client: Arc::new(Mutex::new(T::create())) }
     }
 }
 
@@ -192,7 +192,7 @@ mod tests {
         test_get_metadata_invalid_service_name,
 
         |service_name, client| async move {
-            let ctx = MockVhalClient::try_create_context();
+            let ctx = MockVhalClient::create_context();
             ctx.expect().return_once(move || client);
 
             let accessor = VehiclePropertyAccessor::<MockVhalClient>::new();
@@ -211,7 +211,7 @@ mod tests {
         test_get_metadata_valid_service_name,
 
         |service_name, client| async move {
-            let ctx = MockVhalClient::try_create_context();
+            let ctx = MockVhalClient::create_context();
             ctx.expect().return_once(move || client);
 
             let accessor = VehiclePropertyAccessor::<MockVhalClient>::new();
@@ -234,7 +234,7 @@ mod tests {
         test_get_message_provider,
 
         |service_name, client, expected| async move {
-            let ctx = MockVhalClient::try_create_context();
+            let ctx = MockVhalClient::create_context();
             ctx.expect().return_once(move || client);
 
             let accessor = VehiclePropertyAccessor::<MockVhalClient>::new();
@@ -252,7 +252,7 @@ mod tests {
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn test_get_latest_message_success() {
-        let ctx = MockVhalClient::try_create_context();
+        let ctx = MockVhalClient::create_context();
         ctx.expect().once().returning(|| {
             let mut mock_client = MockVhalClient::new();
             mock_client.expect_get_value_sync().once().with(m::eq(0x11600205), m::eq(1)).returning(
@@ -301,7 +301,7 @@ mod tests {
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn test_get_latest_message_vhal_get_value_fails() {
-        let ctx = MockVhalClient::try_create_context();
+        let ctx = MockVhalClient::create_context();
         ctx.expect().once().returning(|| {
             let mut mock_client = MockVhalClient::new();
             mock_client.expect_get_value_sync().once().with(m::eq(0x11600205), m::eq(0)).returning(
