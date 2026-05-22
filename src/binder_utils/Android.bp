@@ -27,6 +27,7 @@ rust_defaults {
     rustlibs: [
         // keep-sorted start
         "libbinder_rs",
+        "libmockall",
         // keep-sorted end
     ],
     ld_flags: ["-Wl,--no-as-needed"],
