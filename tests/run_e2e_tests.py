@@ -112,6 +112,7 @@ def run_command(
     check: bool = True,
     env: Optional[Dict[str, str]] = None,
     capture_output: bool = False,
+    stdin: Optional[int] = None,
 ) -> subprocess.CompletedProcess:
     """Runs a shell command.
 
@@ -125,6 +126,7 @@ def run_command(
             env=env,
             text=True,
             capture_output=capture_output,
+            stdin=stdin,
         )
     except FileNotFoundError:
         print(f"{RED}Error: Command not found: {command[0]}{NC}")
@@ -149,6 +151,7 @@ def setup_devices(device_count: int, is_ivi: bool) -> List[str]:
                 f"--instance_name=instance{i}",
             ],
             capture_output=True,
+            stdin=subprocess.DEVNULL,
         )
         result = json.loads(result.stdout)
         adb_serials.append(result["instances"][0]["adb_serial"])
