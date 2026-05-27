@@ -133,7 +133,9 @@ def run_command(
         raise
 
 
-def setup_devices(device_count: int, is_ivi: bool) -> List[str]:
+def setup_devices(
+    cvd_config_dir: Path, device_count: int, is_ivi: bool
+) -> List[str]:
     """Sets up `device_count` Cuttlefish virtual devices."""
     print(f"Setting up {device_count} device(s)...")
 
@@ -144,11 +146,34 @@ def setup_devices(device_count: int, is_ivi: bool) -> List[str]:
 
     adb_serials: List[str] = list()
     for i in range(1, device_count + 1):
+        config = f"sdv_ivi_instance{i}" if is_ivi else f"sdv_core_instance{i}"
+        enable_someip = "true" if i == 1 else "false"
+        extra_args = f"androidboot.sdv.someip.enable={enable_someip}"
+
+        # Simply passing an additional boot argument to device's `create`
+        # command actually overrides `extra_bootconfig_args`'s default value. So
+        # instead, we have to load extra_bootconfig_args from JSON preset config
+        # and then append our custom flags to it.
+        cvd_config_file = cvd_config_dir / f"cvd_config_{config}.json"
+        if cvd_config_file.exists():
+            try:
+                with open(cvd_config_file, "r") as f:
+                    config_data = json.load(f)
+                base_bootconfig = config_data.get("extra_bootconfig_args", "")
+                if base_bootconfig:
+                    extra_args = f"{base_bootconfig} {extra_args}"
+            except Exception as e:
+                print(
+                    "Warning: Failed to parse/read config file"
+                    f" {cvd_config_file}: {e}"
+                )
+
         result = run_command(
             [
-                "sdv-cf",
+                "cvd",
                 "create",
-                f"--instance_name=instance{i}",
+                f"--config={config}",
+                f"--extra_bootconfig_args={extra_args}",
             ],
             capture_output=True,
             stdin=subprocess.DEVNULL,
@@ -385,6 +410,7 @@ def run_test_batch(
     device_count: int,
     test_names: List[str],
     test_runner: TestRunner,
+    cvd_config_dir: Path,
     catbox_binary: Path,
     catbox_dir: Path,
     sdv_catbox_config_dir: Path,
@@ -396,7 +422,7 @@ def run_test_batch(
     if not test_names:
         return results
 
-    adb_serials = setup_devices(device_count, is_ivi)
+    adb_serials = setup_devices(cvd_config_dir, device_count, is_ivi)
 
     for test_num, test_name in enumerate(test_names):
         print_large(f"Running test: {test_name}")
@@ -439,7 +465,9 @@ def run_test_batch(
             # Reset devices for the next test if this one failed
             if test_num < len(test_names) - 1:
                 print("Resetting devices due to test failure...")
-                adb_serials = setup_devices(device_count, is_ivi)
+                adb_serials = setup_devices(
+                    cvd_config_dir, device_count, is_ivi
+                )
 
     return results
 
@@ -496,6 +524,7 @@ def get_atest_name_for_test(test_name: str, sdv_catbox_config_dir: Path) -> str:
 def run_all_tests(
     test_names: List[str],
     test_runner: TestRunner,
+    cvd_config_dir: Path,
     catbox_dir: Path,
     catbox_binary: Path,
     sdv_catbox_config_dir: Path,
@@ -503,10 +532,8 @@ def run_all_tests(
 ) -> None:
     """Categorizes and runs all specified tests."""
     # Build necessary targets
-    targets = ["sdv-cf"]
     if test_runner == TestRunner.CATBOX:
-        targets.append("catbox")
-    run_command(["m", *targets])
+        run_command(["m", "catbox"])
 
     all_results = TestResults()
 
@@ -524,6 +551,7 @@ def run_all_tests(
             device_count,
             test_names,
             test_runner,
+            cvd_config_dir,
             catbox_binary,
             catbox_dir,
             sdv_catbox_config_dir,
@@ -547,6 +575,7 @@ def run_all_tests(
                 run_all_tests(
                     test_names=all_results.get_failed_test_names(),
                     test_runner=test_runner,
+                    cvd_config_dir=cvd_config_dir,
                     catbox_dir=catbox_dir,
                     catbox_binary=catbox_binary,
                     sdv_catbox_config_dir=sdv_catbox_config_dir,
@@ -607,6 +636,10 @@ def main() -> None:
     target_product = os.environ["TARGET_PRODUCT"]
     out_dir = os.environ.get("OUT_DIR", "out")
 
+    cvd_config_dir = (
+        android_build_top / out_dir / "host/linux-x86/etc/cvd_config"
+    )
+
     catbox_dir = (
         android_build_top / out_dir / "host/linux-x86/catbox/android-catbox"
     )
@@ -634,6 +667,7 @@ def main() -> None:
         run_all_tests(
             test_names=test_names,
             test_runner=args.test_runner,
+            cvd_config_dir=cvd_config_dir,
             catbox_dir=catbox_dir,
             catbox_binary=catbox_binary,
             sdv_catbox_config_dir=sdv_catbox_config_dir,

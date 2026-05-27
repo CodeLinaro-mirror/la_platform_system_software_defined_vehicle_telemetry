@@ -29,10 +29,46 @@ log() {
   echo
 }
 
+start_vm_instance() {
+  local extra_bootconfig_args="$1"
+
+  # Determine the VM config based on target product
+  local config
+  if [[ "${TARGET_PRODUCT}" == *"_ivi_"* ]]; then
+    config="sdv_ivi_instance1"
+  else
+    config="sdv_core_instance1"
+  fi
+
+  local extra_args="${extra_bootconfig_args}"
+
+  # Load the base extra_bootconfig_args from the JSON preset to avoid overwriting it
+  local cvd_config_dir="${ANDROID_BUILD_TOP}/${OUT_DIR:-out}/host/linux-x86/etc/cvd_config"
+  local cvd_config_file="${cvd_config_dir}/cvd_config_${config}.json"
+
+  if [[ -f "${cvd_config_file}" ]]; then
+    local base_bootconfig
+    base_bootconfig=$(jq -r '.extra_bootconfig_args // ""' "${cvd_config_file}")
+    if [[ -n "${base_bootconfig}" ]]; then
+      extra_args="${base_bootconfig} ${extra_args}"
+    fi
+  else
+    echo "[WARNING] Preset config file not found: ${cvd_config_file}"
+  fi
+
+  log "Starting VM instance using config ${config}..."
+  cvd create --config="${config}" --extra_bootconfig_args="${extra_args}"
+}
+
 log "SDV Telemetry Test Suite"
 
 if [[ -z "$ANDROID_BUILD_TOP" ]]; then
   log "[ERROR] ANDROID_BUILD_TOP is missing. Please, lunch the Android target."
+  exit 1
+fi
+
+if [[ -z "${TARGET_PRODUCT}" ]]; then
+  log "[ERROR] TARGET_PRODUCT is missing. Please, lunch the Android target."
   exit 1
 fi
 
@@ -45,8 +81,6 @@ TEST_TARGETS=('sdv_telemetry_*' 'sdv_mt_telemetry_*')
 log "Building code..."
 # Running `m` is needed to build essential tools like `cvd`.
 m
-# Builds the sdv-cf script we use to create VMs.
-m sdv-cf
 # Build all tests, but do not run them yet. We do this before restarting the VM
 # so that we error earlier and do not need to wait for the VM to restart.
 atest --build "${TEST_TARGETS[@]}"
@@ -60,8 +94,7 @@ log "Resetting VM instances..."
 cvd reset -y
 cvd clear
 
-log "Starting VM instance..."
-sdv-cf create
+start_vm_instance "androidboot.sdv.someip.enable=true"
 
 log "Waiting for VM to come online..."
 adb wait-for-device
