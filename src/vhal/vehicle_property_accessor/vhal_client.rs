@@ -16,7 +16,9 @@
 
 use cxx::UniquePtr;
 
-use crate::cxx_bridge;
+use crate::cxx_bridge::ffi::VhalClientWrapper;
+use crate::cxx_bridge::ffi::VhalPropertyValue;
+use crate::cxx_bridge::ffi::create_vhal_client_wrapper;
 
 /// A trait representing the operations on a VHAL client.
 #[mockall::automock]
@@ -24,25 +26,21 @@ pub trait VhalClient: Send + Sync
 where
     Self: std::marker::Sized,
 {
-    /// Attempts to create a new `VhalClient`.
-    fn try_create() -> Option<Self>;
+    /// Creates a new `VhalClient` by synchronously waiting for the VHAL service.
+    fn create() -> Option<Self>;
 
-    /// Retrieves a VHAL property value synchronously.
+    /// Retrieves a vehicle property value synchronously.
     ///
     /// # Arguments
     ///
     /// * `prop_id` - The integer ID of the vehicle property to get.
     /// * `area_id` - The area ID (e.g. specific seat or zone), or 0 for global.
-    fn get_value_sync(
-        &mut self,
-        prop_id: i32,
-        area_id: i32,
-    ) -> crate::cxx_bridge::ffi::VhalPropertyValue;
+    fn get_value_sync(&mut self, prop_id: i32, area_id: i32) -> VhalPropertyValue;
 }
 
 /// A Rust client for interacting with the VHAL via the cxx bridge.
 pub struct VhalClientImpl {
-    wrapper: UniquePtr<cxx_bridge::ffi::VhalClientWrapper>,
+    wrapper: UniquePtr<VhalClientWrapper>,
 }
 
 // SAFETY: The underlying VHAL client and C++ wrapper are designed to be thread-safe.
@@ -54,18 +52,31 @@ unsafe impl Send for VhalClientImpl {}
 unsafe impl Sync for VhalClientImpl {}
 
 impl VhalClient for VhalClientImpl {
-    /// Returns `Some(VhalClient)` if successful, or `None` if the C++ wrapper
-    /// could not be created (e.g., if the underlying VHAL service is unavailable).
-    fn try_create() -> Option<Self> {
-        let wrapper = cxx_bridge::ffi::create_vhal_client_wrapper();
+    /// Creates a new `VhalClient` by waiting for the VHAL service. Returns `Some(VhalClient)` if
+    /// successful, or `None` if failed to connect to the underlying VHAL service.
+    fn create() -> Option<Self> {
+        let wrapper = create_vhal_client_wrapper();
         if wrapper.is_null() {
             return None;
         }
         Some(Self { wrapper })
     }
 
-    /// Retrieves a VHAL property value synchronously.
-    fn get_value_sync(&mut self, prop_id: i32, area_id: i32) -> cxx_bridge::ffi::VhalPropertyValue {
+    /// Retrieves a vehicle property value synchronously.
+    fn get_value_sync(&mut self, prop_id: i32, area_id: i32) -> VhalPropertyValue {
+        if self.wrapper.is_null() {
+            return VhalPropertyValue {
+                prop_id,
+                area_id,
+                status: -1,
+                timestamp: 0,
+                int32_values: Vec::new(),
+                int64_values: Vec::new(),
+                float_values: Vec::new(),
+                string_value: String::new(),
+                byte_values: Vec::new(),
+            };
+        }
         self.wrapper.pin_mut().getValueSync(prop_id, area_id)
     }
 }
@@ -75,9 +86,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_vhal_client_creation_does_not_crash() {
+    fn test_vhal_client_create_does_not_crash() {
         // Verifies that the FFI bridge and wrapper can be successfully loaded and created
         // (either returning Some(client) or None depending on Binder service availability).
-        let _client = VhalClientImpl::try_create();
+        let _client = VhalClientImpl::create();
+    }
+
+    #[test]
+    fn test_vhal_client_get_value_sync_with_null_wrapper() {
+        let mut client = VhalClientImpl { wrapper: UniquePtr::null() };
+        let value = client.get_value_sync(123, 456);
+        assert_eq!(value.prop_id, 123);
+        assert_eq!(value.area_id, 456);
+        assert_eq!(value.status, -1);
+        assert_eq!(value.timestamp, 0);
+        assert!(value.int32_values.is_empty());
+        assert!(value.int64_values.is_empty());
+        assert!(value.float_values.is_empty());
+        assert!(value.string_value.is_empty());
+        assert!(value.byte_values.is_empty());
     }
 }

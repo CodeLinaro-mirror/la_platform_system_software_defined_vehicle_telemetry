@@ -33,7 +33,7 @@ bool VhalClientWrapper::init() {
         return true;
     }
     // set startThreadPool to false as telemetry service agent manages thread pool
-    mClient = IVhalClient::tryCreate(/*startThreadPool=*/false);
+    mClient = IVhalClient::create(/*startThreadPool=*/false);
     if (mClient == nullptr) {
         LOG(ERROR) << "Failed to connect to VHAL Service via IVhalClient";
         return false;
