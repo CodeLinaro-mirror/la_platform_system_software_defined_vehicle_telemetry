@@ -14,6 +14,7 @@
 
 //! This module contains descriptors for well known protobuf types.
 
+use log::warn;
 use protobuf::descriptor::FileDescriptorProto;
 use protobuf::reflect::{FileDescriptor, MessageDescriptor};
 use protobuf::well_known_types;
@@ -50,8 +51,27 @@ impl TryFrom<Vec<FileDescriptorProto>> for FileDescriptorsAndWkts {
 
     /// Tries to convert the provided `FileDescriptorProto`s into `FileDescriptor`s. The provided
     /// file descriptor protos may depend on any of the `WELL_KNOWN_FILE_DESCRIPTORS`, which are
-    /// automatically added as dependencies.
-    fn try_from(file_descriptor_protos: Vec<FileDescriptorProto>) -> Result<Self, Self::Error> {
+    /// automatically added as dependencies. Well-known types inside of the provided file descriptor
+    /// protos are dropped, and a warning is logged.
+    fn try_from(mut file_descriptor_protos: Vec<FileDescriptorProto>) -> Result<Self, Self::Error> {
+        // Technically, this is an `O(n^2)` [1] loop, but given that there is such a low amount of
+        // well known file descriptors, the overhead of converting them into a `HashSet` seems
+        // unwarranted.
+        //
+        // [1]: `O(len(file_descriptor_protos) * len(WELL_KNOWN_FILE_DESCRIPTORS))`
+        file_descriptor_protos.retain(|fd| {
+            WELL_KNOWN_FILE_DESCRIPTORS
+                .iter()
+                .find(|well_known_fd| well_known_fd.name() == fd.name())
+                .inspect(|well_known_fd| {
+                    warn!(
+                        "The provided file descriptor set contains a file descriptor with the filepath of a well-known type (\"{}\"). The provided file descriptor is ignored and replaced by a version of it that was compiled into the Telemetry Service. Consider dropping this file descriptor from the metrics config to conserve bandwidth and to silence this warning.",
+                        well_known_fd.name()
+                    );
+                })
+                .is_none() // Keep if no well known type was found.
+        });
+
         let file_descriptors = FileDescriptor::new_dynamic_fds(
             file_descriptor_protos,
             // By specifying the well known file descriptors as dependencies, we allow any of the
@@ -150,15 +170,34 @@ mod tests {
         ),
         with_well_known_descriptor: (
             vec![Api::descriptor().file_descriptor().proto().to_owned()],
-            vec![Api::descriptor().file_descriptor().proto().to_owned()],
+            vec![],
         ),
     );
 
     #[googletest::test]
-    fn try_from_with_duplicate_well_known_type_fails() {
+    fn try_from_with_well_known_types_are_filtered_and_succeeds() {
+        let mut file_descriptor_protos =
+            WELL_KNOWN_FILE_DESCRIPTORS.iter().map(|fd| fd.proto().to_owned()).collect::<Vec<_>>();
+        file_descriptor_protos.push(TestMessage::descriptor().file_descriptor().proto().to_owned());
+
+        let result = FileDescriptorsAndWkts::try_from(file_descriptor_protos);
+
+        expect_that!(
+            result,
+            ok(pat!(&FileDescriptorsAndWkts {
+                file_descriptors: ref pointwise!(
+                    |want| pat!(&FileDescriptor { proto(): eq(want) }),
+                    &[TestMessage::descriptor().file_descriptor().proto().to_owned()]
+                )
+            }))
+        );
+    }
+
+    #[googletest::test]
+    fn try_from_with_duplicate_custom_types_fails() {
         let result = FileDescriptorsAndWkts::try_from(vec![
             TestMessage::descriptor().file_descriptor().proto().to_owned(),
-            Empty::descriptor().file_descriptor().proto().to_owned(),
+            TestMessage::descriptor().file_descriptor().proto().to_owned(),
         ]);
 
         expect_that!(
@@ -167,7 +206,7 @@ mod tests {
             // representation here.
             err(result_of_ref!(
                 |err| format!("{err:?}"),
-                contains_substring("NonUniqueDependencies")
+                contains_substring("NonUniqueFileDescriptor")
             ))
         );
     }
