@@ -135,9 +135,10 @@ impl MetadataCache {
     ) -> anyhow::Result<MetadataMutexGuard> {
         self.cache
             .get_or_try_init(service_name.clone(), || async move {
-                // Step 1: Create a stream of metadata generations for the given service name.
-                let metadata_generations_stream =
-                    self.create_metadata_generations_stream(ctx, service_name.clone()).await?;
+                // Step 1: Create the unit change stream. It must be created before service
+                // discovery to avoid race conditions.
+                let unit_change_stream =
+                    Self::create_unit_change_stream(ctx, service_name.clone()).await?;
 
                 // Step 2: Try to fetch the initial metadata generation from service discovery. This
                 // will be the first value sent on the metadata generation stream.
@@ -154,54 +155,66 @@ impl MetadataCache {
                 )
                 .await
                 .transpose()?;
-
-                // Step 3: Ensure we ignore the first metadata generation received from
-                // `metadata_generations_stream` if it is equal to the one queried via
-                // service discovery in step 2.
-                //
-                // If the publisher is already available, creating the stream in step 1
-                // immediately yields a `CurrentMetadataGenerations(vec![metadata_generation])` due
-                // to service discovery sending us a `Registered` event for the service. Step 2 then
-                // fetches that same metadata generation via service discovery. Since step 4
-                // initializes the `watch::channel` with the generation from step 2, this step
-                // deduplicates the stream's first item to avoid processing it twice.
-                let mut maybe_initial_metadata_generation_clone =
-                    maybe_initial_metadata_generation.clone();
-                let metadata_generations_stream =
-                    metadata_generations_stream.filter_map(move |metadata_generations| {
-                        let Some(initial_metadata_generation) =
-                            maybe_initial_metadata_generation_clone.take()
-                        else {
-                            return future::ready(Some(metadata_generations));
-                        };
-                        // If we reach this point, then:
-                        // 1. `initial_metadata_generation` was discovered through service
-                        //    discovery.
-                        // 2. We are in the very first iteration of the stream (because
-                        //    `Option::take` above guarantees that `initial_metadata_generation` is
-                        //    `None` after the first iteration).
-
-                        // If the stream contains exactly one metadata generation (it cannot contain
-                        // more than 1 because this is the first iteration)...
-                        let Some(metadata_generation) = metadata_generations.get() else {
-                            return future::ready(Some(metadata_generations));
-                        };
-                        // ...and the metadata generation in the stream is equal to the initial
-                        // metadata generation...
-                        if metadata_generation.eq_ignoring_id(&initial_metadata_generation) {
-                            // ... then drop the stream's item without notifying subscribers.
-                            return future::ready(None);
-                        }
-                        future::ready(Some(metadata_generations))
+                let mut maybe_initial_service_type_and_unit_identifier =
+                    maybe_initial_metadata_generation.as_ref().map(|metadata_generation| {
+                        (
+                            metadata_generation.service_type,
+                            metadata_generation.unit_identifier.clone(),
+                        )
                     });
 
-                // Step 4: Initialize the watch channel with the initial metadata generation.
+                // Step 3: Ensure we ignore the first unit change event received from
+                // `unit_change_stream` if its unit identifier and service type are equal to the
+                // ones of the metadata generation created in step 2.
+                //
+                // If the service is already available, creating the stream in step 1 immediately
+                // yields `ServiceUnitChangeEvent::Registered`. Step 2 then creates a metadata
+                // generation based on the same unit identifier and service type. Since step 5
+                // initializes the `watch::channel` with the generation from step 2, this step
+                // deduplicates the stream's first item to avoid processing it twice and to avoid
+                // duplicate VSIDL provider metadata fetching.
+                let unit_change_stream = unit_change_stream.skip_while(move |event| {
+                    let Some((initial_service_type, initial_unit_identifier)) =
+                        maybe_initial_service_type_and_unit_identifier.take()
+                    else {
+                        return future::ready(false);
+                    };
+                    // If we reach this point, then:
+                    // 1. `initial_service_type` and `initial_unit_identifier` were discovered
+                    //    through service discovery.
+                    // 2. We are in the very first iteration of the stream (because `Option::take`
+                    //    above guarantees that `maybe_initial_service_type_and_unit_identifier` is
+                    //    `None` after the first iteration).
+
+                    let (ServiceUnitChangeEvent::Registered(ref service_unit_definition)
+                    | ServiceUnitChangeEvent::Changed(ref service_unit_definition)) = event
+                    else {
+                        return future::ready(false);
+                    };
+
+                    // Skip unit change event if it matches the initial data.
+                    future::ready(
+                        MetadataServiceType::new(&service_unit_definition.get_unit_metadata())
+                            == initial_service_type
+                            && service_unit_definition.get_unit_identifier()
+                                == initial_unit_identifier,
+                    )
+                });
+
+                // Step 4: Create a stream of metadata generations for the given service name.
+                let metadata_generations_stream = self.create_metadata_generations_stream(
+                    service_name.clone(),
+                    unit_change_stream,
+                    maybe_initial_metadata_generation.clone(),
+                );
+
+                // Step 5: Initialize the watch channel with the initial metadata generation.
                 let (tx, _) = watch::channel(CurrentMetadataGenerations::new(
                     maybe_initial_metadata_generation
                         .map_or_else(Vec::new, |metadata_generation| vec![metadata_generation]),
                 ));
 
-                // Step 5: Spawn a background task to monitor the unit change stream and update the
+                // Step 6: Spawn a background task to monitor the unit change stream and update the
                 // cached metadata generations.
                 let cancellation_token = CancellationToken::new();
                 let unit_change_stream_drop_guard = cancellation_token.clone().drop_guard();
@@ -277,16 +290,16 @@ impl MetadataCache {
         ))
     }
 
-    async fn create_metadata_generations_stream(
+    fn create_metadata_generations_stream(
         &self,
-        ctx: ContextRef,
         service_name: ServiceName,
-    ) -> anyhow::Result<impl Stream<Item = CurrentMetadataGenerations> + use<>> {
+        unit_change_stream: impl Stream<Item = ServiceUnitChangeEvent> + Send + 'static,
+        maybe_initial_metadata_generation: Option<MetadataGeneration>,
+    ) -> impl Stream<Item = CurrentMetadataGenerations> {
         let vsidl_provider_clone = self.vsidl_provider.clone();
         let service_name_clone = service_name.clone();
 
-        let unit_change_stream = Self::create_unit_change_stream(ctx, service_name.clone()).await?;
-        let metadata_generation_stream = unit_change_stream
+        unit_change_stream
             .inspect(move |event| Self::trace_service_discovery_event("passed-through", &service_name, event))
             .filter_map(move |event| {
                 let service_name_clone = service_name_clone.clone();
@@ -319,7 +332,12 @@ impl MetadataCache {
                     }
                 }
             })
-            .scan(CurrentMetadataGenerations::new(vec![]), move |metadata_generations, event| {
+            .scan(
+                CurrentMetadataGenerations::new(
+                    maybe_initial_metadata_generation
+                        .map_or_else(Vec::new, |metadata_generation| vec![metadata_generation]),
+                ),
+                move |metadata_generations, event| {
                 // Update the metadata generations based on the event.
                 let was_updated = metadata_generations.handle(event);
 
@@ -331,8 +349,7 @@ impl MetadataCache {
                 future::ready(Some(if was_updated { Some(metadata_generations.clone()) } else { None }))
             })
             // Ignore `None`s produced above when the metadata generations didn't change.
-            .filter_map(future::ready);
-        Ok(metadata_generation_stream)
+            .filter_map(future::ready)
     }
 
     async fn create_unit_change_stream(
@@ -439,13 +456,18 @@ mod tests {
     use protobuf::well_known_types::wrappers::Int32Value;
     use sdv_comms::dt;
     use sdv_comms::id::UnitIdentifier;
+    use sdv_config_provider::vsidl_provider_api::MockVsidlConfigProvider;
+    use sdv_config_provider::vsidl_provider_api::PublicationDescriptor;
+    use sdv_config_provider::vsidl_provider_api::SizeMetadata;
     use sdv_proto_reflection_rs::message_metadata::MessageMetadata;
     use std::pin::pin;
+    use tokio::time::Duration;
+    use tokio::time::sleep;
 
     use crate::test_utils;
 
     fn empty_vsidl_provider() -> VsidlProviderFuture {
-        futures::future::ready(None).boxed().shared()
+        future::ready(None).boxed().shared()
     }
 
     async fn register_test_topic(ctx: ContextRef, service_name: &str) -> dt::Publisher {
@@ -812,5 +834,61 @@ mod tests {
         drop(publisher2);
         // 0 publishers -> None
         expect_that!(pin!(stream.by_ref()).next().await.unwrap(), none());
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    #[googletest::test]
+    async fn get_or_fetch_current_queries_vsidl_provider_exactly_once() {
+        binder::ProcessState::start_thread_pool();
+
+        let ctx = test_utils::make_context().await;
+        let service_name_string = test_utils::make_unique_service_name();
+        let service_name = ServiceName::parse(&service_name_string).unwrap();
+
+        let mut vsidl_provider = MockVsidlConfigProvider::new();
+        let expected_descriptor = Int32Value::descriptor();
+        let publication_descriptor = PublicationDescriptor {
+            message_descriptor: expected_descriptor.clone(),
+            size_metadata: SizeMetadata::default(),
+        };
+
+        vsidl_provider
+            .expect_get_publication_descriptor()
+            .times(1)
+            .returning(move |_, _| Ok(publication_descriptor.clone()));
+
+        let vsidl_provider = future::ready(Some(
+            Arc::new(vsidl_provider) as Arc<dyn VsidlConfigProvider + Send + Sync>
+        ))
+        .boxed()
+        .shared();
+
+        let cache = MetadataCache::new(vsidl_provider);
+        expect_that!(cache.has_generation(&service_name).await, is_false());
+
+        let _publisher =
+            test_utils::register_topic_without_metadata(ctx, &service_name_string).await.unwrap();
+
+        let mutex_guard = cache.get_or_fetch_current(ctx, service_name.clone()).await.unwrap();
+        let mut stream = mutex_guard.subscribe();
+        drop(mutex_guard);
+
+        let generation =
+            pin!(stream.by_ref().filter_map(|maybe_generation| async move { maybe_generation }))
+                .next()
+                .await
+                .unwrap();
+
+        expect_that!(
+            generation.metadata.message_descriptor.full_name(),
+            eq(Int32Value::descriptor().full_name())
+        );
+        expect_that!(generation.service_type, eq(MetadataServiceType::Dt));
+        expect_that!(cache.has_generation(&service_name).await, is_true());
+
+        // Sleep to allow any duplicate events to be processed and skipped.
+        // If they were not skipped, the mock would be called again and fail the `times(1)` expectation.
+        sleep(Duration::from_millis(500)).await;
     }
 }
