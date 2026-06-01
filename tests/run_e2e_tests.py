@@ -337,12 +337,14 @@ def run_test_with_catbox(
     adb_serials: List[str],
     catbox_binary: Path,
     catbox_dir: Path,
+    is_ivi: bool,
 ) -> Tuple[bool, Optional[Path], str]:
     """Runs a test using catbox."""
 
     serials = adb_serials[:device_count]
     test_env = os.environ.copy()
-    test_env["NOTIFY_AS_NATIVE"] = ",".join(serials)
+    if not is_ivi:
+        test_env["NOTIFY_AS_NATIVE"] = ",".join(serials)
 
     catbox_args: List[str] = []
     for i, serial in enumerate(serials):
@@ -393,10 +395,12 @@ def run_test_with_atest(
     atest_test_name: str,
     device_count: int,
     adb_serials: List[str],
+    is_ivi: bool,
 ) -> Tuple[bool, Optional[Path]]:
     serials = adb_serials[:device_count]
     test_env = os.environ.copy()
-    test_env["NOTIFY_AS_NATIVE"] = ",".join(serials)
+    if not is_ivi:
+        test_env["NOTIFY_AS_NATIVE"] = ",".join(serials)
 
     returncode, test_log_dir = stream_and_parse_command(
         command=["atest", atest_test_name],
@@ -439,6 +443,7 @@ def run_test_batch(
                         adb_serials=adb_serials,
                         catbox_binary=catbox_binary,
                         catbox_dir=catbox_dir,
+                        is_ivi=is_ivi,
                     )
                 )
             elif test_runner == TestRunner.ATEST:
@@ -449,6 +454,7 @@ def run_test_batch(
                     atest_test_name=atest_test_name,
                     device_count=device_count,
                     adb_serials=adb_serials,
+                    is_ivi=is_ivi,
                 )
         except subprocess.CalledProcessError:
             success = False
