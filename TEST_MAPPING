@@ -123,6 +123,9 @@
       "name": "sdv_ivi_telemetry_unit_sdk_configurable_publisher_registry_java_test"
     },
     {
+      "name": "sdv_ivi_telemetry_unit_stats_publisher_test"
+    },
+    {
       "name": "sdv_ivi_telemetry_unit_vehicle_property_accessor_test"
     },
     {
