@@ -1,12 +1,24 @@
-// Copyright 2024 Google LLC
-
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+use futures::future::BoxFuture;
 use protobuf::reflect::MessageDescriptor;
 use sdv_telemetry_proto_rust::expression::{
+    FunctionLeafNode as FunctionLeafNodeProto, Node as NodeProto,
     function_leaf_node::Function_type as FunctionLeafNodeTypeProto,
     get_current_timestamp_function::TimeSource as TimeSourceProto,
-    node::Node_type as NodeTypeProto, FunctionLeafNode as FunctionLeafNodeProto, Node as NodeProto,
+    node::Node_type as NodeTypeProto,
 };
-use sdv_telemetry_utils::operation_result::OperationResult;
 use std::marker::{Send, Sync};
 use std::sync::Arc;
 
@@ -44,7 +56,7 @@ pub trait NodeFactory: Send + Sync {
     fn validate(
         &self,
         proto_nodes: &[NodeProto],
-        context: &NodeFactoryContext, // Copyright 2024 Google LLC
+        context: &NodeFactoryContext,
     ) -> Result<Vec<Option<NodeValueType>>, NodeError>;
 }
 
@@ -66,7 +78,7 @@ pub trait MessageProvider: Send + Sync {
     fn get_message(
         &self,
         publisher_name: &str,
-    ) -> OperationResult<'static, Option<Arc<dyn DynamicMessage>>, MessageProviderError>;
+    ) -> BoxFuture<'static, Result<Option<Arc<dyn DynamicMessage>>, MessageProviderError>>;
 }
 
 /// Provides descriptors for published message types.
@@ -185,7 +197,7 @@ impl NodeFactoryImpl {
                             .map_err(|err| NodeError { index, err })?;
                         Self::maybe_create_node(nodes, index, || {
                             Ok(Arc::new(Node::FieldLeaf {
-                                publisher_name: field_leaf.publisher_name.clone(),
+                                publisher_name: field_leaf.source_name.clone(),
                                 fields: field_leaf.field_names.clone(),
                                 message_provider: Arc::clone(
                                     context.message_provider.as_ref().unwrap(),
@@ -264,10 +276,10 @@ impl NodeFactoryImpl {
                         return Err(NodeError {
                             index,
                             err: NodeEvaluationError::NodeTypeNotSupported,
-                        })
+                        });
                     }
                     None => {
-                        return Err(NodeError { index, err: NodeEvaluationError::NodeTypeNotSet })
+                        return Err(NodeError { index, err: NodeEvaluationError::NodeTypeNotSet });
                     }
                 };
 
@@ -300,7 +312,7 @@ impl NodeFactoryImpl {
                             error: FunctionLeafNodeArgumentError::GetCurrentTimestampError(
                                 FunctionLeafNodeGetCurrentTimestampArgumentError::TimeSourceNotSet,
                             ),
-                        })
+                        });
                     }
                     TimeSourceProto::REALTIME_CLOCK => TimeSource::RealtimeClock,
                     TimeSourceProto::MONOTONIC_TIME_SINCE_BOOT => {
@@ -441,6 +453,7 @@ mod tests {
     use super::*;
 
     use googletest::assert_that;
+    use googletest::matchers::anything;
     use googletest::matchers::{elements_are, eq, ok, some};
     use protobuf::{EnumOrUnknown, MessageFull};
     use sdv_telemetry_proto_rust::expression::combination_node::{
@@ -451,6 +464,7 @@ mod tests {
         CombinationNode, ConstantLeafNode, FieldLeafNode, Node as NodeProto,
     };
     use sdv_telemetry_test_proto::test_message::TestMessage;
+    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::parameterized_test;
 
     use crate::mock::*;
@@ -486,13 +500,13 @@ mod tests {
         let left_field_node = left_node.mut_field_leaf_node();
 
         if is_left_known { KNOWN_PUBLISHER_NAME } else { UNKNOWN_PUBLISHER_NAME }
-            .clone_into(&mut left_field_node.publisher_name);
+            .clone_into(&mut left_field_node.source_name);
         left_field_node.field_names = vec![left_field_name.to_owned()];
 
         let mut right_node = NodeProto::new();
         let right_field_node = right_node.mut_field_leaf_node();
         if is_right_known { KNOWN_PUBLISHER_NAME } else { UNKNOWN_PUBLISHER_NAME }
-            .clone_into(&mut right_field_node.publisher_name);
+            .clone_into(&mut right_field_node.source_name);
         right_field_node.field_names = vec![right_field_name.to_owned()];
 
         let mut node = NodeProto::new();
@@ -512,13 +526,13 @@ mod tests {
         let mut node_2 = NodeProto::new();
 
         let mut message_list_field_leaf = FieldLeafNode::new();
-        KNOWN_PUBLISHER_NAME.clone_into(&mut message_list_field_leaf.publisher_name);
+        KNOWN_PUBLISHER_NAME.clone_into(&mut message_list_field_leaf.source_name);
         message_list_field_leaf.field_names =
             message_list_field_names.iter().map(|s| s.to_string()).collect();
         node_0.set_field_leaf_node(message_list_field_leaf);
 
         let mut message_field_leaf = FieldLeafNode::new();
-        KNOWN_PUBLISHER_NAME.clone_into(&mut message_field_leaf.publisher_name);
+        KNOWN_PUBLISHER_NAME.clone_into(&mut message_field_leaf.source_name);
         message_field_leaf.field_names = vec![MESSAGE_FIELD_NAME.to_owned()];
         node_1.set_field_leaf_node(message_field_leaf);
 
@@ -616,12 +630,9 @@ mod tests {
         let err = node_factory.create_nodes(&all_proto_nodes, &context).unwrap_err();
 
         // assert
-        assert!(
-            matches!(
-                &err,
-                NodeError { err: NodeEvaluationError::UnaryOperatorIncorrectChildren, .. }
-            ),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            NodeError { err: NodeEvaluationError::UnaryOperatorIncorrectChildren, .. }
         );
     }
 
@@ -679,12 +690,9 @@ mod tests {
         let err = node_factory.create_nodes(&all_proto_nodes, &context).unwrap_err();
 
         // assert error because binary operator needs 2 children
-        assert!(
-            matches!(
-                &err,
-                NodeError { index: 1, err: NodeEvaluationError::BinaryOperatorIncorrectChildren }
-            ),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            NodeError { index: 1, err: NodeEvaluationError::BinaryOperatorIncorrectChildren }
         );
     }
 
@@ -706,12 +714,9 @@ mod tests {
         let err = node_factory.create_nodes(&all_proto_nodes, &context).unwrap_err();
 
         // assert
-        assert!(
-            matches!(
-                &err,
-                NodeError { index: 10, err: NodeEvaluationError::IndexOutOfBound { .. } }
-            ),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            NodeError { index: 10, err: NodeEvaluationError::IndexOutOfBound { .. } }
         );
     }
 
@@ -734,15 +739,13 @@ mod tests {
         let err = node_factory.create_nodes(&all_proto_nodes, &context).unwrap_err();
 
         // assert
-        assert!(
-            matches!(
-                &err,
-                NodeError {
-                    err: NodeEvaluationError::CyclicDependency { cycle },
-                    ..
-                }
-                if cycle == &vec![1, 0, 1]),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            NodeError {
+                err: NodeEvaluationError::CyclicDependency { cycle },
+                ..
+            }
+            if cycle == &vec![1, 0, 1]
         );
     }
 
@@ -756,10 +759,7 @@ mod tests {
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
 
         // assert
-        assert!(
-            matches!(&err, NodeError { index: 0, err: NodeEvaluationError::NodeTypeNotSet }),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, NodeError { index: 0, err: NodeEvaluationError::NodeTypeNotSet });
     }
 
     #[test]
@@ -774,10 +774,7 @@ mod tests {
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
 
         // assert
-        assert!(
-            matches!(&err, NodeError { err: NodeEvaluationError::ConstantValueNotSet, .. }),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, NodeError { err: NodeEvaluationError::ConstantValueNotSet, .. });
     }
 
     #[test]
@@ -792,10 +789,7 @@ mod tests {
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
 
         // assert
-        assert!(
-            matches!(&err, NodeError { err: NodeEvaluationError::OperatorNotSet, .. }),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, NodeError { err: NodeEvaluationError::OperatorNotSet, .. });
     }
 
     #[test]
@@ -823,16 +817,15 @@ mod tests {
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
 
-        assert!(
-            matches!(
-                &err, NodeError {
-                    err: NodeEvaluationError::DeprecatedOperator {
-                        op: OperatorProto::RelationalOperator(r_op)
-                    },
-                    index: 0,
-                }
-                if r_op.enum_value().unwrap() == RelationalOperator::ALL_EQ),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            NodeError {
+                err: NodeEvaluationError::DeprecatedOperator {
+                    op: OperatorProto::RelationalOperator(r_op)
+                },
+                index: 0,
+            }
+            if r_op.enum_value().unwrap() == RelationalOperator::ALL_EQ
         );
     }
 
@@ -840,7 +833,7 @@ mod tests {
     fn validate_node_has_string_field_success() {
         let mut node_0 = NodeProto::new();
         let mut leaf = FieldLeafNode::new();
-        leaf.publisher_name = KNOWN_PUBLISHER_NAME.to_string();
+        leaf.source_name = KNOWN_PUBLISHER_NAME.to_string();
         leaf.field_names = vec!["string_field".to_string()];
         node_0.set_field_leaf_node(leaf);
         let all_proto_nodes = vec![node_0];
@@ -851,7 +844,7 @@ mod tests {
         let nodes = node_factory.validate(&all_proto_nodes, &context);
 
         // assert
-        assert!(nodes.is_ok());
+        assert_that!(nodes, ok(anything()));
     }
 
     #[test]
@@ -870,14 +863,10 @@ mod tests {
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
 
         // assert
-        assert!(
-            matches!(
-                &err,
-                NodeError {
-                    err: NodeEvaluationError::CyclicDependency{cycle}, ..
-                }
-                if cycle == &vec![0, 0]),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            NodeError { err: NodeEvaluationError::CyclicDependency{cycle}, .. }
+            if cycle == &vec![0, 0]
         );
     }
 
@@ -900,14 +889,10 @@ mod tests {
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
 
         // assert
-        assert!(
-            matches!(
-                &err,
-                NodeError {
-                    err: NodeEvaluationError::CyclicDependency{cycle}, ..
-                }
-                if cycle == &vec![1, 0, 1]),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            NodeError { err: NodeEvaluationError::CyclicDependency{cycle}, .. }
+            if cycle == &vec![1, 0, 1]
         );
     }
 
@@ -927,12 +912,9 @@ mod tests {
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
 
         // assert
-        assert!(
-            matches!(
-                &err,
-                NodeError { index: 42, err: NodeEvaluationError::IndexOutOfBound { .. } }
-            ),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            NodeError { index: 42, err: NodeEvaluationError::IndexOutOfBound { .. } }
         );
     }
 
@@ -948,10 +930,7 @@ mod tests {
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
 
         // assert
-        assert!(
-            matches!(&err, NodeError { err: NodeEvaluationError::OperatorNotSet, .. }),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, NodeError { err: NodeEvaluationError::OperatorNotSet, .. });
     }
 
     #[test]
@@ -969,10 +948,7 @@ mod tests {
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
 
         // assert
-        assert!(
-            matches!(&err, NodeError { index: 0, err: NodeEvaluationError::LeftChildNotSet }),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, NodeError { index: 0, err: NodeEvaluationError::LeftChildNotSet });
     }
 
     #[test]
@@ -996,12 +972,9 @@ mod tests {
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
 
         // assert
-        assert!(
-            matches!(
-                &err,
-                NodeError { index: 1, err: NodeEvaluationError::BinaryOperatorIncorrectChildren }
-            ),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            NodeError { index: 1, err: NodeEvaluationError::BinaryOperatorIncorrectChildren }
         );
     }
 
@@ -1016,12 +989,9 @@ mod tests {
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
 
         // assert
-        assert!(
-            matches!(
-                &err,
-                NodeError { err: NodeEvaluationError::UnaryOperatorIncorrectChildren, .. }
-            ),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            NodeError { err: NodeEvaluationError::UnaryOperatorIncorrectChildren, .. }
         );
     }
 
@@ -1052,7 +1022,7 @@ mod tests {
         let nodes = node_factory.validate(&all_proto_nodes, &context);
 
         // assert
-        assert!(nodes.is_ok());
+        assert_that!(nodes, ok(anything()));
     }
 
     #[test]
@@ -1082,7 +1052,7 @@ mod tests {
         let nodes = node_factory.validate(&all_proto_nodes, &context);
 
         // assert
-        assert!(nodes.is_ok());
+        assert_that!(nodes, ok(anything()));
     }
 
     #[test]
@@ -1107,15 +1077,12 @@ mod tests {
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
 
-        assert!(
-            matches!(
-                &err,
-                NodeError {
-                    index: 1,
-                    err: NodeEvaluationError::ArithmeticOperatorIncompatibleOperands
-                }
-            ),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            NodeError {
+                index: 1,
+                err: NodeEvaluationError::ArithmeticOperatorIncompatibleOperands
+            }
         );
     }
 
@@ -1128,12 +1095,9 @@ mod tests {
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
 
-        assert!(
-            matches!(
-                &err,
-                NodeError { err: NodeEvaluationError::ContainsOperatorIncompatibleOperands, .. }
-            ),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            NodeError { err: NodeEvaluationError::ContainsOperatorIncompatibleOperands, .. }
         );
     }
 
@@ -1146,12 +1110,9 @@ mod tests {
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
 
-        assert!(
-            matches!(
-                &err,
-                NodeError { err: NodeEvaluationError::ContainsOperatorIncompatibleOperands, .. }
-            ),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            NodeError { err: NodeEvaluationError::ContainsOperatorIncompatibleOperands, .. }
         );
     }
 
@@ -1187,15 +1148,9 @@ mod tests {
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
 
-        assert!(
-            matches!(
-                &err,
-                NodeError {
-                    index: 1,
-                    err: NodeEvaluationError::LogicalOperatorIncompatibleOperands
-                }
-            ),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            NodeError { index: 1, err: NodeEvaluationError::LogicalOperatorIncompatibleOperands }
         );
     }
 
@@ -1220,15 +1175,9 @@ mod tests {
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
 
-        assert!(
-            matches!(
-                &err,
-                NodeError {
-                    index: 1,
-                    err: NodeEvaluationError::RoundingOperatorIncompatibleOperands
-                }
-            ),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            NodeError { index: 1, err: NodeEvaluationError::RoundingOperatorIncompatibleOperands }
         );
     }
 
@@ -1254,12 +1203,9 @@ mod tests {
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
 
-        assert!(
-            matches!(
-                &err,
-                NodeError { index: 1, err: NodeEvaluationError::UnaryOperatorIncorrectChildren }
-            ),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            NodeError { index: 1, err: NodeEvaluationError::UnaryOperatorIncorrectChildren }
         );
     }
 
@@ -1290,7 +1236,7 @@ mod tests {
         let nodes = node_factory.validate(&all_proto_nodes, &context);
 
         // assert
-        assert!(nodes.is_ok());
+        assert_that!(nodes, ok(anything()));
     }
 
     #[test]
@@ -1300,7 +1246,7 @@ mod tests {
 
         let mut node = NodeProto::new();
         let field_leaf = node.mut_field_leaf_node();
-        UNKNOWN_PUBLISHER_NAME.clone_into(&mut field_leaf.publisher_name);
+        UNKNOWN_PUBLISHER_NAME.clone_into(&mut field_leaf.source_name);
         field_leaf.field_names = vec![INT_FIELD_NAME.to_owned()];
 
         // action
@@ -1324,7 +1270,7 @@ mod tests {
 
         let mut node = NodeProto::new();
         let mut field_leaf = FieldLeafNode::new();
-        KNOWN_PUBLISHER_NAME.clone_into(&mut field_leaf.publisher_name);
+        KNOWN_PUBLISHER_NAME.clone_into(&mut field_leaf.source_name);
         field_leaf.field_names = vec![INT_FIELD_NAME.to_owned()];
         node.set_field_leaf_node(field_leaf);
         let all_proto_nodes = vec![node];
@@ -1332,12 +1278,9 @@ mod tests {
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
 
-        assert!(
-            matches!(
-                &err,
-                NodeError { index: 0, err: NodeEvaluationError::DescriptorProviderError { .. } }
-            ),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            NodeError { index: 0, err: NodeEvaluationError::DescriptorProviderError { .. } }
         );
     }
 
@@ -1422,7 +1365,7 @@ mod tests {
 
         let mut left_node = NodeProto::new();
         let left_field_node = left_node.mut_field_leaf_node();
-        UNKNOWN_PUBLISHER_NAME.clone_into(&mut left_field_node.publisher_name);
+        UNKNOWN_PUBLISHER_NAME.clone_into(&mut left_field_node.source_name);
         left_field_node.field_names = vec![BOOL_FIELD_NAME.to_owned()];
 
         let mut node = NodeProto::new();
@@ -1496,7 +1439,7 @@ mod tests {
 
         let mut left_node = NodeProto::new();
         let left_field_node = left_node.mut_field_leaf_node();
-        UNKNOWN_PUBLISHER_NAME.clone_into(&mut left_field_node.publisher_name);
+        UNKNOWN_PUBLISHER_NAME.clone_into(&mut left_field_node.source_name);
         left_field_node.field_names = vec![INT_FIELD_NAME.to_owned()];
 
         let mut node = NodeProto::new();
@@ -1521,19 +1464,16 @@ mod tests {
 
         let result = node_factory.validate(&[node], &context);
 
-        assert!(
-            matches!(
-                result,
-                Err(NodeError {
-                    index: 0,
-                    err: NodeEvaluationError::FunctionLeafNodeArgumentError {
-                        error: FunctionLeafNodeArgumentError::GetCurrentTimestampError(
-                            FunctionLeafNodeGetCurrentTimestampArgumentError::TimeSourceNotSet,
-                        ),
-                    }
-                })
-            ),
-            "Unexpected result: {result:?}"
+        assert_matches!(
+            result,
+            Err(NodeError {
+                index: 0,
+                err: NodeEvaluationError::FunctionLeafNodeArgumentError {
+                    error: FunctionLeafNodeArgumentError::GetCurrentTimestampError(
+                        FunctionLeafNodeGetCurrentTimestampArgumentError::TimeSourceNotSet,
+                    ),
+                }
+            })
         );
     }
 
@@ -1548,19 +1488,16 @@ mod tests {
 
         let result = node_factory.validate(&[node], &context);
 
-        assert!(
-            matches!(
-                result,
-                Err(NodeError {
-                    index: 0,
-                    err: NodeEvaluationError::FunctionLeafNodeArgumentError {
-                        error: FunctionLeafNodeArgumentError::GetCurrentTimestampError(
-                            FunctionLeafNodeGetCurrentTimestampArgumentError::TimeSourceNotSupported,
-                        ),
-                    }
-                })
-            ),
-            "Unexpected result: {result:?}"
+        assert_matches!(
+            result,
+            Err(NodeError {
+                index: 0,
+                err: NodeEvaluationError::FunctionLeafNodeArgumentError {
+                    error: FunctionLeafNodeArgumentError::GetCurrentTimestampError(
+                        FunctionLeafNodeGetCurrentTimestampArgumentError::TimeSourceNotSupported,
+                    ),
+                }
+            })
         );
     }
 

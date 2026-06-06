@@ -1,27 +1,49 @@
-// Copyright 2023 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
-use anyhow::{anyhow, Context};
-use protobuf::{well_known_types::duration::Duration as DurationProto, Message};
-use sdv_telemetry_expr::{node::Node, node_value_type::NodeValueType};
+use anyhow::{Context, anyhow};
+use protobuf::{Message, well_known_types::duration::Duration as DurationProto};
+use sdv_telemetry_expr::{
+    node::Node, node_error::NodeEvaluationError, node_value_type::NodeValueType,
+    node_value_type::OperatorProtoExtension,
+};
+use sdv_telemetry_proto_rust::expression::{
+    combination_node::Operator as OperatorProto, combination_node::RelationalOperator,
+};
 use sdv_telemetry_proto_rust::metrics_configuration::{
+    ConditionalTrigger as ConditionalTriggerProto, PeriodicTrigger as PeriodicTriggerProto,
+    Source as PublisherProto, Trigger as TriggerProto,
+    conditional_trigger::Condition_type as ConditionTypeProto,
     conditional_trigger::ConditionTypeAllChanges, conditional_trigger::ConditionTypeFallingEdge,
     conditional_trigger::ConditionTypeRisingEdge,
-    conditional_trigger::Condition_type as ConditionTypeProto,
     conditional_trigger::EdgeOptions as EdgeOptionsProto,
-    publisher::Publisher_type as PublisherTypeProto,
-    service_publisher::ConnectionType as ConnectionTypeProto,
-    trigger::Trigger_type as TriggerTypeProto, ConditionalTrigger as ConditionalTriggerProto,
-    PeriodicTrigger as PeriodicTriggerProto, Publisher as PublisherProto, Trigger as TriggerProto,
+    data_source::ConnectionType as ConnectionTypeProto, source::Source_type as SourceTypeProto,
+    trigger::Trigger_type as TriggerTypeProto,
 };
 use sdv_telemetry_utils::duration_utils::try_into_duration;
+use std::num::NonZero;
 use std::{collections::HashMap, fmt::Debug, sync::Arc, time::Duration};
 
-use super::trigger::conditional::{ConditionType, ConditionalTrigger, EdgeOptions};
+use super::trigger::conditional::{
+    ConditionType, ConditionalTrigger, EdgeOptions, FirstValuePolicy,
+};
 use super::trigger::data::DataTrigger;
 use super::trigger::periodic::PeriodicTrigger;
 use crate::metrics_config_orchestrator::{
-    node_evaluation_context_factory::NodeEvaluationContextFactory, Publisher, Trigger,
+    Publisher, Trigger, node_evaluation_context_factory::NodeEvaluationContextFactory,
 };
+use crate::metrics_config_uuid::MetricsConfigUuid;
 use crate::status_reporter::StatusReporter;
 
 #[cfg_attr(test, sdv_telemetry_utils::with_super_trait(downcast_rs::Downcast))]
@@ -29,7 +51,7 @@ pub(crate) trait TriggerFactory: Send + Sync {
     /// Returns a new trigger encapsulated object based on the protobuf message.
     fn create(
         &self,
-        metrics_config_uuid: String,
+        metrics_config_uuid: MetricsConfigUuid,
         trigger_proto: &TriggerProto,
         context: &TriggerFactoryCreateContext,
     ) -> Result<Arc<dyn Trigger>, TriggerFactoryError>;
@@ -73,8 +95,10 @@ pub(crate) enum TriggerFactoryError {
     NoParentTriggers,
     #[error("Periodic trigger interval ({interval}) is invalid: {error:#}")]
     PeriodicTriggerInvalidDuration { interval: DurationProto, error: anyhow::Error },
-    #[error("Publisher {publisher_name} has getter connection type and cannot be listened to")]
-    UnableToListenToGetterPublisher { publisher_name: String },
+    #[error("Periodic trigger count must be positive")]
+    PeriodicTriggerInvalidCount,
+    #[error("Source {source_name} has ON_DEMAND connection type and cannot be listened to")]
+    UnableToListenToSourceOnDemand { source_name: String },
     #[error("Unknown condition type {condition_type:?}")]
     UnknownConditionTypeProto { condition_type: ConditionTypeProto },
     #[error("Unknown trigger type")]
@@ -85,6 +109,12 @@ pub(crate) enum TriggerFactoryError {
     UnspecifiedTriggerType,
     #[error("Edge options ({edge_options}) are invalid: {error:#}")]
     InvalidEdgeOptions { edge_options: EdgeOptionsProto, error: anyhow::Error },
+    #[error("Condition type is invalid: {error:#}")]
+    InvalidConditionTypeProto { error: anyhow::Error },
+    #[error(
+        "initialize_node_index has type which is not compatible with type of selector_node_index: {error:#}"
+    )]
+    IncompatibleNodeTypes { error: NodeEvaluationError },
 }
 
 pub(crate) struct TriggerFactoryImpl {
@@ -92,7 +122,7 @@ pub(crate) struct TriggerFactoryImpl {
         dyn Fn(
                 String,
                 ConditionType,
-                String,
+                MetricsConfigUuid,
                 Arc<Node>,
                 Vec<Arc<dyn Trigger>>,
                 Arc<dyn NodeEvaluationContextFactory>,
@@ -101,11 +131,19 @@ pub(crate) struct TriggerFactoryImpl {
             + Send
             + Sync,
     >,
-    data_trigger_new_func:
-        Box<dyn Fn(String, String, Arc<dyn Publisher>) -> Arc<dyn Trigger> + Send + Sync>,
+    data_trigger_new_func: Box<
+        dyn Fn(String, MetricsConfigUuid, Arc<dyn Publisher>) -> Arc<dyn Trigger> + Send + Sync,
+    >,
     node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
     periodic_trigger_new_func: Box<
-        dyn Fn(String, String, Duration, Arc<dyn NodeEvaluationContextFactory>) -> Arc<dyn Trigger>
+        dyn Fn(
+                String,
+                MetricsConfigUuid,
+                Vec<Arc<dyn Trigger>>,
+                Duration,
+                Option<NonZero<u32>>,
+                Arc<dyn NodeEvaluationContextFactory>,
+            ) -> Arc<dyn Trigger>
             + Send
             + Sync,
     >,
@@ -115,7 +153,7 @@ pub(crate) struct TriggerFactoryImpl {
 impl TriggerFactory for TriggerFactoryImpl {
     fn create(
         &self,
-        metrics_config_uuid: String,
+        metrics_config_uuid: MetricsConfigUuid,
         trigger_proto: &TriggerProto,
         context: &TriggerFactoryCreateContext,
     ) -> Result<Arc<dyn Trigger>, TriggerFactoryError> {
@@ -127,11 +165,11 @@ impl TriggerFactory for TriggerFactoryImpl {
             .ok_or_else(|| TriggerFactoryError::UnspecifiedTriggerType)?;
         Ok(match trigger_type {
             TriggerTypeProto::DataTrigger(data_trigger) => {
-                let publisher = &context.publishers[&data_trigger.publisher_name];
+                let publisher = &context.publishers[&data_trigger.source_name];
 
                 if !publisher.is_subscribable() {
-                    return Err(TriggerFactoryError::UnableToListenToGetterPublisher {
-                        publisher_name: publisher.get_name().to_owned(),
+                    return Err(TriggerFactoryError::UnableToListenToSourceOnDemand {
+                        source_name: publisher.get_name().to_owned(),
                     });
                 }
 
@@ -142,10 +180,25 @@ impl TriggerFactory for TriggerFactoryImpl {
                 )
             }
             TriggerTypeProto::PeriodicTrigger(periodic_trigger) => {
+                let triggers = periodic_trigger
+                    .trigger_names
+                    .iter()
+                    .map(|name| Arc::clone(&context.triggers[name]) as Arc<dyn Trigger>)
+                    .collect();
+
+                let count = periodic_trigger
+                    .count
+                    .map(|c| {
+                        NonZero::new(c).ok_or(TriggerFactoryError::PeriodicTriggerInvalidCount)
+                    })
+                    .transpose()?;
+
                 (self.periodic_trigger_new_func)(
                     trigger_name,
                     metrics_config_uuid,
+                    triggers,
                     Self::get_periodic_interval(periodic_trigger)?,
+                    count,
                     Arc::clone(&self.node_evaluation_context_factory),
                 )
             }
@@ -153,15 +206,14 @@ impl TriggerFactory for TriggerFactoryImpl {
                 TriggerFactoryImpl::verify_has_parent_triggers(&conditional_trigger.trigger_names)?;
 
                 let selector_node_index = Self::get_selector_node_index(conditional_trigger)?;
-                let selector_expression = context
-                    .expression_nodes
-                    .get(selector_node_index as usize)
-                    .ok_or_else(|| TriggerFactoryError::IncorrectNodeIndex {
-                        node_index: selector_node_index,
-                    })?;
+                let selector_expression =
+                    Self::get_node(selector_node_index, context.expression_nodes)?;
+
                 let condition_type = Self::get_condition_type(
                     conditional_trigger,
-                    context.node_types[selector_node_index as usize].as_ref(),
+                    selector_node_index,
+                    context.node_types,
+                    Some(context.expression_nodes),
                 )?;
                 let triggers = conditional_trigger
                     .trigger_names
@@ -172,7 +224,7 @@ impl TriggerFactory for TriggerFactoryImpl {
                     trigger_name,
                     condition_type,
                     metrics_config_uuid,
-                    Arc::clone(selector_expression),
+                    selector_expression,
                     triggers,
                     Arc::clone(&self.node_evaluation_context_factory),
                     Arc::clone(&self.status_reporter),
@@ -195,17 +247,16 @@ impl TriggerFactory for TriggerFactoryImpl {
             .ok_or_else(|| TriggerFactoryError::UnspecifiedTriggerType)?;
         match trigger_type {
             TriggerTypeProto::DataTrigger(data_trigger) => {
-                let publisher = &context.publishers[&data_trigger.publisher_name];
+                let publisher = &context.publishers[&data_trigger.source_name];
 
-                if let Some(PublisherTypeProto::ServicePublisher(service_publisher)) =
-                    &publisher.publisher_type
+                if let Some(SourceTypeProto::DataSource(service_publisher)) = &publisher.source_type
                 {
                     if let Ok(connection_type) = service_publisher.connection_type.enum_value() {
                         match connection_type {
-                            ConnectionTypeProto::GETTER => {
-                                return Err(TriggerFactoryError::UnableToListenToGetterPublisher {
-                                    publisher_name: publisher.name.clone(),
-                                })
+                            ConnectionTypeProto::ON_DEMAND => {
+                                return Err(TriggerFactoryError::UnableToListenToSourceOnDemand {
+                                    source_name: publisher.name.clone(),
+                                });
                             }
                             ConnectionTypeProto::SUBSCRIPTION => {
                                 // Subscription Publishers are allowed.
@@ -220,14 +271,20 @@ impl TriggerFactory for TriggerFactoryImpl {
             }
             TriggerTypeProto::PeriodicTrigger(periodic_trigger) => {
                 Self::get_periodic_interval(periodic_trigger)?;
+                if periodic_trigger.count == Some(0) {
+                    return Err(TriggerFactoryError::PeriodicTriggerInvalidCount);
+                }
             }
             TriggerTypeProto::ConditionalTrigger(conditional_trigger) => {
                 TriggerFactoryImpl::verify_has_parent_triggers(&conditional_trigger.trigger_names)?;
+
                 let selector_node_index = Self::get_selector_node_index(conditional_trigger)?;
-                let value_type = context.node_types.get(selector_node_index as usize).ok_or(
-                    TriggerFactoryError::IncorrectNodeIndex { node_index: selector_node_index },
+                Self::get_condition_type(
+                    conditional_trigger,
+                    selector_node_index,
+                    context.node_types,
+                    None,
                 )?;
-                Self::get_condition_type(conditional_trigger, value_type.as_ref())?;
             }
             _ => return Err(TriggerFactoryError::UnknownTriggerType),
         };
@@ -265,11 +322,18 @@ impl TriggerFactoryImpl {
             ),
             node_evaluation_context_factory,
             periodic_trigger_new_func: Box::new(
-                |name, metrics_config_uuid, interval, node_evaluation_context_factory| {
+                |name,
+                 metrics_config_uuid,
+                 parent_triggers,
+                 interval,
+                 count,
+                 node_evaluation_context_factory| {
                     PeriodicTrigger::new(
                         name,
                         metrics_config_uuid,
+                        parent_triggers,
                         interval,
+                        count,
                         node_evaluation_context_factory,
                     )
                 },
@@ -296,71 +360,105 @@ impl TriggerFactoryImpl {
 
     fn get_condition_type(
         conditional_trigger_proto: &ConditionalTriggerProto,
-        value_type: Option<&NodeValueType>,
+        selector_node_index: u32,
+        node_value_types: &[Option<NodeValueType>],
+        expression_nodes: Option<&[Arc<Node>]>,
     ) -> Result<ConditionType, TriggerFactoryError> {
         let proto_condition_type = conditional_trigger_proto
             .condition_type
             .as_ref()
             .ok_or_else(|| TriggerFactoryError::UnspecifiedConditionTypeProto)?;
 
-        let is_bool_or_numeric = Box::new(|value_type: &NodeValueType| -> bool {
-            value_type.is_bool() || value_type.is_numeric()
-        });
+        let value_type = node_value_types.get(selector_node_index as usize).ok_or_else(|| {
+            TriggerFactoryError::IncorrectNodeIndex { node_index: selector_node_index }
+        })?;
 
-        let (condition_type, is_value_type_allowed): (_, Box<dyn FnOnce(&NodeValueType) -> bool>) =
-            match proto_condition_type {
-                ConditionTypeProto::RisingEdge(ConditionTypeRisingEdge {
-                    rising_options,
-                    special_fields: _,
-                }) => (
-                    ConditionType::RisingEdge(Self::get_edge_options(rising_options)?),
-                    is_bool_or_numeric,
-                ),
-                ConditionTypeProto::FallingEdge(ConditionTypeFallingEdge {
-                    falling_options,
-                    special_fields: _,
-                }) => (
-                    ConditionType::FallingEdge(Self::get_edge_options(falling_options)?),
-                    is_bool_or_numeric,
-                ),
-                ConditionTypeProto::AllChanges(ConditionTypeAllChanges {
-                    rising_options,
-                    falling_options,
-                    special_fields: _,
-                }) => {
-                    // If either of the edge options are set and not the default, use
-                    // `ConditionType::BothEdges`, otherwise use the `ConditionType::AllChanges`.
-                    if rising_options
-                        .as_ref()
-                        .is_some_and(|options| options != EdgeOptionsProto::default_instance())
-                        || falling_options
-                            .as_ref()
-                            .is_some_and(|options| options != EdgeOptionsProto::default_instance())
-                    {
-                        (
-                            ConditionType::BothEdges {
-                                rising_options: Self::get_edge_options(rising_options)?,
-                                falling_options: Self::get_edge_options(falling_options)?,
-                            },
-                            is_bool_or_numeric,
-                        )
-                    } else {
-                        (
-                            ConditionType::AllChanges,
-                            // `AllChanges` uses the NOT_EQ operator, which supports all node value
-                            // types.
-                            Box::new(|_| true),
-                        )
+        let condition_type = match proto_condition_type {
+            ConditionTypeProto::RisingEdge(ConditionTypeRisingEdge {
+                rising_options,
+                fire_initial,
+                initialize_node_index,
+                special_fields: _,
+            }) => {
+                let first_value_policy = Self::get_first_value_policy(
+                    Some(rising_options),
+                    None,
+                    *fire_initial,
+                    initialize_node_index.as_ref(),
+                    selector_node_index,
+                    node_value_types,
+                    expression_nodes,
+                )?;
+                ConditionType::RisingEdge {
+                    rising_options: Self::get_edge_options(rising_options)?,
+                    first_value_policy,
+                }
+            }
+            ConditionTypeProto::FallingEdge(ConditionTypeFallingEdge {
+                falling_options,
+                fire_initial,
+                initialize_node_index,
+                special_fields: _,
+            }) => {
+                let first_value_policy = Self::get_first_value_policy(
+                    None,
+                    Some(falling_options),
+                    *fire_initial,
+                    initialize_node_index.as_ref(),
+                    selector_node_index,
+                    node_value_types,
+                    expression_nodes,
+                )?;
+                ConditionType::FallingEdge {
+                    falling_options: Self::get_edge_options(falling_options)?,
+                    first_value_policy,
+                }
+            }
+            ConditionTypeProto::AllChanges(ConditionTypeAllChanges {
+                rising_options,
+                falling_options,
+                fire_initial,
+                initialize_node_index,
+                special_fields: _,
+            }) => {
+                let first_value_policy = Self::get_first_value_policy(
+                    Some(rising_options),
+                    Some(falling_options),
+                    *fire_initial,
+                    initialize_node_index.as_ref(),
+                    selector_node_index,
+                    node_value_types,
+                    expression_nodes,
+                )?;
+                if Self::are_edge_options_set(rising_options)
+                    || Self::are_edge_options_set(falling_options)
+                {
+                    ConditionType::BothEdges {
+                        rising_options: Self::get_edge_options(rising_options)?,
+                        falling_options: Self::get_edge_options(falling_options)?,
+                        first_value_policy,
                     }
+                } else {
+                    ConditionType::AllChanges { first_value_policy }
                 }
-                ConditionTypeProto::IsTrue(_) => (ConditionType::IsTrue, is_bool_or_numeric),
-                ConditionTypeProto::IsFalse(_) => (ConditionType::IsFalse, is_bool_or_numeric),
-                unknown_condition_type => {
-                    return Err(TriggerFactoryError::UnknownConditionTypeProto {
-                        condition_type: unknown_condition_type.clone(),
-                    })
-                }
-            };
+            }
+            ConditionTypeProto::IsTrue(_) => ConditionType::IsTrue,
+            ConditionTypeProto::IsFalse(_) => ConditionType::IsFalse,
+            unknown_condition_type => {
+                return Err(TriggerFactoryError::UnknownConditionTypeProto {
+                    condition_type: unknown_condition_type.clone(),
+                });
+            }
+        };
+
+        let is_value_type_allowed = |value_type: &NodeValueType| match condition_type {
+            ConditionType::RisingEdge { .. }
+            | ConditionType::FallingEdge { .. }
+            | ConditionType::BothEdges { .. }
+            | ConditionType::IsTrue
+            | ConditionType::IsFalse => value_type.is_bool() || value_type.is_numeric(),
+            ConditionType::AllChanges { .. } => true,
+        };
 
         if let Some(value_type) = value_type {
             if !is_value_type_allowed(value_type) {
@@ -374,10 +472,105 @@ impl TriggerFactoryImpl {
         Ok(condition_type)
     }
 
+    // Validates and builds FirstValuePolicy based on the parameters provided in condition type
+    // proto. If the expression nodes are not provided, FirstValueType::CompareTo can't be
+    // constructed, and then FirstValueType::Skip is returned instead.
+    fn get_first_value_policy(
+        rising_options: Option<&EdgeOptionsProto>,
+        falling_options: Option<&EdgeOptionsProto>,
+        fire_initial: bool,
+        initialize_node_index: Option<&u32>,
+        selector_node_index: u32,
+        node_value_types: &[Option<NodeValueType>],
+        expression_nodes: Option<&[Arc<Node>]>,
+    ) -> Result<FirstValuePolicy, TriggerFactoryError> {
+        match (fire_initial, initialize_node_index) {
+            (true, Some(_)) => Err(TriggerFactoryError::InvalidConditionTypeProto {
+                error: anyhow!("Either fire_initial=true or initialize_node_index can be set"),
+            }),
+            (true, None) => {
+                // Validate that edge options are not set or set to default.
+                if [rising_options, falling_options]
+                    .into_iter()
+                    .flatten()
+                    .any(Self::are_edge_options_set)
+                {
+                    return Err(TriggerFactoryError::InvalidConditionTypeProto {
+                        error: anyhow!(
+                            "Either fire_initial=true or non-empty edge options can be set"
+                        ),
+                    });
+                }
+                Ok(FirstValuePolicy::FireTrigger)
+            }
+            (false, None) => Ok(FirstValuePolicy::Skip),
+            (false, Some(index)) => {
+                // Validate that node types of selector and initial expression are compatible with
+                // the given condition type.
+                let maybe_operator = match (rising_options, falling_options) {
+                    // ConditionType::BothEdges
+                    (Some(rising), Some(falling))
+                        if Self::are_edge_options_set(rising)
+                            || Self::are_edge_options_set(falling) =>
+                    {
+                        // Also GT and EQ (if edge options contain require_exact: true) are used,
+                        // but just LT is enough for validation.
+                        Some(OperatorProto::RelationalOperator(RelationalOperator::LT.into()))
+                    }
+                    // ConditionType::AllChanges
+                    (Some(_), Some(_)) => {
+                        Some(OperatorProto::RelationalOperator(RelationalOperator::NOT_EQ.into()))
+                    }
+                    // ConditionType::RisingEdge
+                    (Some(_), None) => {
+                        Some(OperatorProto::RelationalOperator(RelationalOperator::LT.into()))
+                    }
+                    // ConditionType::FallingEdge
+                    (None, Some(_)) => {
+                        Some(OperatorProto::RelationalOperator(RelationalOperator::GT.into()))
+                    }
+                    // this should never happen as callers should provide at least some of edge
+                    // options (possibly, unset of default)
+                    (None, None) => None,
+                };
+
+                if let Some(operator) = maybe_operator {
+                    operator
+                        .get_node_value_type(
+                            node_value_types,
+                            *index as usize,
+                            selector_node_index.into(),
+                        )
+                        .map_err(|error| TriggerFactoryError::IncompatibleNodeTypes { error })?;
+                }
+
+                // Expression nodes do not exist when get_first_value_policy is called for
+                // validation purposes. We then return any policy, as the actual enum variant is
+                // irrelevant for validations.
+                Ok(match expression_nodes {
+                    None => FirstValuePolicy::Skip,
+                    Some(nodes) => {
+                        FirstValuePolicy::CompareTo { node: Self::get_node(*index, nodes)? }
+                    }
+                })
+            }
+        }
+    }
+
     fn get_selector_node_index(
         conditional_trigger_proto: &ConditionalTriggerProto,
     ) -> Result<u32, TriggerFactoryError> {
         conditional_trigger_proto.selector_node_index.ok_or(TriggerFactoryError::MissingNodeIndex)
+    }
+
+    fn get_node(
+        node_index: u32,
+        expression_nodes: &[Arc<Node>],
+    ) -> Result<Arc<Node>, TriggerFactoryError> {
+        let expression_node = expression_nodes
+            .get(node_index as usize)
+            .ok_or_else(|| TriggerFactoryError::IncorrectNodeIndex { node_index })?;
+        Ok(Arc::clone(expression_node))
     }
 
     fn get_periodic_interval(
@@ -399,19 +592,15 @@ impl TriggerFactoryImpl {
     }
 
     fn verify_name_set(trigger_proto: &TriggerProto) -> Result<(), TriggerFactoryError> {
-        if trigger_proto.name.is_empty() {
-            Err(TriggerFactoryError::NameNotSet)
-        } else {
-            Ok(())
-        }
+        if trigger_proto.name.is_empty() { Err(TriggerFactoryError::NameNotSet) } else { Ok(()) }
     }
 
     fn verify_has_parent_triggers(names: &[String]) -> Result<(), TriggerFactoryError> {
-        if names.is_empty() {
-            Err(TriggerFactoryError::NoParentTriggers)
-        } else {
-            Ok(())
-        }
+        if names.is_empty() { Err(TriggerFactoryError::NoParentTriggers) } else { Ok(()) }
+    }
+
+    fn are_edge_options_set(edge_options: &EdgeOptionsProto) -> bool {
+        edge_options != EdgeOptionsProto::default_instance()
     }
 }
 
@@ -420,24 +609,29 @@ mod tests {
     use super::*;
 
     use googletest::matchers::{
-        contains_substring, eq, err, matches_pattern, ok, result_of_ref, some,
+        anything, contains_substring, eq, err, ok, pat, result_of_ref, some,
     };
     use googletest::{assert_that, expect_that};
     use protobuf::MessageField;
     use sdv_telemetry_expr::node_value::NodeValue;
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
     use sdv_telemetry_proto_rust::metrics_configuration::{
+        DataSource as ServicePublisherProto,
         conditional_trigger::Condition_type as ConditionTypeProto,
-        ServicePublisher as ServicePublisherProto,
     };
     use sdv_telemetry_service_publisher_accessor::SubSamplingInterval;
+    use sdv_telemetry_test_utils::assert_matches;
+    use sdv_telemetry_test_utils::match_unwrap;
     use sdv_telemetry_test_utils::parameterized_test;
     use sdv_telemetry_utils::collection_extension::VecExtension;
+    use sdv_telemetry_utils::countdown_latch::MultiLevelCountdownLatch;
     use sdv_telemetry_utils::duration_utils::try_into_proto_duration;
     use std::collections::HashMap;
+    use std::sync::LazyLock;
     use std::sync::OnceLock;
     use std::time::Duration;
 
+    use crate::StatusReporterImpl;
     use crate::metrics_config_orchestrator::publisher::service::{
         ConnectionType, ServicePublisher,
     };
@@ -445,11 +639,12 @@ mod tests {
         node_evaluation_context_factory::NodeEvaluationContextFactoryImpl,
         service_adapter::mock::MockServiceAdapter, trigger::mock::MockTrigger,
     };
-    use crate::StatusReporterImpl;
+
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
 
     const INTERVAL: Duration = Duration::from_secs(u32::MAX as u64);
     const NODE_INDEX: u32 = 42;
-    const CONFIG_UUID: &str = "01bf0754-df95-46bb-bb35-522b6af66600";
     const PARENT_TRIGGER_NAME: &str = "parent_trigger";
     const PUBLISHER_NAME: &str = "publisher";
     const SERVICE_NAME: &str = "service_name";
@@ -466,7 +661,9 @@ mod tests {
     }
 
     struct PeriodicTriggerData {
+        trigger_names: Vec<String>,
         interval: Duration,
+        count: Option<NonZero<u32>>,
     }
 
     fn create_factory() -> TriggerFactoryImpl {
@@ -487,15 +684,24 @@ mod tests {
     fn create_valid_data_trigger() -> TriggerProto {
         let mut trigger = new_trigger(TRIGGER_NAME);
         let data_trigger = trigger.mut_data_trigger();
-        PUBLISHER_NAME.clone_into(&mut data_trigger.publisher_name);
+        PUBLISHER_NAME.clone_into(&mut data_trigger.source_name);
+        trigger
+    }
+
+    fn create_valid_periodic_trigger_with_params(
+        trigger_names: Vec<String>,
+        count: Option<u32>,
+    ) -> TriggerProto {
+        let mut trigger = new_trigger(TRIGGER_NAME);
+        let periodic_trigger = trigger.mut_periodic_trigger();
+        periodic_trigger.interval = MessageField::some(try_into_proto_duration(&INTERVAL).unwrap());
+        periodic_trigger.trigger_names.extend(trigger_names);
+        periodic_trigger.count = count;
         trigger
     }
 
     fn create_valid_periodic_trigger() -> TriggerProto {
-        let mut trigger = new_trigger(TRIGGER_NAME);
-        let periodic_trigger = trigger.mut_periodic_trigger();
-        periodic_trigger.interval = MessageField::some(try_into_proto_duration(&INTERVAL).unwrap());
-        trigger
+        create_valid_periodic_trigger_with_params(vec![], None)
     }
 
     fn create_conditional_trigger_with_no_parent_triggers() -> TriggerProto {
@@ -522,8 +728,10 @@ mod tests {
 
         let parent_trigger = PeriodicTrigger::new(
             PARENT_TRIGGER_NAME.to_owned(),
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
+            vec![],
             INTERVAL,
+            None,
             node_evaluation_context_factory,
         );
 
@@ -533,6 +741,8 @@ mod tests {
     fn create_conditional_trigger_with_incorrect_node_index() -> TriggerProto {
         let mut trigger = new_trigger(TRIGGER_NAME);
         let conditional_trigger = trigger.mut_conditional_trigger();
+        conditional_trigger.condition_type =
+            Some(ConditionTypeProto::AllChanges(Default::default()));
         conditional_trigger.selector_node_index = Some(NODE_INDEX);
         conditional_trigger.trigger_names.push(String::default());
         trigger
@@ -569,13 +779,15 @@ mod tests {
                       triggers,
                       _node_evaluation_context_factory,
                       _status_reporter| {
-                    assert!(data_holder_clone
-                        .set(ConditionalTriggerData {
-                            condition_type,
-                            selector_expression,
-                            triggers,
-                        })
-                        .is_ok());
+                    assert!(
+                        data_holder_clone
+                            .set(ConditionalTriggerData {
+                                condition_type,
+                                selector_expression,
+                                triggers,
+                            })
+                            .is_ok()
+                    );
                     Arc::new(MockTrigger::new(name, metrics_config_uuid))
                 },
             );
@@ -586,8 +798,19 @@ mod tests {
             let data_holder = Arc::new(OnceLock::new());
             let data_holder_clone = Arc::clone(&data_holder);
             self.periodic_trigger_new_func = Box::new(
-                move |name, metrics_config_uuid, interval, _node_evaluation_context_factory| {
-                    assert!(data_holder_clone.set(PeriodicTriggerData { interval }).is_ok());
+                move |name,
+                      metrics_config_uuid,
+                      parent_triggers,
+                      interval,
+                      count,
+                      _node_evaluation_context_factory| {
+                    let trigger_names =
+                        parent_triggers.iter().map(|t| t.get_name().to_owned()).collect();
+                    assert!(
+                        data_holder_clone
+                            .set(PeriodicTriggerData { trigger_names, interval, count })
+                            .is_ok()
+                    );
                     Arc::new(MockTrigger::new(name, metrics_config_uuid))
                 },
             );
@@ -626,7 +849,7 @@ mod tests {
                 publishers: &publishers,
                 triggers: &triggers,
             };
-            self.create(CONFIG_UUID.to_owned(), trigger_proto, &context)
+            self.create(*CONFIG_UUID, trigger_proto, &context)
         }
 
         fn validate_using_default_context(
@@ -659,7 +882,7 @@ mod tests {
 
         let err = factory.create_using_default_context(&TriggerProto::default()).err().unwrap();
 
-        assert!(matches!(&err, TriggerFactoryError::NameNotSet), "Unexpected error: {err:?}");
+        assert_matches!(&err, TriggerFactoryError::NameNotSet);
     }
 
     #[test]
@@ -669,10 +892,7 @@ mod tests {
         // TODO(b/339033786): We cannot use `unwrap_err` here.
         let err = factory.create_using_default_context(&new_trigger(TRIGGER_NAME)).err().unwrap();
 
-        assert!(
-            matches!(&err, TriggerFactoryError::UnspecifiedTriggerType),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, TriggerFactoryError::UnspecifiedTriggerType);
     }
 
     #[test]
@@ -684,12 +904,13 @@ mod tests {
             None,
             ConnectionType::Getter,
             false,
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             SERVICE_NAME.to_owned(),
             SubSamplingInterval::ZERO,
             Arc::clone(&factory.node_evaluation_context_factory),
             Arc::new(MockServiceAdapter::new()),
             Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
+            MultiLevelCountdownLatch::builder().build(),
         ));
 
         let err = factory
@@ -703,9 +924,10 @@ mod tests {
             .err()
             .unwrap();
 
-        assert!(
-            matches!(&err, TriggerFactoryError::UnableToListenToGetterPublisher { publisher_name } if publisher_name == PUBLISHER_NAME),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            TriggerFactoryError::UnableToListenToSourceOnDemand { source_name }
+            if source_name == PUBLISHER_NAME
         );
     }
 
@@ -719,12 +941,13 @@ mod tests {
             None,
             ConnectionType::Subscription,
             false,
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             SERVICE_NAME.to_owned(),
             SubSamplingInterval::ZERO,
             Arc::clone(&factory.node_evaluation_context_factory),
             Arc::new(MockServiceAdapter::new()),
             Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
+            MultiLevelCountdownLatch::builder().build(),
         ));
 
         let res = factory
@@ -738,7 +961,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(res.get_name(), TRIGGER_NAME);
-        assert_eq!(res.get_metrics_config_uuid(), CONFIG_UUID);
+        assert_eq!(res.get_metrics_config_uuid(), &*CONFIG_UUID);
         let data_holder_value = data_holder.get().unwrap();
         assert!(Arc::ptr_eq(&data_holder_value.publisher, &(publisher as Arc<dyn Publisher>)));
     }
@@ -752,9 +975,72 @@ mod tests {
         let res = factory.create_using_default_context(&trigger).unwrap();
 
         assert_eq!(res.get_name(), TRIGGER_NAME);
-        assert_eq!(res.get_metrics_config_uuid(), CONFIG_UUID);
+        assert_eq!(res.get_metrics_config_uuid(), &*CONFIG_UUID);
         let data_holder_value = data_holder.get().unwrap();
         assert_eq!(data_holder_value.interval, INTERVAL);
+    }
+
+    #[test]
+    fn create_periodic_trigger_with_count_success() {
+        let mut factory = create_factory();
+        let data_holder = factory.capture_periodic_trigger();
+        let trigger = create_valid_periodic_trigger_with_params(vec![], Some(5));
+
+        let _res = factory.create_using_default_context(&trigger).unwrap();
+
+        let data_holder_value = data_holder.get().unwrap();
+        assert_eq!(data_holder_value.count, NonZero::new(5));
+    }
+
+    #[test]
+    fn create_periodic_trigger_with_parent_triggers_success() {
+        let mut factory = create_factory();
+        let data_holder = factory.capture_periodic_trigger();
+        let trigger =
+            create_valid_periodic_trigger_with_params(vec![PARENT_TRIGGER_NAME.to_owned()], None);
+
+        let parent_trigger =
+            Arc::new(MockTrigger::new(PARENT_TRIGGER_NAME.to_owned(), *CONFIG_UUID));
+
+        let _res = factory
+            .create_using_context_with(
+                &trigger,
+                None,
+                vec![],
+                None,
+                Some(vec![Arc::clone(&parent_trigger) as Arc<dyn Trigger>]),
+            )
+            .unwrap();
+
+        let data_holder_value = data_holder.get().unwrap();
+        assert_eq!(data_holder_value.trigger_names, vec![PARENT_TRIGGER_NAME.to_owned()]);
+    }
+
+    #[test]
+    fn create_periodic_trigger_with_parent_triggers_and_count_success() {
+        let mut factory = create_factory();
+        let data_holder = factory.capture_periodic_trigger();
+        let trigger = create_valid_periodic_trigger_with_params(
+            vec![PARENT_TRIGGER_NAME.to_owned()],
+            Some(5),
+        );
+
+        let parent_trigger =
+            Arc::new(MockTrigger::new(PARENT_TRIGGER_NAME.to_owned(), *CONFIG_UUID));
+
+        let _res = factory
+            .create_using_context_with(
+                &trigger,
+                None,
+                vec![],
+                None,
+                Some(vec![Arc::clone(&parent_trigger) as Arc<dyn Trigger>]),
+            )
+            .unwrap();
+
+        let data_holder_value = data_holder.get().unwrap();
+        assert_eq!(data_holder_value.trigger_names, vec![PARENT_TRIGGER_NAME.to_owned()]);
+        assert_eq!(data_holder_value.count, NonZero::new(5));
     }
 
     #[test]
@@ -767,15 +1053,12 @@ mod tests {
             MessageField::some(DurationProto { seconds: 0, nanos: 0, ..Default::default() });
 
         let err = factory.create_using_default_context(&trigger).err().unwrap();
-        assert!(
-            matches!(
-                err,
-                TriggerFactoryError::PeriodicTriggerInvalidDuration {
-                    interval: DurationProto { seconds: 0, nanos: 0, .. },
-                    ..
-                }
-            ),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            err,
+            TriggerFactoryError::PeriodicTriggerInvalidDuration {
+                interval: DurationProto { seconds: 0, nanos: 0, .. },
+                ..
+            }
         );
     }
 
@@ -789,15 +1072,12 @@ mod tests {
             MessageField::some(DurationProto { seconds: -1, nanos: 0, ..Default::default() });
 
         let err = factory.create_using_default_context(&trigger).err().unwrap();
-        assert!(
-            matches!(
-                err,
-                TriggerFactoryError::PeriodicTriggerInvalidDuration {
-                    interval: DurationProto { seconds: -1, nanos: 0, .. },
-                    ..
-                }
-            ),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            err,
+            TriggerFactoryError::PeriodicTriggerInvalidDuration {
+                interval: DurationProto { seconds: -1, nanos: 0, .. },
+                ..
+            }
         );
     }
 
@@ -808,7 +1088,7 @@ mod tests {
 
         let err = factory.create_using_default_context(&trigger).err().unwrap();
 
-        assert!(matches!(err, TriggerFactoryError::NoParentTriggers), "Unexpected error: {err:?}");
+        assert_matches!(err, TriggerFactoryError::NoParentTriggers);
     }
 
     #[test]
@@ -818,7 +1098,7 @@ mod tests {
 
         let err = factory.create_using_default_context(&trigger).err().unwrap();
 
-        assert!(matches!(err, TriggerFactoryError::MissingNodeIndex), "Unexpected error: {err:?}");
+        assert_matches!(err, TriggerFactoryError::MissingNodeIndex);
     }
 
     #[test]
@@ -828,10 +1108,7 @@ mod tests {
 
         let err = factory.create_using_default_context(&trigger).err().unwrap();
 
-        assert!(
-            matches!(err, TriggerFactoryError::IncorrectNodeIndex { node_index: NODE_INDEX }),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(err, TriggerFactoryError::IncorrectNodeIndex { node_index: NODE_INDEX });
     }
 
     #[test]
@@ -850,10 +1127,7 @@ mod tests {
             .err()
             .unwrap();
 
-        assert!(
-            matches!(err, TriggerFactoryError::UnspecifiedConditionTypeProto),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(err, TriggerFactoryError::UnspecifiedConditionTypeProto);
     }
 
     parameterized_test!(
@@ -879,8 +1153,8 @@ mod tests {
                 )
                 .err();
 
-            expect_that!(validate_result, err(matches_pattern!(TriggerFactoryError::InvalidNodeValueType { .. })));
-            expect_that!(create_err, some(matches_pattern!(TriggerFactoryError::InvalidNodeValueType { .. })));
+            expect_that!(validate_result, err(pat!(TriggerFactoryError::InvalidNodeValueType { .. })));
+            expect_that!(create_err, some(pat!(TriggerFactoryError::InvalidNodeValueType { .. })));
         },
 
         rising_edge_bool_list: (
@@ -954,9 +1228,12 @@ mod tests {
             .unwrap();
 
         assert_eq!(res.get_name(), TRIGGER_NAME);
-        assert_eq!(res.get_metrics_config_uuid(), CONFIG_UUID);
+        assert_eq!(res.get_metrics_config_uuid(), &*CONFIG_UUID);
         let data_holder_value = data_holder.get().unwrap();
-        assert_eq!(data_holder_value.condition_type, ConditionType::AllChanges);
+        assert_eq!(
+            data_holder_value.condition_type,
+            ConditionType::AllChanges { first_value_policy: FirstValuePolicy::Skip }
+        );
         // selector_expression should match the node at index 0
         assert!(Arc::ptr_eq(&data_holder_value.selector_expression, &node_0));
         assert!(!Arc::ptr_eq(&data_holder_value.selector_expression, &node_1));
@@ -1005,15 +1282,15 @@ mod tests {
 
         all_changes_default: (
             Some(ConditionTypeProto::AllChanges(Default::default())),
-            eq(&ConditionType::AllChanges),
+            eq(&ConditionType::AllChanges { first_value_policy: FirstValuePolicy::Skip }),
         ),
         rising_default: (
             Some(ConditionTypeProto::RisingEdge(Default::default())),
-            eq(&ConditionType::RisingEdge(EdgeOptions::default())),
+            eq(&ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }),
         ),
         falling_default: (
             Some(ConditionTypeProto::FallingEdge(Default::default())),
-            eq(&ConditionType::FallingEdge(EdgeOptions::default())),
+            eq(&ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }),
         ),
         is_true_default: (
             Some(ConditionTypeProto::IsTrue(Default::default())),
@@ -1030,21 +1307,21 @@ mod tests {
                 falling_options: Some(EdgeOptionsProto::default()).into(),
                 ..Default::default()
             })),
-            eq(&ConditionType::AllChanges),
+            eq(&ConditionType::AllChanges { first_value_policy: FirstValuePolicy::Skip }),
         ),
         rising_with_default_options: (
             Some(ConditionTypeProto::RisingEdge(ConditionTypeRisingEdge {
                 rising_options: Some(EdgeOptionsProto::default()).into(),
                 ..Default::default()
             })),
-            eq(&ConditionType::RisingEdge(EdgeOptions::default())),
+            eq(&ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }),
         ),
         falling_with_default_options: (
             Some(ConditionTypeProto::FallingEdge(ConditionTypeFallingEdge {
                 falling_options: Some(EdgeOptionsProto::default()).into(),
                 ..Default::default()
             })),
-            eq(&ConditionType::FallingEdge(EdgeOptions::default())),
+            eq(&ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }),
         ),
 
         all_changes_with_rising_options: (
@@ -1059,6 +1336,7 @@ mod tests {
             eq(&ConditionType::BothEdges {
                 rising_options: EdgeOptions { min_duration: Duration::from_secs(3), require_exact: true },
                 falling_options: EdgeOptions::default(),
+                first_value_policy: FirstValuePolicy::Skip,
             }),
         ),
         all_changes_with_falling_options: (
@@ -1073,6 +1351,7 @@ mod tests {
             eq(&ConditionType::BothEdges {
                 rising_options: EdgeOptions::default(),
                 falling_options: EdgeOptions { min_duration: Duration::from_secs(3), require_exact: false },
+                first_value_policy: FirstValuePolicy::Skip,
             }),
         ),
         all_changes_with_both_options: (
@@ -1092,6 +1371,7 @@ mod tests {
             eq(&ConditionType::BothEdges {
                 rising_options: EdgeOptions { min_duration: Duration::from_secs(1), require_exact: false },
                 falling_options: EdgeOptions { min_duration: Duration::from_secs(3), require_exact: true },
+                first_value_policy: FirstValuePolicy::Skip,
             }),
         ),
         rising_with_options: (
@@ -1103,7 +1383,7 @@ mod tests {
                 }).into(),
                 ..Default::default()
             })),
-            eq(&ConditionType::RisingEdge(EdgeOptions { min_duration: Duration::from_secs(1), require_exact: false })),
+            eq(&ConditionType::RisingEdge { rising_options: EdgeOptions { min_duration: Duration::from_secs(1), require_exact: false }, first_value_policy: FirstValuePolicy::Skip }),
         ),
         falling_with_options: (
             Some(ConditionTypeProto::FallingEdge(ConditionTypeFallingEdge {
@@ -1114,10 +1394,393 @@ mod tests {
                 }).into(),
                 ..Default::default()
             })),
-            eq(&ConditionType::FallingEdge(EdgeOptions { min_duration: Duration::from_secs(7), require_exact: true })),
+            eq(&ConditionType::FallingEdge { falling_options: EdgeOptions { min_duration: Duration::from_secs(7), require_exact: true }, first_value_policy: FirstValuePolicy::Skip }),
+        ),
+        all_changes_fire_initial: (
+            Some(ConditionTypeProto::AllChanges(ConditionTypeAllChanges { fire_initial: true, ..Default::default() })),
+            eq(&ConditionType::AllChanges { first_value_policy: FirstValuePolicy::FireTrigger }),
+        ),
+        rising_edge_fire_initial: (
+            Some(ConditionTypeProto::RisingEdge(ConditionTypeRisingEdge { fire_initial: true, ..Default::default() })),
+            eq(&ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }),
+        ),
+        falling_edge_fire_initial: (
+            Some(ConditionTypeProto::FallingEdge(ConditionTypeFallingEdge { fire_initial: true, ..Default::default() })),
+            eq(&ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }),
+        ),
+        all_changes_with_default_options_fire_initial: (
+            Some(ConditionTypeProto::AllChanges(ConditionTypeAllChanges {
+                fire_initial: true,
+                rising_options: Some(EdgeOptionsProto::default()).into(),
+                falling_options: Some(EdgeOptionsProto::default()).into(),
+                ..Default::default() })),
+            eq(&ConditionType::AllChanges { first_value_policy: FirstValuePolicy::FireTrigger }),
+        ),
+        rising_edge_with_default_options_fire_initial: (
+            Some(ConditionTypeProto::RisingEdge(ConditionTypeRisingEdge {
+                fire_initial: true,
+                rising_options: Some(EdgeOptionsProto::default()).into(),
+                ..Default::default() })),
+            eq(&ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }),
+        ),
+        falling_edge_with_default_options_fire_initial: (
+            Some(ConditionTypeProto::FallingEdge(ConditionTypeFallingEdge {
+                fire_initial: true,
+                falling_options: Some(EdgeOptionsProto::default()).into(),
+                ..Default::default()
+            })),
+            eq(&ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }),
         ),
     );
 
+    parameterized_test!(
+        #[test]
+        create_conditional_trigger_with_initialize_node_index_success,
+
+        |condition_builder: fn(u32) -> ConditionTypeProto,
+         node_types: Vec<Option<NodeValueType>>,
+         matcher| {
+            let mut factory = create_factory();
+            let data_holder = factory.capture_conditional_trigger();
+
+            let selector_expression = Arc::new(create_node());
+            let initial_expression = Arc::new(create_node());
+            let nodes = vec![selector_expression, Arc::clone(&initial_expression)];
+
+            let (mut trigger, parent_triggers) = create_valid_conditional_trigger(
+                Arc::clone(&factory.node_evaluation_context_factory)
+            );
+
+            // `create_valid_conditional_trigger` has already set `selector_node_index` to 0th node.
+            // Now set `initialize_node_index` to 1st node.
+            trigger.mut_conditional_trigger().condition_type = Some(condition_builder(1));
+
+            let _ = factory.create_using_context_with(
+                &trigger, Some(nodes), node_types, None, parent_triggers
+            ).unwrap();
+
+            let data = data_holder.get().unwrap();
+            assert_that!(data.condition_type, matcher);
+
+            // Verify that initial expression inside the enum points to the correct node (index 1)
+            let result_expression = match_unwrap!(
+                &data.condition_type,
+                ConditionType::RisingEdge { first_value_policy: FirstValuePolicy::CompareTo { node: expr }, .. } |
+                ConditionType::FallingEdge { first_value_policy: FirstValuePolicy::CompareTo { node: expr }, .. } |
+                ConditionType::AllChanges { first_value_policy: FirstValuePolicy::CompareTo { node: expr }, .. } |
+                ConditionType::BothEdges { first_value_policy: FirstValuePolicy::CompareTo { node: expr }, .. } => expr
+            );
+
+            assert!(Arc::ptr_eq(result_expression, &initial_expression));
+        },
+
+        rising_edge: (
+            |idx| ConditionTypeProto::RisingEdge(ConditionTypeRisingEdge {
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Int), Some(NodeValueType::Int)],
+            pat!(ConditionType::RisingEdge {
+                rising_options: eq(&EdgeOptions::default()),
+                // node is to be verified in the test itself
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
+            })
+        ),
+        rising_edge_default_options: (
+            |idx| ConditionTypeProto::RisingEdge(ConditionTypeRisingEdge {
+                rising_options: Some(EdgeOptionsProto::default()).into(),
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Float), Some(NodeValueType::Int)],
+            pat!(ConditionType::RisingEdge {
+                rising_options: eq(&EdgeOptions::default()),
+                // node is to be verified in the test itself
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
+            })
+        ),
+        rising_edge_with_options: (
+            |idx| ConditionTypeProto::RisingEdge(ConditionTypeRisingEdge {
+                rising_options: Some(EdgeOptionsProto {
+                    min_duration: Some(DurationProto { seconds: 3, ..Default::default() }).into(),
+                    ..Default::default()
+                }).into(),
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Bool), Some(NodeValueType::Bool)],
+            pat!(ConditionType::RisingEdge {
+                rising_options: eq(&EdgeOptions { min_duration: Duration::from_secs(3), require_exact: false }),
+                // node is to be verified in the test itself
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
+            })
+        ),
+        falling_edge: (
+            |idx| ConditionTypeProto::FallingEdge(ConditionTypeFallingEdge {
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Float), Some(NodeValueType::Float)],
+            pat!(ConditionType::FallingEdge {
+                falling_options: eq(&EdgeOptions::default()),
+                // node is to be verified in the test itself
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
+            })
+        ),
+        falling_edge_default_options: (
+            |idx| ConditionTypeProto::FallingEdge(ConditionTypeFallingEdge {
+                falling_options: Some(EdgeOptionsProto::default()).into(),
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Float), Some(NodeValueType::Float)],
+            pat!(ConditionType::FallingEdge {
+                falling_options: eq(&EdgeOptions::default()),
+                // node is to be verified in the test itself
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
+            })
+        ),
+        falling_edge_with_options: (
+            |idx| ConditionTypeProto::FallingEdge(ConditionTypeFallingEdge {
+                falling_options: Some(EdgeOptionsProto {
+                    min_duration: Some(DurationProto { seconds: 1, ..Default::default() }).into(),
+                    require_exact: true,
+                    ..Default::default()
+                }).into(),
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Int), Some(NodeValueType::Int)],
+            pat!(ConditionType::FallingEdge {
+                falling_options: eq(&EdgeOptions { min_duration: Duration::from_secs(1), require_exact: true }),
+                // node is to be verified in the test itself
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
+            })
+        ),
+        all_changes: (
+            |idx| ConditionTypeProto::AllChanges(ConditionTypeAllChanges {
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Bool), Some(NodeValueType::Bool)],
+            pat!(ConditionType::AllChanges {
+                // node is to be verified in the test itself
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
+            })
+        ),
+        all_changes_default_options: (
+            |idx| ConditionTypeProto::AllChanges(ConditionTypeAllChanges {
+                rising_options: Some(EdgeOptionsProto::default()).into(),
+                falling_options: Some(EdgeOptionsProto::default()).into(),
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Bool), Some(NodeValueType::Bool)],
+            pat!(ConditionType::AllChanges {
+                // node is to be verified in the test itself
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
+            })
+        ),
+        all_changes_with_options: (
+            |idx| ConditionTypeProto::AllChanges(ConditionTypeAllChanges {
+                rising_options: Some(EdgeOptionsProto {
+                    min_duration: Some(DurationProto { seconds: 2, ..Default::default() }).into(),
+                    ..Default::default()
+                }).into(),
+                falling_options: Some(EdgeOptionsProto {
+                    min_duration: Some(DurationProto { seconds: 3, ..Default::default() }).into(),
+                    ..Default::default()
+                }).into(),
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Int), Some(NodeValueType::Int)],
+            pat!(ConditionType::BothEdges {
+                rising_options: eq(&EdgeOptions { min_duration: Duration::from_secs(2), require_exact: false }),
+                falling_options: eq(&EdgeOptions { min_duration: Duration::from_secs(3), require_exact: false }),
+                // node is to be verified in the test itself
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
+            })
+        ),
+        all_changes_no_options_any_types: (
+            |idx| ConditionTypeProto::AllChanges(ConditionTypeAllChanges {
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            // Note that if non-default options were specified, the validation would fail with these
+            // node value types.
+            vec![Some(NodeValueType::MessageList { descriptor: None }), Some(NodeValueType::Bool)],
+            pat!(ConditionType::AllChanges {
+                // node is to be verified in the test itself
+                first_value_policy: pat!(FirstValuePolicy::CompareTo { node: anything() }),
+            })
+        ),
+    );
+
+    parameterized_test!(
+        #[test]
+        create_conditional_trigger_with_initialize_node_index_fail,
+
+        |condition_builder: fn(u32) -> ConditionTypeProto,
+         node_types: Vec<Option<NodeValueType>>,
+         error_matcher| {
+            let factory = create_factory();
+
+            // Create two generic nodes. The factory relies on the passed `node_types`
+            // context for type validation, so the actual node content is secondary here,
+            // but we provide them to satisfy the index lookups.
+            let nodes = vec![Arc::new(create_node()), Arc::new(create_node())];
+
+            let (mut trigger, parent_triggers) = create_valid_conditional_trigger(
+                Arc::clone(&factory.node_evaluation_context_factory)
+            );
+
+            // `create_valid_conditional_trigger` has already set `selector_node_index` to 0th node.
+            // Now set `initialize_node_index` to 1st node.
+            trigger.mut_conditional_trigger().condition_type = Some(condition_builder(1));
+
+            let result = factory.create_using_context_with(
+                &trigger, Some(nodes), node_types, None, parent_triggers
+            ).err().unwrap();
+
+            assert_that!(result, error_matcher);
+        },
+
+        rising_edge_with_fire_initial: (
+            |idx| ConditionTypeProto::RisingEdge(ConditionTypeRisingEdge {
+                fire_initial: true,
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Int), Some(NodeValueType::Int)],
+            pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
+        ),
+        rising_edge_default_options_with_fire_initial: (
+            |idx| ConditionTypeProto::RisingEdge(ConditionTypeRisingEdge {
+                rising_options: Some(EdgeOptionsProto::default()).into(),
+                fire_initial: true,
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Float), Some(NodeValueType::Int)],
+            pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
+        ),
+        rising_edge_with_options_with_fire_initial: (
+            |idx| ConditionTypeProto::RisingEdge(ConditionTypeRisingEdge {
+                rising_options: Some(EdgeOptionsProto {
+                    min_duration: Some(DurationProto { seconds: 3, ..Default::default() }).into(),
+                    ..Default::default()
+                }).into(),
+                fire_initial: true,
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Int), Some(NodeValueType::Int)],
+            pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
+        ),
+        falling_edge_with_fire_initial: (
+            |idx| ConditionTypeProto::FallingEdge(ConditionTypeFallingEdge {
+                fire_initial: true,
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Float), Some(NodeValueType::Float)],
+            pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
+        ),
+        falling_edge_default_options_with_fire_initial: (
+            |idx| ConditionTypeProto::FallingEdge(ConditionTypeFallingEdge {
+                falling_options: Some(EdgeOptionsProto::default()).into(),
+                fire_initial: true,
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Float), Some(NodeValueType::Float)],
+            pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
+        ),
+        falling_edge_with_options_with_fire_initial: (
+            |idx| ConditionTypeProto::FallingEdge(ConditionTypeFallingEdge {
+                falling_options: Some(EdgeOptionsProto {
+                    min_duration: Some(DurationProto { seconds: 1, ..Default::default() }).into(),
+                    require_exact: true,
+                    ..Default::default()
+                }).into(),
+                fire_initial: true,
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Int), Some(NodeValueType::Int)],
+            pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
+        ),
+        all_changes_with_fire_initial: (
+            |idx| ConditionTypeProto::AllChanges(ConditionTypeAllChanges {
+                fire_initial: true,
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Bool), Some(NodeValueType::Bool)],
+            pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
+        ),
+        all_changes_default_options_with_fire_initial: (
+            |idx| ConditionTypeProto::AllChanges(ConditionTypeAllChanges {
+                rising_options: Some(EdgeOptionsProto::default()).into(),
+                falling_options: Some(EdgeOptionsProto::default()).into(),
+                fire_initial: true,
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Bool), Some(NodeValueType::Bool)],
+            pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
+        ),
+        all_changes_with_options_with_fire_initial: (
+            |idx| ConditionTypeProto::AllChanges(ConditionTypeAllChanges {
+                rising_options: Some(EdgeOptionsProto {
+                    min_duration: Some(DurationProto { seconds: 2, ..Default::default() }).into(),
+                    ..Default::default()
+                }).into(),
+                falling_options: Some(EdgeOptionsProto {
+                    min_duration: Some(DurationProto { seconds: 3, ..Default::default() }).into(),
+                    ..Default::default()
+                }).into(),
+                fire_initial: true,
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Int), Some(NodeValueType::Int)],
+            pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }),
+        ),
+        rising_edge_incompatible_types: (
+            |idx| ConditionTypeProto::RisingEdge(ConditionTypeRisingEdge {
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Bool), Some(NodeValueType::Int)],
+            pat!(TriggerFactoryError::IncompatibleNodeTypes { .. }),
+        ),
+        falling_edge_incompatible_types: (
+            |idx| ConditionTypeProto::FallingEdge(ConditionTypeFallingEdge {
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::Message { descriptor: None }), Some(NodeValueType::Float)],
+            pat!(TriggerFactoryError::IncompatibleNodeTypes { .. }),
+        ),
+        all_changes_with_options_incompatible_types: (
+            |idx| ConditionTypeProto::AllChanges(ConditionTypeAllChanges {
+                rising_options: Some(EdgeOptionsProto {
+                    min_duration: Some(DurationProto { seconds: 1, ..Default::default() }).into(),
+                    ..Default::default()
+                }).into(),
+                falling_options: Some(EdgeOptionsProto {
+                    min_duration: Some(DurationProto { seconds: 1, ..Default::default() }).into(),
+                    ..Default::default()
+                }).into(),
+                initialize_node_index: Some(idx),
+                ..Default::default()
+            }),
+            vec![Some(NodeValueType::MessageList { descriptor: None }), Some(NodeValueType::Bool)],
+            pat!(TriggerFactoryError::IncompatibleNodeTypes { .. }),
+        ),
+    );
     #[test]
     fn get_edge_options_succeeds() {
         let edge_options = EdgeOptionsProto {
@@ -1145,7 +1808,7 @@ mod tests {
 
         assert_that!(
             result,
-            err(matches_pattern!(TriggerFactoryError::InvalidEdgeOptions {
+            err(pat!(TriggerFactoryError::InvalidEdgeOptions {
                 edge_options: &edge_options,
                 error: result_of_ref!(
                     |error| format!("{error:#}"),
@@ -1168,7 +1831,7 @@ mod tests {
 
         let err = factory.validate_using_default_context(&TriggerProto::default()).unwrap_err();
 
-        assert!(matches!(&err, TriggerFactoryError::NameNotSet), "Unexpected error: {err:?}");
+        assert_matches!(&err, TriggerFactoryError::NameNotSet);
     }
 
     #[test]
@@ -1177,10 +1840,7 @@ mod tests {
 
         let result = factory.validate_using_default_context(&new_trigger(TRIGGER_NAME));
 
-        assert!(
-            matches!(&result, Err(TriggerFactoryError::UnspecifiedTriggerType)),
-            "Unexpected result: {result:?}"
-        );
+        assert_matches!(&result, Err(TriggerFactoryError::UnspecifiedTriggerType));
     }
 
     #[test]
@@ -1189,8 +1849,8 @@ mod tests {
         let trigger = create_valid_data_trigger();
         let publisher = PublisherProto {
             name: PUBLISHER_NAME.to_string(),
-            publisher_type: Some(PublisherTypeProto::ServicePublisher(ServicePublisherProto {
-                connection_type: ConnectionTypeProto::GETTER.into(),
+            source_type: Some(SourceTypeProto::DataSource(ServicePublisherProto {
+                connection_type: ConnectionTypeProto::ON_DEMAND.into(),
                 ..Default::default()
             })),
             ..Default::default()
@@ -1201,9 +1861,10 @@ mod tests {
             .err()
             .unwrap();
 
-        assert!(
-            matches!(&err, TriggerFactoryError::UnableToListenToGetterPublisher { publisher_name } if publisher_name == PUBLISHER_NAME),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            TriggerFactoryError::UnableToListenToSourceOnDemand { source_name }
+            if source_name == PUBLISHER_NAME
         );
     }
 
@@ -1213,7 +1874,7 @@ mod tests {
         let trigger = create_valid_data_trigger();
         let publisher = PublisherProto {
             name: PUBLISHER_NAME.to_string(),
-            publisher_type: Some(PublisherTypeProto::ServicePublisher(ServicePublisherProto {
+            source_type: Some(SourceTypeProto::DataSource(ServicePublisherProto {
                 connection_type: ConnectionTypeProto::SUBSCRIPTION.into(),
                 ..Default::default()
             })),
@@ -1240,10 +1901,7 @@ mod tests {
 
         let result = factory.validate_using_default_context(&trigger);
 
-        assert!(
-            matches!(&result, Err(TriggerFactoryError::PeriodicTriggerInvalidDuration { .. })),
-            "Unexpected result: {result:?}"
-        );
+        assert_matches!(&result, Err(TriggerFactoryError::PeriodicTriggerInvalidDuration { .. }));
     }
 
     #[test]
@@ -1255,10 +1913,18 @@ mod tests {
 
         let result = factory.validate_using_default_context(&trigger);
 
-        assert!(
-            matches!(&result, Err(TriggerFactoryError::PeriodicTriggerInvalidDuration { .. })),
-            "Unexpected result: {result:?}"
-        );
+        assert_matches!(&result, Err(TriggerFactoryError::PeriodicTriggerInvalidDuration { .. }));
+    }
+
+    #[test]
+    fn validate_periodic_trigger_invalid_count_fails() {
+        let factory = create_factory();
+        let mut trigger = create_valid_periodic_trigger();
+        trigger.mut_periodic_trigger().count = Some(0);
+
+        let err = factory.validate_using_default_context(&trigger).unwrap_err();
+
+        assert_matches!(&err, TriggerFactoryError::PeriodicTriggerInvalidCount);
     }
 
     #[test]
@@ -1278,7 +1944,7 @@ mod tests {
 
         let result = factory.validate_using_context_with(&trigger, vec![None], None);
 
-        assert_that!(result, err(matches_pattern!(TriggerFactoryError::InvalidEdgeOptions { .. })));
+        assert_that!(result, err(pat!(TriggerFactoryError::InvalidEdgeOptions { .. })));
     }
 
     #[test]
@@ -1288,7 +1954,7 @@ mod tests {
 
         let err = factory.validate_using_default_context(&trigger).unwrap_err();
 
-        assert!(matches!(err, TriggerFactoryError::NoParentTriggers), "Unexpected error: {err:?}");
+        assert_matches!(err, TriggerFactoryError::NoParentTriggers);
     }
 
     #[test]
@@ -1298,7 +1964,7 @@ mod tests {
 
         let err = factory.validate_using_default_context(&trigger).unwrap_err();
 
-        assert!(matches!(err, TriggerFactoryError::MissingNodeIndex), "Unexpected error: {err:?}");
+        assert_matches!(err, TriggerFactoryError::MissingNodeIndex);
     }
 
     #[test]
@@ -1308,10 +1974,7 @@ mod tests {
 
         let err = factory.validate_using_default_context(&trigger).unwrap_err();
 
-        assert!(
-            matches!(err, TriggerFactoryError::IncorrectNodeIndex { node_index: NODE_INDEX }),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(err, TriggerFactoryError::IncorrectNodeIndex { node_index: NODE_INDEX });
     }
 
     #[test]
@@ -1321,10 +1984,7 @@ mod tests {
 
         let err = factory.validate_using_context_with(&trigger, vec![None], None).unwrap_err();
 
-        assert!(
-            matches!(err, TriggerFactoryError::UnspecifiedConditionTypeProto),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(err, TriggerFactoryError::UnspecifiedConditionTypeProto);
     }
 
     #[test]
@@ -1346,4 +2006,69 @@ mod tests {
 
         factory.validate_using_context_with(&trigger, vec![None], None).unwrap();
     }
+
+    parameterized_test!(
+        #[test]
+        validate_conditional_trigger_fire_initial_and_options_fails,
+
+        |condition_type| {
+            let factory = create_factory();
+
+            let (mut trigger, _) = create_valid_conditional_trigger(Arc::clone(&factory.node_evaluation_context_factory));
+            trigger.mut_conditional_trigger().condition_type = condition_type;
+
+            let err = factory.validate_using_context_with(&trigger, vec![Some(NodeValueType::Bool)], None).unwrap_err();
+            assert_that!(err, pat!(TriggerFactoryError::InvalidConditionTypeProto { .. }));
+        },
+
+        rising_edge_fire_initial_and_options: (
+            Some(ConditionTypeProto::RisingEdge(ConditionTypeRisingEdge {
+                fire_initial: true,
+                rising_options: Some(EdgeOptionsProto {
+                    min_duration: Some(DurationProto { seconds: 7, ..Default::default() }).into(),
+                    ..Default::default()
+                }).into(),
+                ..Default::default()
+            })),
+        ),
+        falling_edge_fire_initial_and_options: (
+            Some(ConditionTypeProto::FallingEdge(ConditionTypeFallingEdge {
+                fire_initial: true,
+                falling_options: Some(EdgeOptionsProto {
+                    min_duration: Some(DurationProto { seconds: 1, ..Default::default() }).into(),
+                    require_exact: true,
+                    ..Default::default()
+                }).into(),
+                ..Default::default()
+            })),
+        ),
+        all_changes_fire_initial_and_rising_options: (
+            Some(ConditionTypeProto::AllChanges(ConditionTypeAllChanges {
+                fire_initial: true,
+                rising_options: Some(EdgeOptionsProto { require_exact: true, ..Default::default() }).into(),
+                ..Default::default()
+            })),
+        ),
+        all_changes_fire_initial_and_falling_options: (
+            Some(ConditionTypeProto::AllChanges(ConditionTypeAllChanges {
+                fire_initial: true,
+                falling_options: Some(EdgeOptionsProto {
+                    min_duration: Some(DurationProto { seconds: 3, ..Default::default() }).into(),
+                    ..Default::default()
+                }).into(),
+                ..Default::default()
+            })),
+        ),
+        all_changes_fire_initial_and_both_options: (
+            Some(ConditionTypeProto::AllChanges(ConditionTypeAllChanges {
+                fire_initial: true,
+                rising_options: Some(EdgeOptionsProto {
+                    min_duration: Some(DurationProto { seconds: 3, ..Default::default() }).into(),
+                    ..Default::default()
+                }).into(),
+                falling_options: Some(EdgeOptionsProto { require_exact: true, ..Default::default() }).into(),
+                ..Default::default()
+            })),
+        ),
+    );
 }

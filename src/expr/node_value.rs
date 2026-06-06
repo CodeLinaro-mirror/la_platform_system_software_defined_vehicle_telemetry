@@ -1,15 +1,27 @@
-// Copyright 2023 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 //! Wrapper around a generic value.
 //! Should be able to hold all the values in a ConstantLeafNode protobuf
 //! message, as well as all the values that a FieldLeafNode can select.
 
+use sdv_telemetry_proto_rust::expression::ConstantLeafNode as ConstantLeafNodeProto;
 use sdv_telemetry_proto_rust::expression::combination_node::{
     ArithmeticOperator, LogicalOperator, Operator as OperatorProto, RelationalOperator,
     RoundingOperator,
 };
 use sdv_telemetry_proto_rust::expression::constant_leaf_node::Node_value as NodeValueProto;
-use sdv_telemetry_proto_rust::expression::ConstantLeafNode as ConstantLeafNodeProto;
 use std::{borrow::Cow, convert::From, sync::Arc};
 
 use crate::dynamic_message::DynamicMessage;
@@ -143,11 +155,7 @@ impl NodeValue {
 
     /// Returns the bool value or `None` if `Self` is not a bool.
     pub fn get_bool(&self) -> Option<bool> {
-        if let NodeValue::Bool(val) = self {
-            Some(*val)
-        } else {
-            None
-        }
+        if let NodeValue::Bool(val) = self { Some(*val) } else { None }
     }
 
     /// Returns the int value or `None` if `Self` is not an int.
@@ -172,29 +180,17 @@ impl NodeValue {
 
     /// Returns the Message value or `None` if `Self` is not a Message.
     pub fn get_message(&self) -> Option<&Arc<dyn DynamicMessage>> {
-        if let NodeValue::Message(msg) = self {
-            Some(msg)
-        } else {
-            None
-        }
+        if let NodeValue::Message(msg) = self { Some(msg) } else { None }
     }
 
     /// Returns the string value or `None` if `Self` is not a string.
     pub fn get_string(&self) -> Option<&str> {
-        if let NodeValue::String(val) = self {
-            Some(val)
-        } else {
-            None
-        }
+        if let NodeValue::String(val) = self { Some(val) } else { None }
     }
 
     /// Returns the bytes value or `None` if `Self` is not bytes.
     pub fn get_bytes(&self) -> Option<&[u8]> {
-        if let NodeValue::ByteList(val) = self {
-            Some(val)
-        } else {
-            None
-        }
+        if let NodeValue::ByteList(val) = self { Some(val) } else { None }
     }
 
     pub fn get_node_value_type(&self) -> Option<NodeValueType> {
@@ -250,7 +246,7 @@ impl NodeValue {
             _ => {
                 return Err(NodeEvaluationError::InternalError {
                     msg: format!("is_zero() invoked on non-numeric NodeValue: {self:?}"),
-                })
+                });
             }
         })
     }
@@ -268,7 +264,7 @@ impl NodeValue {
             Some(node_value) => {
                 return Err(NodeEvaluationError::ConstantValueNotSupported {
                     node_value: node_value.clone(),
-                })
+                });
             }
             None => return Err(NodeEvaluationError::ConstantValueNotSet),
         })
@@ -302,11 +298,6 @@ impl NodeValue {
         self_cow: Cow<'a, Self>,
         op: &OperatorProto,
     ) -> Result<OperationState<'a>, NodeEvaluationError> {
-        // None occurs when message is missing or incomplete, and None propagates up.
-        if self_cow.is_none() {
-            return Ok(OperationState::Finished(NodeValue::None));
-        }
-
         match op {
             OperatorProto::ArithmeticOperator(op) => {
                 let op = match op.enum_value() {
@@ -314,10 +305,14 @@ impl NodeValue {
                     Err(i) => {
                         return Err(NodeEvaluationError::UnknownOperator {
                             op: format!("Arithmetic operator with enum value {i}"),
-                        })
+                        });
                     }
                 };
 
+                // None occurs when message is missing or incomplete, and None propagates up.
+                if self_cow.is_none() {
+                    return Ok(OperationState::Finished(NodeValue::None));
+                }
                 Self::handle_arithmetic(self_cow, op)
             }
             OperatorProto::LogicalOperator(op) => {
@@ -326,10 +321,11 @@ impl NodeValue {
                     Err(i) => {
                         return Err(NodeEvaluationError::UnknownOperator {
                             op: format!("Logical operator with enum value {i}"),
-                        })
+                        });
                     }
                 };
 
+                // None is handled inside `handle_logical`.
                 Self::handle_logical(self_cow, op)
             }
             OperatorProto::RelationalOperator(op) => {
@@ -338,24 +334,32 @@ impl NodeValue {
                     Err(i) => {
                         return Err(NodeEvaluationError::UnknownOperator {
                             op: format!("Relational operator with enum value {i}"),
-                        })
+                        });
                     }
                 };
 
+                // None occurs when message is missing or incomplete, and None propagates up.
+                if self_cow.is_none() {
+                    return Ok(OperationState::Finished(NodeValue::None));
+                }
                 Self::handle_binary(self_cow, move |left, right| left.handle_relational(&op, right))
             }
-            OperatorProto::RoundingOperator(op) => self_cow.handle_unary(|value| {
+            OperatorProto::RoundingOperator(op) => {
                 let op = match op.enum_value() {
                     Ok(value) => value,
                     Err(i) => {
                         return Err(NodeEvaluationError::UnknownOperator {
                             op: format!("Rounding operator with enum value {i}"),
-                        })
+                        });
                     }
                 };
 
-                value.handle_rounding(&op)
-            }),
+                // None occurs when message is missing or incomplete, and None propagates up.
+                if self_cow.is_none() {
+                    return Ok(OperationState::Finished(NodeValue::None));
+                }
+                self_cow.handle_unary(|value| value.handle_rounding(&op))
+            }
             _ => Err(NodeEvaluationError::UnknownOperator { op: format!("{op:?}") }),
         }
     }
@@ -486,35 +490,72 @@ impl NodeValue {
     ) -> Result<OperationState<'_>, NodeEvaluationError> {
         let err_provider = || NodeEvaluationError::LogicalOperatorIncompatibleOperands;
 
-        let Some(left_value) = self_cow.get_bool() else { return Err(err_provider()) };
+        let left_value = match self_cow.get_bool() {
+            // `left_value` is a boolean
+            Some(left_value) => Some(left_value),
+            // `left_value` is not a boolean (e.g., a string), or it is none (= unknown).
+            None => {
+                if self_cow.is_none() {
+                    // `left_value` is none (= unknown).
+                    None
+                } else {
+                    // `left_value` is not a boolean nor none -> incompatible operand.
+                    return Err(err_provider());
+                }
+            }
+        };
 
         match op {
-            LogicalOperator::AND => {
-                if !left_value {
-                    // Short-circuit and don't evaluate right operand if the left operand is false.
-                    Ok(OperationState::Finished(NodeValue::Bool(false)))
-                } else {
-                    // If left is true, the result depends on the right operand.
-                    Self::handle_binary(self_cow, move |_left, right| {
-                        Ok(NodeValue::Bool(right.get_bool().ok_or_else(err_provider)?))
+            LogicalOperator::AND => match left_value {
+                // Short-circuit and don't evaluate right operand if the left operand is false.
+                Some(false) => Ok(OperationState::Finished(NodeValue::Bool(false))),
+                // If left is none, the result depends on the right operand, but can only be none or
+                // false. It can never be true, because we don't know whether left is true or false.
+                None => Self::handle_binary(self_cow, move |_left, right| {
+                    Ok(if !right.get_bool().ok_or_else(err_provider)? {
+                        NodeValue::Bool(false)
+                    } else {
+                        NodeValue::None
                     })
-                }
-            }
-            LogicalOperator::OR => {
-                if left_value {
-                    // Short-circuit and don't evaluate right operand if the left operand is true.
-                    Ok(OperationState::Finished(NodeValue::Bool(true)))
-                } else {
-                    // If left is false, the result depends on the right operand.
-                    Self::handle_binary(self_cow, move |_left, right| {
-                        Ok(NodeValue::Bool(right.get_bool().ok_or_else(err_provider)?))
+                }),
+                // If left is true, the result depends on the right operand.
+                Some(true) => Self::handle_binary(self_cow, move |_left, right| {
+                    // We don't need to deal with the case where right is none here, because
+                    // `Self::handle_binary` has a guard clause that returns none if right is none.
+                    Ok(NodeValue::Bool(right.get_bool().ok_or_else(err_provider)?))
+                }),
+            },
+            LogicalOperator::OR => match left_value {
+                // Short-circuit and don't evaluate right operand if the left operand is true.
+                Some(true) => Ok(OperationState::Finished(NodeValue::Bool(true))),
+                // If left is none, the result depends on the right operand, but can only be none or
+                // true. It can never be false, because we don't know whether left is true or false.
+                None => Self::handle_binary(self_cow, move |_left, right| {
+                    Ok(if right.get_bool().ok_or_else(err_provider)? {
+                        NodeValue::Bool(true)
+                    } else {
+                        NodeValue::None
                     })
-                }
-            }
-            LogicalOperator::XOR => Self::handle_binary(self_cow, move |_left, right| {
-                Ok(NodeValue::Bool(left_value != right.get_bool().ok_or_else(err_provider)?))
-            }),
-            LogicalOperator::NOT => Ok(OperationState::Finished(NodeValue::Bool(!left_value))),
+                }),
+                // If left is false, the result depends on the right operand.
+                Some(false) => Self::handle_binary(self_cow, move |_left, right| {
+                    // We don't need to deal with the case where right is none here, because
+                    // `Self::handle_binary` has a guard clause that returns none if right is none.
+                    Ok(NodeValue::Bool(right.get_bool().ok_or_else(err_provider)?))
+                }),
+            },
+            LogicalOperator::XOR => match left_value {
+                None => Ok(OperationState::Finished(NodeValue::None)),
+                Some(left_value) => Self::handle_binary(self_cow, move |_left, right| {
+                    // We don't need to deal with the case where right is none here, because
+                    // `Self::handle_binary` has a guard clause that returns none if right is none.
+                    Ok(NodeValue::Bool(left_value != right.get_bool().ok_or_else(err_provider)?))
+                }),
+            },
+            LogicalOperator::NOT => Ok(OperationState::Finished(match left_value {
+                None => NodeValue::None,
+                Some(left_value) => NodeValue::Bool(!left_value),
+            })),
         }
     }
 
@@ -585,7 +626,9 @@ impl NodeValue {
                 self.contains(other).map(|x| !x)
             }
             RelationalOperator::ALL_EQ => {
-                panic!("ALL_EQ operator usage: this expression should have been skipped after validation");
+                panic!(
+                    "ALL_EQ operator usage: this expression should have been skipped after validation"
+                );
             }
         }?))
     }
@@ -619,8 +662,8 @@ impl NodeValue {
     fn handle_binary<'a>(
         self_cow: Cow<'a, Self>,
         handler: impl FnOnce(&NodeValue, &NodeValue) -> Result<NodeValue, NodeEvaluationError>
-            + Send
-            + 'a,
+        + Send
+        + 'a,
     ) -> Result<OperationState<'a>, NodeEvaluationError> {
         Ok(OperationState::RightOperandRequired(Box::new(move |right| {
             if right.is_none() {
@@ -772,6 +815,7 @@ mod tests {
     use protobuf::MessageFull;
     use sdv_telemetry_proto_rust::expression::ConstantLeafNode;
     use sdv_telemetry_test_proto::test_message::TestMessage;
+    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::parameterized_test;
     use std::f32::consts::PI as PIf32;
     use std::f64::consts::PI as PIf64;
@@ -861,10 +905,10 @@ mod tests {
             NodeValue::from_constant_leaf_node(&constant_leaf_node_double).unwrap(),
             NodeValue::Double(1.5)
         );
-        assert!(matches!(
+        assert_matches!(
             NodeValue::from_constant_leaf_node(&constant_leaf_node_none).unwrap_err(),
             NodeEvaluationError::ConstantValueNotSet
-        ));
+        );
     }
 
     #[test]
@@ -873,11 +917,9 @@ mod tests {
 
         let node_value = NodeValue::extract_value(Arc::clone(&msg), &[]).unwrap();
 
-        assert!(
-            matches!(
-                &node_value,
-                NodeValue::Message(inner_msg) if Arc::ptr_eq(inner_msg, &msg)),
-            "Unexpected result: {node_value:?}"
+        assert_matches!(
+            &node_value,
+            NodeValue::Message(inner_msg) if Arc::ptr_eq(inner_msg, &msg)
         );
     }
 
@@ -915,10 +957,10 @@ mod tests {
         let msg = Arc::clone(&*TEST_DYNAMIC_MESSAGE);
         let field_names = ["repeated_messages".to_owned(), "bool_field".to_owned()];
 
-        assert!(matches!(
+        assert_matches!(
             NodeValue::extract_value(msg, &field_names).unwrap_err(),
             NodeEvaluationError::WrongNestedFieldType { .. }
-        ));
+        );
     }
 
     #[test]
@@ -927,10 +969,10 @@ mod tests {
         msg.set_next_error(NodeEvaluationError::ConstantValueNotSet);
         let field_names = ["foo".to_owned()];
 
-        assert!(matches!(
+        assert_matches!(
             NodeValue::extract_value(msg, &field_names).unwrap_err(),
             NodeEvaluationError::ConstantValueNotSet
-        ));
+        );
     }
 
     #[test]
@@ -956,8 +998,10 @@ mod tests {
         and_2: (&OP_AND, NodeValue::Bool(false), NodeValue::Bool(true), ok(eq(&NodeValue::Bool(false))),),
         and_3: (&OP_AND, NodeValue::Bool(true), NodeValue::Bool(false), ok(eq(&NodeValue::Bool(false))),),
         and_4: (&OP_AND, NodeValue::Bool(false), NodeValue::Bool(false), ok(eq(&NodeValue::Bool(false))),),
-        and_none_left: (&OP_AND, NodeValue::None, NodeValue::Bool(true), ok(eq(&NodeValue::None)),),
-        and_none_right: (&OP_AND, NodeValue::Bool(true), NodeValue::None, ok(eq(&NodeValue::None)),),
+        and_none_left_true_right: (&OP_AND, NodeValue::None, NodeValue::Bool(true), ok(eq(&NodeValue::None)),),
+        and_none_left_false_right: (&OP_AND, NodeValue::None, NodeValue::Bool(false), ok(eq(&NodeValue::Bool(false))),),
+        and_true_left_none_right: (&OP_AND, NodeValue::Bool(true), NodeValue::None, ok(eq(&NodeValue::None)),),
+        and_false_left_none_right: (&OP_AND, NodeValue::Bool(false), NodeValue::None, ok(eq(&NodeValue::Bool(false))),),
         and_integers_fails: (&OP_AND, NodeValue::Int32(1), NodeValue::Int32(0), err(pat!(NodeEvaluationError::LogicalOperatorIncompatibleOperands)),),
         and_non_bool_left_fails_1: (&OP_AND, NodeValue::Int32(1), NodeValue::Bool(true), err(pat!(NodeEvaluationError::LogicalOperatorIncompatibleOperands)),),
         and_non_bool_left_fails_2: (&OP_AND, NodeValue::BoolList(vec![true]), NodeValue::Bool(true), err(pat!(NodeEvaluationError::LogicalOperatorIncompatibleOperands)),),
@@ -968,8 +1012,10 @@ mod tests {
         or_2: (&OP_OR, NodeValue::Bool(false), NodeValue::Bool(true), ok(eq(&NodeValue::Bool(true))),),
         or_3: (&OP_OR, NodeValue::Bool(true), NodeValue::Bool(false), ok(eq(&NodeValue::Bool(true))),),
         or_4: (&OP_OR, NodeValue::Bool(false), NodeValue::Bool(false), ok(eq(&NodeValue::Bool(false))),),
-        or_none_left: (&OP_OR, NodeValue::None, NodeValue::Bool(true), ok(eq(&NodeValue::None)),),
-        or_none_right: (&OP_OR, NodeValue::Bool(true), NodeValue::None, ok(eq(&NodeValue::Bool(true))),),
+        or_none_left_true_right: (&OP_OR, NodeValue::None, NodeValue::Bool(true), ok(eq(&NodeValue::Bool(true))),),
+        or_none_left_false_right: (&OP_OR, NodeValue::None, NodeValue::Bool(false), ok(eq(&NodeValue::None)),),
+        or_true_left_none_right: (&OP_OR, NodeValue::Bool(true), NodeValue::None, ok(eq(&NodeValue::Bool(true))),),
+        or_false_left_none_right: (&OP_OR, NodeValue::Bool(false), NodeValue::None, ok(eq(&NodeValue::None)),),
         or_integers_fails: (&OP_OR, NodeValue::Int32(1), NodeValue::Int32(0), err(pat!(NodeEvaluationError::LogicalOperatorIncompatibleOperands)),),
         or_non_bool_left_fails_1: (&OP_OR, NodeValue::Int32(1), NodeValue::Bool(false), err(pat!(NodeEvaluationError::LogicalOperatorIncompatibleOperands)),),
         or_non_bool_left_fails_2: (&OP_OR, NodeValue::BoolList(vec![false]), NodeValue::Bool(false), err(pat!(NodeEvaluationError::LogicalOperatorIncompatibleOperands)),),
@@ -980,8 +1026,10 @@ mod tests {
         xor_2: (&OP_XOR, NodeValue::Bool(false), NodeValue::Bool(true), ok(eq(&NodeValue::Bool(true))),),
         xor_3: (&OP_XOR, NodeValue::Bool(true), NodeValue::Bool(false), ok(eq(&NodeValue::Bool(true))),),
         xor_4: (&OP_XOR, NodeValue::Bool(false), NodeValue::Bool(false), ok(eq(&NodeValue::Bool(false))),),
-        xor_none_left: (&OP_XOR, NodeValue::None, NodeValue::Bool(true), ok(eq(&NodeValue::None)),),
-        xor_none_right: (&OP_XOR, NodeValue::Bool(true), NodeValue::None, ok(eq(&NodeValue::None)),),
+        xor_none_left_true_right: (&OP_XOR, NodeValue::None, NodeValue::Bool(true), ok(eq(&NodeValue::None)),),
+        xor_none_left_false_right: (&OP_XOR, NodeValue::None, NodeValue::Bool(false), ok(eq(&NodeValue::None)),),
+        xor_true_left_none_right: (&OP_XOR, NodeValue::Bool(true), NodeValue::None, ok(eq(&NodeValue::None)),),
+        xor_false_left_none_right: (&OP_XOR, NodeValue::Bool(false), NodeValue::None, ok(eq(&NodeValue::None)),),
         xor_integers_fails: (&OP_XOR, NodeValue::Int32(1), NodeValue::Int32(0), err(pat!(NodeEvaluationError::LogicalOperatorIncompatibleOperands)),),
         xor_non_bool_left_fails_1: (&OP_XOR, NodeValue::Int32(1), NodeValue::Bool(true), err(pat!(NodeEvaluationError::LogicalOperatorIncompatibleOperands)),),
         xor_non_bool_left_fails_2: (&OP_XOR, NodeValue::BoolList(vec![true]), NodeValue::Bool(true), err(pat!(NodeEvaluationError::LogicalOperatorIncompatibleOperands)),),
@@ -1024,14 +1072,14 @@ mod tests {
         add_floats: (&OP_ADD, NodeValue::Float(5.2), NodeValue::Double(20.1), ok(eq(&NodeValue::Double(25.3))),),
         add_none_left: (&OP_ADD, NodeValue::None, NodeValue::Int32(1), ok(eq(&NodeValue::None)),),
         add_none_right: (&OP_ADD, NodeValue::Int32(1), NodeValue::None, ok(eq(&NodeValue::None)),),
-        add_non_numeric_left_fails: (&OP_ADD, NodeValue::Bool(true), NodeValue::Int32(1), err(pat!(NodeEvaluationError::ArithmeticOperatorIncompatibleOperands)),),
-        add_non_numeric_right_fails: (&OP_ADD, NodeValue::Int32(1), NodeValue::Bool(true), err(pat!(NodeEvaluationError::ArithmeticOperatorIncompatibleOperands)),),
+        add_non_numeric_left_fails: (&OP_ADD, NodeValue::Bool(true), NodeValue::Int32(1), err(pat!(NodeEvaluationError::ArithmeticOperatorIncompatibleOperands { .. })),),
+        add_non_numeric_right_fails: (&OP_ADD, NodeValue::Int32(1), NodeValue::Bool(true), err(pat!(NodeEvaluationError::ArithmeticOperatorIncompatibleOperands { .. })),),
 
         sub_integers: (&OP_SUBTRACT, NodeValue::Int32(5), NodeValue::Int32(20), ok(eq(&NodeValue::Int64(-15))),),
         sub_floats: (&OP_SUBTRACT, NodeValue::Float(5.2), NodeValue::Double(20.1), ok(eq(&NodeValue::Double(-14.9))),),
         sub_none_left: (&OP_SUBTRACT, NodeValue::None, NodeValue::Int32(1), ok(eq(&NodeValue::None)),),
         sub_none_right: (&OP_SUBTRACT, NodeValue::Int32(1), NodeValue::None, ok(eq(&NodeValue::None)),),
-        sub_non_numeric_left_fails: (&OP_SUBTRACT, NodeValue::Bool(true), NodeValue::Int32(1), err(pat!(NodeEvaluationError::ArithmeticOperatorIncompatibleOperands)),),
+        sub_non_numeric_left_fails: (&OP_SUBTRACT, NodeValue::Bool(true), NodeValue::Int32(1), err(pat!(NodeEvaluationError::ArithmeticOperatorIncompatibleOperands { .. })),),
         sub_non_numeric_right_fails: (&OP_SUBTRACT, NodeValue::Int32(1), NodeValue::Bool(true), err(pat!(NodeEvaluationError::ArithmeticOperatorIncompatibleOperands)),),
 
         multiply: (&OP_MULTIPLY, NodeValue::Int32(5), NodeValue::Float(0.5), ok(eq(&NodeValue::Double(2.5))),),
@@ -1041,7 +1089,7 @@ mod tests {
         multiply_non_numeric_right_fails: (&OP_MULTIPLY, NodeValue::Int32(1), NodeValue::Bool(true), err(pat!(NodeEvaluationError::ArithmeticOperatorIncompatibleOperands)),),
 
         divide: (&OP_DIVIDE, NodeValue::Int32(5), NodeValue::Int32(2), ok(eq(&NodeValue::Double(2.5))),),
-        divide_by_zero_fails: (&OP_DIVIDE, NodeValue::Int32(5), NodeValue::Int32(0), err(pat!(NodeEvaluationError::DivideByZero)),),
+        divide_by_zero_fails: (&OP_DIVIDE, NodeValue::Int32(5), NodeValue::Int32(0), err(pat!(NodeEvaluationError::DivideByZero { .. })),),
         divide_none_left: (&OP_DIVIDE, NodeValue::None, NodeValue::Int32(1), ok(eq(&NodeValue::None)),),
         divide_none_right: (&OP_DIVIDE, NodeValue::Int32(1), NodeValue::None, ok(eq(&NodeValue::None)),),
         divide_non_numeric_left_fails: (&OP_DIVIDE, NodeValue::Bool(true), NodeValue::Int32(1), err(pat!(NodeEvaluationError::ArithmeticOperatorIncompatibleOperands)),),
@@ -1051,13 +1099,13 @@ mod tests {
         modulo_trunc_2: (&OP_MODULO_TRUNC, NodeValue::Int32(8), NodeValue::Int32(-3), ok(eq(&NodeValue::Int64(2))),),
         modulo_trunc_3: (&OP_MODULO_TRUNC, NodeValue::Int32(-8), NodeValue::Int32(3), ok(eq(&NodeValue::Int64(-2))),),
         modulo_trunc_4: (&OP_MODULO_TRUNC, NodeValue::Int32(-8), NodeValue::Int32(-3), ok(eq(&NodeValue::Int64(-2))),),
-        modulo_trunc_by_zero_fails: (&OP_MODULO_TRUNC, NodeValue::Int32(5), NodeValue::Int32(0), err(pat!(NodeEvaluationError::DivideByZero)),),
+        modulo_trunc_by_zero_fails: (&OP_MODULO_TRUNC, NodeValue::Int32(5), NodeValue::Int32(0), err(pat!(NodeEvaluationError::DivideByZero { .. })),),
         modulo_trunc_none_left: (&OP_MODULO_TRUNC, NodeValue::None, NodeValue::Int32(1), ok(eq(&NodeValue::None)),),
         modulo_trunc_none_right: (&OP_MODULO_TRUNC, NodeValue::Int32(1), NodeValue::None, ok(eq(&NodeValue::None)),),
-        modulo_trunc_float_left_fails: (&OP_MODULO_TRUNC, NodeValue::Float(5.0), NodeValue::Int32(1), err(pat!(NodeEvaluationError::ModuloOperatorIncompatibleOperands)),),
-        modulo_trunc_float_right_fails: (&OP_MODULO_TRUNC, NodeValue::Int32(1), NodeValue::Float(5.0), err(pat!(NodeEvaluationError::ModuloOperatorIncompatibleOperands)),),
-        modulo_trunc_non_numeric_left_fails: (&OP_MODULO_TRUNC, NodeValue::Bool(true), NodeValue::Int32(1), err(pat!(NodeEvaluationError::ModuloOperatorIncompatibleOperands)),),
-        modulo_trunc_non_numeric_right_fails: (&OP_MODULO_TRUNC, NodeValue::Int32(1), NodeValue::Bool(true), err(pat!(NodeEvaluationError::ModuloOperatorIncompatibleOperands)),),
+        modulo_trunc_float_left_fails: (&OP_MODULO_TRUNC, NodeValue::Float(5.0), NodeValue::Int32(1), err(pat!(NodeEvaluationError::ModuloOperatorIncompatibleOperands { .. })),),
+        modulo_trunc_float_right_fails: (&OP_MODULO_TRUNC, NodeValue::Int32(1), NodeValue::Float(5.0), err(pat!(NodeEvaluationError::ModuloOperatorIncompatibleOperands { .. })),),
+        modulo_trunc_non_numeric_left_fails: (&OP_MODULO_TRUNC, NodeValue::Bool(true), NodeValue::Int32(1), err(pat!(NodeEvaluationError::ModuloOperatorIncompatibleOperands { .. })),),
+        modulo_trunc_non_numeric_right_fails: (&OP_MODULO_TRUNC, NodeValue::Int32(1), NodeValue::Bool(true), err(pat!(NodeEvaluationError::ModuloOperatorIncompatibleOperands { .. })),),
 
         power_integers: (&OP_POWER, NodeValue::Int32(2), NodeValue::Int32(2), ok(eq(&NodeValue::Int64(4))),), // 2^2 = 4
         power_negative_integer_base: (&OP_POWER, NodeValue::Int32(-2), NodeValue::Int32(2), ok(eq(&NodeValue::Int64(4))),), // (-2)^2 = 4
@@ -1106,8 +1154,8 @@ mod tests {
         eq_list_msg_not_eq: (&OP_EQ, NodeValue::MessageList(vec![Arc::<MockDynamicMessage>::clone(&*TEST_DYNAMIC_MESSAGE), Arc::<MockDynamicMessage>::clone(&*TEST_DYNAMIC_MESSAGE)]), NodeValue::Message(Arc::new(MockDynamicMessage::new(TestMessage::descriptor()))), ok(eq(&NodeValue::Bool(false))),),
         eq_list_none_left: (&OP_EQ, NodeValue::None, NodeValue::Bool(false), ok(eq(&NodeValue::None)),),
         eq_list_none_right: (&OP_EQ, NodeValue::Int64List(vec![42]), NodeValue::None, ok(eq(&NodeValue::None)),),
-        eq_list_incompatible_types: (&OP_EQ, NodeValue::BoolList(vec![true, true, false]), NodeValue::Float(5.5), err(pat!(NodeEvaluationError::ComparisonOperatorListIncompatibleOperands)),),
-        eq_list_list: (&OP_EQ, NodeValue::BoolList(vec![true]), NodeValue::BoolList(vec![true]), err(pat!(NodeEvaluationError::ComparisonOperatorListIncompatibleOperands)),),
+        eq_list_incompatible_types: (&OP_EQ, NodeValue::BoolList(vec![true, true, false]), NodeValue::Float(5.5), err(pat!(NodeEvaluationError::ComparisonOperatorListIncompatibleOperands { .. })),),
+        eq_list_list: (&OP_EQ, NodeValue::BoolList(vec![true]), NodeValue::BoolList(vec![true]), err(pat!(NodeEvaluationError::ComparisonOperatorListIncompatibleOperands { .. })),),
 
         ne_1: (&OP_NOT_EQ, ONE, ONE_EPSILON, ok(eq(&NodeValue::Bool(false))),),
         ne_2: (&OP_NOT_EQ, NodeValue::Int32(2), NodeValue::Int32(2), ok(eq(&NodeValue::Bool(false))),),
@@ -1125,7 +1173,7 @@ mod tests {
         gt_4: (&OP_GT, NodeValue::Int32(2), NodeValue::Int32(2), ok(eq(&NodeValue::Bool(false))),),
         gt_5: (&OP_GT, NodeValue::Int32(2), NodeValue::Float(5.5), ok(eq(&NodeValue::Bool(false))),),
         gt_6: (&OP_GT, NodeValue::Float(5.5), NodeValue::Int32(2), ok(eq(&NodeValue::Bool(true))),),
-        gt_7: (&OP_GT, NodeValue::Float(5.5), NodeValue::Bool(true), err(pat!(NodeEvaluationError::ComparisonOperatorIncomptaibleOperands)),),
+        gt_7: (&OP_GT, NodeValue::Float(5.5), NodeValue::Bool(true), err(pat!(NodeEvaluationError::ComparisonOperatorIncomptaibleOperands { .. })),),
         gt_none_left: (&OP_GT, NodeValue::None, NodeValue::Int32(1), ok(eq(&NodeValue::None)),),
         gt_none_right: (&OP_GT, NodeValue::Int32(1), NodeValue::None, ok(eq(&NodeValue::None)),),
 
@@ -1134,7 +1182,7 @@ mod tests {
         gte_3: (&OP_GT_OR_EQ, NodeValue::Int32(2), NodeValue::Int32(2), ok(eq(&NodeValue::Bool(true))),),
         gte_4: (&OP_GT_OR_EQ, NodeValue::Int32(2), NodeValue::Float(5.5), ok(eq(&NodeValue::Bool(false))),),
         gte_5: (&OP_GT_OR_EQ, NodeValue::Float(5.5), NodeValue::Int32(2), ok(eq(&NodeValue::Bool(true))),),
-        gte_6: (&OP_GT_OR_EQ, NodeValue::Float(5.5), NodeValue::Bool(true), err(pat!(NodeEvaluationError::ComparisonOperatorIncomptaibleOperands)),),
+        gte_6: (&OP_GT_OR_EQ, NodeValue::Float(5.5), NodeValue::Bool(true), err(pat!(NodeEvaluationError::ComparisonOperatorIncomptaibleOperands { .. })),),
         gte_none_left: (&OP_GT_OR_EQ, NodeValue::None, NodeValue::Int32(1), ok(eq(&NodeValue::None)),),
         gte_none_right: (&OP_GT_OR_EQ, NodeValue::Int32(1), NodeValue::None, ok(eq(&NodeValue::None)),),
 
@@ -1144,7 +1192,7 @@ mod tests {
         lt_4: (&OP_LT, NodeValue::Int32(2), NodeValue::Int32(2), ok(eq(&NodeValue::Bool(false))),),
         lt_5: (&OP_LT, NodeValue::Int32(2), NodeValue::Float(5.5), ok(eq(&NodeValue::Bool(true))),),
         lt_6: (&OP_LT, NodeValue::Float(5.5), NodeValue::Int32(2), ok(eq(&NodeValue::Bool(false))),),
-        lt_7: (&OP_LT, NodeValue::Float(5.5), NodeValue::Bool(true), err(pat!(NodeEvaluationError::ComparisonOperatorIncomptaibleOperands)),),
+        lt_7: (&OP_LT, NodeValue::Float(5.5), NodeValue::Bool(true), err(pat!(NodeEvaluationError::ComparisonOperatorIncomptaibleOperands { .. })),),
         lt_none_left: (&OP_LT, NodeValue::None, NodeValue::Int32(1), ok(eq(&NodeValue::None)),),
         lt_none_right: (&OP_LT, NodeValue::Int32(1), NodeValue::None, ok(eq(&NodeValue::None)),),
 
@@ -1153,7 +1201,7 @@ mod tests {
         lte_3: (&OP_LT_OR_EQ, NodeValue::Int32(2), NodeValue::Int32(2), ok(eq(&NodeValue::Bool(true))),),
         lte_4: (&OP_LT_OR_EQ, NodeValue::Int32(2), NodeValue::Float(5.5), ok(eq(&NodeValue::Bool(true))),),
         lte_5: (&OP_LT_OR_EQ, NodeValue::Float(5.5), NodeValue::Int32(2), ok(eq(&NodeValue::Bool(false))),),
-        lte_6: (&OP_LT_OR_EQ, NodeValue::Float(5.5), NodeValue::Bool(true), err(pat!(NodeEvaluationError::ComparisonOperatorIncomptaibleOperands)),),
+        lte_6: (&OP_LT_OR_EQ, NodeValue::Float(5.5), NodeValue::Bool(true), err(pat!(NodeEvaluationError::ComparisonOperatorIncomptaibleOperands { .. })),),
         lte_none_left: (&OP_LT_OR_EQ, NodeValue::None, NodeValue::Int32(1), ok(eq(&NodeValue::None)),),
         lte_none_right: (&OP_LT_OR_EQ, NodeValue::Int32(1), NodeValue::None, ok(eq(&NodeValue::None)),),
 
@@ -1174,10 +1222,10 @@ mod tests {
         contains_message_2: (&OP_CONTAINS, NodeValue::MessageList(vec![Arc::<MockDynamicMessage>::clone(&*TEST_DYNAMIC_MESSAGE)]), NodeValue::Message(Arc::new(MockDynamicMessage::new(TestMessage::descriptor()))), ok(eq(&NodeValue::Bool(false))),),
         contains_none_left: (&OP_CONTAINS, NodeValue::None, NodeValue::Int32(2), ok(eq(&NodeValue::None)),),
         contains_none_right: (&OP_CONTAINS, NodeValue::Int32List(vec![2]), NodeValue::None, ok(eq(&NodeValue::None)),),
-        contains_not_a_list: (&OP_CONTAINS, NodeValue::Int32(2), NodeValue::Int32(2), err(pat!(NodeEvaluationError::ContainsOperatorIncompatibleOperands)),),
-        contains_incompatible_types_1: (&OP_CONTAINS, NodeValue::BoolList(vec![true, true, false]), NodeValue::Float(5.5), err(pat!(NodeEvaluationError::ContainsOperatorIncompatibleOperands)),),
-        contains_incompatible_types_2: (&OP_CONTAINS, NodeValue::Int32List(vec![1, 2, 3]), NodeValue::Float(2.0), err(pat!(NodeEvaluationError::ContainsOperatorIncompatibleOperands)),),
-        contains_incompatible_types_3: (&OP_CONTAINS, NodeValue::MessageList(vec![Arc::<MockDynamicMessage>::clone(&*TEST_DYNAMIC_MESSAGE)]), NodeValue::Bool(false), err(pat!(NodeEvaluationError::ContainsOperatorIncompatibleOperands)),),
+        contains_not_a_list: (&OP_CONTAINS, NodeValue::Int32(2), NodeValue::Int32(2), err(pat!(NodeEvaluationError::ContainsOperatorIncompatibleOperands { .. })),),
+        contains_incompatible_types_1: (&OP_CONTAINS, NodeValue::BoolList(vec![true, true, false]), NodeValue::Float(5.5), err(pat!(NodeEvaluationError::ContainsOperatorIncompatibleOperands { .. })),),
+        contains_incompatible_types_2: (&OP_CONTAINS, NodeValue::Int32List(vec![1, 2, 3]), NodeValue::Float(2.0), err(pat!(NodeEvaluationError::ContainsOperatorIncompatibleOperands { .. })),),
+        contains_incompatible_types_3: (&OP_CONTAINS, NodeValue::MessageList(vec![Arc::<MockDynamicMessage>::clone(&*TEST_DYNAMIC_MESSAGE)]), NodeValue::Bool(false), err(pat!(NodeEvaluationError::ContainsOperatorIncompatibleOperands { .. })),),
 
         not_contains_bool_1: (&OP_DOES_NOT_CONTAIN, NodeValue::BoolList(vec![true, true, true]), NodeValue::Bool(true), ok(eq(&NodeValue::Bool(false))),),
         not_contains_bool_2: (&OP_DOES_NOT_CONTAIN, NodeValue::BoolList(vec![true, true, true]), NodeValue::Bool(false), ok(eq(&NodeValue::Bool(true))),),
@@ -1196,10 +1244,10 @@ mod tests {
         not_contains_message_2: (&OP_DOES_NOT_CONTAIN, NodeValue::MessageList(vec![Arc::<MockDynamicMessage>::clone(&*TEST_DYNAMIC_MESSAGE)]), NodeValue::Message(Arc::new(MockDynamicMessage::new(TestMessage::descriptor()))), ok(eq(&NodeValue::Bool(true))),),
         not_contains_none_left: (&OP_DOES_NOT_CONTAIN, NodeValue::None, NodeValue::Int32(2), ok(eq(&NodeValue::None)),),
         not_contains_none_right: (&OP_DOES_NOT_CONTAIN, NodeValue::Int32List(vec![2]), NodeValue::None, ok(eq(&NodeValue::None)),),
-        not_contains_not_a_list: (&OP_DOES_NOT_CONTAIN, NodeValue::Int32(2), NodeValue::Int32(2), err(pat!(NodeEvaluationError::ContainsOperatorIncompatibleOperands)),),
-        not_contains_incompatible_types_1: (&OP_DOES_NOT_CONTAIN, NodeValue::BoolList(vec![true, true, false]), NodeValue::Float(5.5), err(pat!(NodeEvaluationError::ContainsOperatorIncompatibleOperands)),),
-        not_contains_incompatible_types_2: (&OP_DOES_NOT_CONTAIN, NodeValue::Int32List(vec![1, 2, 3]), NodeValue::Float(2.0), err(pat!(NodeEvaluationError::ContainsOperatorIncompatibleOperands)),),
-        not_contains_incompatible_types_3: (&OP_DOES_NOT_CONTAIN, NodeValue::MessageList(vec![Arc::<MockDynamicMessage>::clone(&*TEST_DYNAMIC_MESSAGE)]), NodeValue::Bool(false), err(pat!(NodeEvaluationError::ContainsOperatorIncompatibleOperands)),),
+        not_contains_not_a_list: (&OP_DOES_NOT_CONTAIN, NodeValue::Int32(2), NodeValue::Int32(2), err(pat!(NodeEvaluationError::ContainsOperatorIncompatibleOperands { .. })),),
+        not_contains_incompatible_types_1: (&OP_DOES_NOT_CONTAIN, NodeValue::BoolList(vec![true, true, false]), NodeValue::Float(5.5), err(pat!(NodeEvaluationError::ContainsOperatorIncompatibleOperands { .. })),),
+        not_contains_incompatible_types_2: (&OP_DOES_NOT_CONTAIN, NodeValue::Int32List(vec![1, 2, 3]), NodeValue::Float(2.0), err(pat!(NodeEvaluationError::ContainsOperatorIncompatibleOperands { .. })),),
+        not_contains_incompatible_types_3: (&OP_DOES_NOT_CONTAIN, NodeValue::MessageList(vec![Arc::<MockDynamicMessage>::clone(&*TEST_DYNAMIC_MESSAGE)]), NodeValue::Bool(false), err(pat!(NodeEvaluationError::ContainsOperatorIncompatibleOperands { .. })),),
     );
 
     parameterized_test!(
@@ -1238,7 +1286,7 @@ mod tests {
         floor_5: (&OP_FLOOR, NodeValue::Double(-0.99), ok(eq(&NodeValue::Int64(-1))),),
         floor_6: (&OP_FLOOR, NodeValue::Int64(-1), ok(eq(&NodeValue::Int64(-1))),),
         floor_none: (&OP_FLOOR, NodeValue::None, ok(eq(&NodeValue::None)),),
-        floor_non_numeric_fails: (&OP_FLOOR, NodeValue::Bool(true), err(pat!(NodeEvaluationError::RoundingOperatorIncompatibleOperands)),),
+        floor_non_numeric_fails: (&OP_FLOOR, NodeValue::Bool(true), err(pat!(NodeEvaluationError::RoundingOperatorIncompatibleOperands { .. })),),
 
         round_1: (&OP_ROUND, NodeValue::Double(0.1), ok(eq(&NodeValue::Int64(0))),),
         round_2: (&OP_ROUND, NodeValue::Float(2.9), ok(eq(&NodeValue::Int64(3))),),
@@ -1247,7 +1295,7 @@ mod tests {
         round_5: (&OP_ROUND, NodeValue::Double(-0.99), ok(eq(&NodeValue::Int64(-1))),),
         round_6: (&OP_ROUND, NodeValue::Int64(-1), ok(eq(&NodeValue::Int64(-1))),),
         round_none: (&OP_ROUND, NodeValue::None, ok(eq(&NodeValue::None)),),
-        round_non_numeric_fails: (&OP_ROUND, NodeValue::Bool(true), err(pat!(NodeEvaluationError::RoundingOperatorIncompatibleOperands)),),
+        round_non_numeric_fails: (&OP_ROUND, NodeValue::Bool(true), err(pat!(NodeEvaluationError::RoundingOperatorIncompatibleOperands { .. })),),
 
         ceil_1: (&OP_CEIL, NodeValue::Double(0.1), ok(eq(&NodeValue::Int64(1))),),
         ceil_2: (&OP_CEIL, NodeValue::Float(2.9), ok(eq(&NodeValue::Int64(3))),),
@@ -1256,6 +1304,6 @@ mod tests {
         ceil_5: (&OP_CEIL, NodeValue::Double(-0.99), ok(eq(&NodeValue::Int64(0))),),
         ceil_6: (&OP_CEIL, NodeValue::Int64(-1), ok(eq(&NodeValue::Int64(-1))),),
         ceil_none: (&OP_ROUND, NodeValue::None, ok(eq(&NodeValue::None)),),
-        ceil_non_numeric_fails: (&OP_CEIL, NodeValue::Bool(true), err(pat!(NodeEvaluationError::RoundingOperatorIncompatibleOperands)),),
+        ceil_non_numeric_fails: (&OP_CEIL, NodeValue::Bool(true), err(pat!(NodeEvaluationError::RoundingOperatorIncompatibleOperands { .. })),),
     );
 }

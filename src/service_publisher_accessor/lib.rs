@@ -1,4 +1,16 @@
-// Copyright 2023 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 //! Provides access to Service Publishers.
 
@@ -7,12 +19,15 @@ mod sub_sampling_interval;
 pub use sub_sampling_interval::SubSamplingInterval;
 
 use async_trait::async_trait;
+use protobuf::MessageDyn;
 use protobuf::reflect::MessageDescriptor;
 use protobuf::well_known_types::any::Any;
-use protobuf::MessageDyn;
 use sdv_status_rs::SdvStatus;
 use std::fmt;
+use std::fmt::Debug;
+use std::fmt::Display;
 use std::sync::Arc;
+use uuid::Uuid;
 
 /// Errors related to Service Publisher Accessor
 #[derive(Debug, thiserror::Error)]
@@ -42,7 +57,39 @@ pub enum ServicePublisherAccessorError {
     ServiceNotSupported,
 }
 
+/// Unique identifier of a message, or of a group of messages if sent via Data Tunnel
+#[derive(Debug, Default, Copy, Clone, PartialEq, Eq, Hash)]
+pub struct MessageId(Uuid);
+
+impl MessageId {
+    /// Generates a new unique `MessageId`.
+    pub fn new() -> Self {
+        Self(Uuid::new_v4())
+    }
+}
+
+impl Display for MessageId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// Callback that is called when a new message is available.
+pub type NewMessageCallback = Box<
+    dyn FnMut(Result<(Box<dyn MessageDyn>, Option<MessageId>), ServicePublisherAccessorError>)
+        + Send
+        + Sync,
+>;
+
+/// Callback that is called when a subscription is cancelled/ended by the
+/// underlying data provider.
+pub type CancellationCallback = Box<dyn FnOnce() + Send + Sync>;
+
+/// Callback that is called when a service becomes available.
+pub type AvailabilityCallback = Arc<dyn Fn() + Send + Sync>;
+
 /// Interface of an entity that provides access to Service Publishers.
+#[mockall::automock]
 #[async_trait]
 pub trait ServicePublisherAccessor: Send + Sync {
     /// Returns metadata of the specified service publisher.
@@ -63,16 +110,14 @@ pub trait ServicePublisherAccessor: Send + Sync {
 
     /// Attempts to create subscription to the new messages from the publisher
     /// specified by the service name with certain configuration, if provided.
-    async fn create_subscription(
-        &self,
-        service_name: &str,
-        configuration: Option<&Any>,
+    async fn create_subscription<'a>(
+        &'a self,
+        service_name: &'a str,
+        configuration: Option<&'a Any>,
         fetch_last_message: bool,
-        sub_sampling_interval: &SubSamplingInterval,
-        new_message_callback: Box<
-            dyn FnMut(Result<Box<dyn MessageDyn>, ServicePublisherAccessorError>) + Send + Sync,
-        >,
-        cancellation_callback: Box<dyn FnOnce() + Send + Sync>,
+        sub_sampling_interval: &'a SubSamplingInterval,
+        new_message_callback: NewMessageCallback,
+        cancellation_callback: CancellationCallback,
     ) -> Result<CreateSubscriptionOutcome, ServicePublisherAccessorError>;
 
     /// Registers a callback that will be called when a service with the specified string
@@ -80,11 +125,12 @@ pub trait ServicePublisherAccessor: Send + Sync {
     async fn register_availability_callback(
         &self,
         service_name: &str,
-        callback: &Arc<dyn Fn() + Send + Sync>,
+        callback: &AvailabilityCallback,
     ) -> anyhow::Result<Option<Box<dyn AvailabilityCallbackRegistration>>>;
 }
 
 /// Interface of the availability callback registration.
+#[mockall::automock]
 #[async_trait]
 pub trait AvailabilityCallbackRegistration: Send + Sync {
     /// Unregisters the callback.
@@ -108,19 +154,55 @@ pub struct ServicePublisherMetadata {
     pub message_descriptor: MessageDescriptor,
 }
 
+/// Represents the outcome of whether `fetch_last_message` was enabled, disabled, or is not
+/// supported by the service publisher.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+pub enum FetchLastMessageOutcome {
+    /// `fetch_last_message` is not supported by this service publisher.
+    NotSupported,
+    /// `fetch_last_message` is supported and enabled for this service publisher.
+    Enabled,
+    /// `fetch_last_message` is supported but disabled for this service publisher.
+    Disabled,
+}
+
+impl FetchLastMessageOutcome {
+    /// Creates an instance of `Self` that is either `Self::Enabled` or `Self::Disabled`.
+    pub fn new_supported(enabled: bool) -> Self {
+        if enabled { Self::Enabled } else { Self::Disabled }
+    }
+}
+
 /// Successful result of subscription creation.
 pub enum CreateSubscriptionOutcome {
     /// Service publisher is available and a subscription was successfully created.
-    Subscribed(Box<dyn ServicePublisherSubscription>),
+    Subscribed {
+        /// The subscription handle.
+        subscription: Box<dyn ServicePublisherSubscription>,
+        /// Whether the subscription supports `fetch_last_message` and whether it is enabled or not.
+        fetch_last_message_outcome: FetchLastMessageOutcome,
+    },
     /// The service with the specified service name is not registered.
     NotRegistered {
         /// New message callback passed to the create subscription call.
-        new_message_callback: Box<
-            dyn FnMut(Result<Box<dyn MessageDyn>, ServicePublisherAccessorError>) + Send + Sync,
-        >,
+        new_message_callback: NewMessageCallback,
         /// Cancellation callback passed to the create subscription call.
-        cancellation_callback: Box<dyn FnOnce() + Send + Sync>,
+        cancellation_callback: CancellationCallback,
     },
+}
+
+impl fmt::Debug for CreateSubscriptionOutcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Subscribed { fetch_last_message_outcome, subscription: _ } => f
+                .debug_struct("Subscribed")
+                .field("fetch_last_message_outcome", fetch_last_message_outcome)
+                .finish_non_exhaustive(),
+            Self::NotRegistered { new_message_callback: _, cancellation_callback: _ } => {
+                f.debug_struct("NotRegistered").finish_non_exhaustive()
+            }
+        }
+    }
 }
 
 /// Successful result of getting a message provider.
@@ -135,32 +217,39 @@ pub enum GetMessageProviderOutcome {
 
 impl fmt::Debug for GetMessageProviderOutcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}",
-            match self {
-                Self::Success(_) => "Success(<provider>)",
-                Self::GetNotSupported => "GetNotSupported",
-                Self::NotRegistered => "NotRegistered",
-            }
-        )
+        match self {
+            Self::Success(_) => f.debug_tuple("Success").finish_non_exhaustive(),
+            Self::GetNotSupported => write!(f, "GetNotSupported"),
+            Self::NotRegistered => write!(f, "NotRegistered"),
+        }
     }
 }
 
 /// Interface of the Service Publisher subscription.
+#[mockall::automock]
 #[async_trait]
-pub trait ServicePublisherSubscription: Send + Sync {
+pub trait ServicePublisherSubscription: Send + Sync + Debug {
     /// Ends the underlying subscription.
     async fn unsubscribe(self: Box<Self>);
 }
 
-impl CreateSubscriptionOutcome {
-    /// Returns the contained Subscribed value, consuming the self value.
-    /// Panics if the value is not Subscribed.
-    pub fn unwrap(self) -> Box<dyn ServicePublisherSubscription> {
-        match self {
-            Self::Subscribed(subscription) => subscription,
-            Self::NotRegistered { .. } => panic!("Unexpected result: Not Registered"),
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fetch_last_message_outcome_new_supported() {
+        assert_eq!(FetchLastMessageOutcome::new_supported(true), FetchLastMessageOutcome::Enabled);
+        assert_eq!(
+            FetchLastMessageOutcome::new_supported(false),
+            FetchLastMessageOutcome::Disabled
+        );
+    }
+
+    #[test]
+    fn message_id_new_generates_unique_ids() {
+        let id1 = MessageId::new();
+        let id2 = MessageId::new();
+        assert_ne!(id1, id2);
     }
 }

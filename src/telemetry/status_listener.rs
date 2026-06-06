@@ -1,10 +1,22 @@
-// Copyright 2024 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 use google_sdv_telemetry::aidl::google::sdv::telemetry::{
-    status::TelemetryServiceStatus::TelemetryServiceStatus,
-    status::TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes,
     ITelemetryApiStatusListener::ITelemetryApiStatusListener,
     ITelemetryMiscStatusListener::ITelemetryMiscStatusListener,
+    status::TelemetryServiceStatus::TelemetryServiceStatus,
+    status::TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes,
 };
 use log::warn;
 use parking_lot::Mutex;
@@ -169,12 +181,13 @@ mod tests {
     use super::*;
 
     use binder::BinderFeatures;
+    use google_sdv_telemetry::aidl::google::sdv::telemetry::ITelemetryApiStatusListener::BnTelemetryApiStatusListener;
+    use google_sdv_telemetry::aidl::google::sdv::telemetry::ITelemetryMiscStatusListener::BnTelemetryMiscStatusListener;
     use google_sdv_telemetry::aidl::google::sdv::telemetry::status::{
         StatusDetails::AggregationPublisherErrorDetails::AggregationPublisherErrorDetails,
         StatusDetails::StatusDetails,
     };
-    use google_sdv_telemetry::aidl::google::sdv::telemetry::ITelemetryApiStatusListener::BnTelemetryApiStatusListener;
-    use google_sdv_telemetry::aidl::google::sdv::telemetry::ITelemetryMiscStatusListener::BnTelemetryMiscStatusListener;
+    use sdv_telemetry_test_utils::assert_matches;
     use std::sync::Arc;
 
     #[derive(Clone)]
@@ -418,10 +431,7 @@ mod tests {
             .set_misc_status_listener(binder_misc_status_listener)
             .unwrap_err();
 
-        assert!(
-            matches!(&err, SetMiscStatusListenerError::ListenerAlreadySet),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, SetMiscStatusListenerError::ListenerAlreadySet);
     }
 
     #[test]

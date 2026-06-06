@@ -1,23 +1,34 @@
-// Copyright 2023 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 //! This module implements the ITelemetryService AIDL interface
 
+mod component_tests;
 mod metrics_config_manager;
 mod metrics_config_orchestrator;
 mod metrics_config_orchestrator_factory;
+mod metrics_config_uuid;
 mod metrics_report_listener;
+mod mock_service_publisher_accessor;
 mod status_listener;
 mod status_reporter;
 
 pub mod service_publisher_manager;
 
-#[cfg(test)]
-mod mock_service_publisher_accessor;
-
 // External dependencies.
 use async_trait::async_trait;
 use google_sdv_telemetry::aidl::google::sdv::telemetry::{
-    status::TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes,
     ITelemetryApiStatusListener::ITelemetryApiStatusListener,
     ITelemetryConfigListListener::ITelemetryConfigListListener,
     ITelemetryMiscStatusListener::ITelemetryMiscStatusListener,
@@ -25,6 +36,7 @@ use google_sdv_telemetry::aidl::google::sdv::telemetry::{
     ITelemetryReportListener::ITelemetryReportListener,
     ITelemetryReportReadyListener::ITelemetryReportReadyListener,
     ITelemetryService::ITelemetryServiceAsyncServer,
+    status::TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes,
 };
 use log::{error, info, warn};
 use protobuf::Message;
@@ -52,19 +64,19 @@ const INACTIVE_CONFIGS_DATA_DIR: &str = "telemetry/inactive_configs";
 fn get_error_code_and_message(err: ConfigManagerError) -> (StatusCodes, String) {
     let err_code = match err {
         ConfigManagerError::ConfigOrchestratorError { ref error } => match error {
-            ConfigOrchestratorError::DuplicatePublisherDefinition { .. }
+            ConfigOrchestratorError::CycledSourcesTriggers
+            | ConfigOrchestratorError::DuplicateSourceDefinition { .. }
             | ConfigOrchestratorError::DuplicateTriggerDefinition { .. }
-            | ConfigOrchestratorError::DuplicateMetricsReportConfigName { .. }
-            | ConfigOrchestratorError::CycledPublishersTriggers
-            | ConfigOrchestratorError::InvalidDependency { .. }
             | ConfigOrchestratorError::DuplicateMetricsConfigUuid { .. }
-            | ConfigOrchestratorError::InvalidMetricsReportConfig { .. }
-            | ConfigOrchestratorError::InvalidPublisherDefinition { .. }
-            | ConfigOrchestratorError::InvalidTriggerDefinition { .. }
-            | ConfigOrchestratorError::InvalidDescriptorProtos { .. }
-            | ConfigOrchestratorError::NoStartTriggerDefined
+            | ConfigOrchestratorError::DuplicateMetricsReportConfigName { .. }
             | ConfigOrchestratorError::InvalidExpressionNodes { .. }
-            | ConfigOrchestratorError::InvalidPublisherAndDescriptorCombination { .. } => {
+            | ConfigOrchestratorError::InvalidDependency { .. }
+            | ConfigOrchestratorError::InvalidDescriptorProtos { .. }
+            | ConfigOrchestratorError::InvalidMetricsReportConfig { .. }
+            | ConfigOrchestratorError::InvalidSourceAndDescriptorCombination { .. }
+            | ConfigOrchestratorError::InvalidSourceDefinition { .. }
+            | ConfigOrchestratorError::InvalidTriggerDefinition { .. }
+            | ConfigOrchestratorError::NoStartTriggerDefined => {
                 StatusCodes::ADD_METRICS_CONFIG_FAILED
             }
             ConfigOrchestratorError::InvalidMetricsConfigUuid { .. }
@@ -92,6 +104,7 @@ fn get_error_code_and_message(err: ConfigManagerError) -> (StatusCodes, String) 
 /// This struct is defined to implement ITelemetryService AIDL interface.
 pub struct SdvTelemetryService {
     data: Arc<SdvTelemetryServiceData>,
+    dump_manager: Arc<sdv_debug_utils::DebugManager>,
 }
 
 struct SdvTelemetryServiceData {
@@ -103,16 +116,25 @@ struct SdvTelemetryServiceData {
     status_listener: Arc<dyn StatusListener>,
 }
 
-impl binder::Interface for SdvTelemetryService {}
+impl binder::Interface for SdvTelemetryService {
+    fn dump(
+        &self,
+        writer: &mut dyn std::io::Write,
+        args: &[&std::ffi::CStr],
+    ) -> Result<(), binder::StatusCode> {
+        self.dump_manager.dump(writer, args)
+    }
+}
 
 impl SdvTelemetryService {
     /// Instantiates an instance of SdvTelemetryService
-    #[instrument(skip(service_publisher_manager))]
+    #[instrument(skip(service_publisher_manager, dump_manager))]
     pub async fn new(
         root_path: &str,
         config_store_size: usize,
         service_publisher_manager: Arc<dyn ServicePublisherAccessor>,
         pal: Arc<dyn PlatformAbstractionLayer>,
+        dump_manager: Arc<sdv_debug_utils::DebugManager>,
     ) -> Option<Self> {
         let (active_dir_path, inactive_dir_path) = if !root_path.is_empty() {
             (
@@ -146,6 +168,7 @@ impl SdvTelemetryService {
             move |report| report_listener.on_report_ready(report),
             status_reporter,
             Box::new(MetricsConfigOrchestratorFactoryImpl),
+            Arc::clone(&dump_manager),
         )
         .await;
 
@@ -157,12 +180,14 @@ impl SdvTelemetryService {
             }
         };
 
+        dump_manager.set_agent_state("Initialized.");
         Some(SdvTelemetryService {
             data: Arc::new(SdvTelemetryServiceData {
                 metrics_config_manager: config_manager,
                 metrics_report_listener: report_listener_clone,
                 status_listener,
             }),
+            dump_manager,
         })
     }
 }
@@ -186,7 +211,9 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
                         error!("Unable to add Metrics Config: {e:?}");
                         get_error_code_and_message(e)
                     },
-                    |config_uuid| (StatusCodes::TELEMETRY_SERVICE_API_CALL_SUCCESS, config_uuid),
+                    |config_uuid| {
+                        (StatusCodes::TELEMETRY_SERVICE_API_CALL_SUCCESS, config_uuid.to_string())
+                    },
                 );
 
             data.status_listener.send_api_status(api_call_id, status_code, &status_message);
@@ -324,7 +351,7 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
             if let Err(e) = config_list_listener.deref().sendConfigList(
                 StatusCodes::TELEMETRY_SERVICE_API_CALL_SUCCESS,
                 "",
-                &uuids,
+                &uuids.into_iter().map(|uuid| uuid.to_string()).collect::<Vec<_>>(),
             ) {
                 warn!("Unable to send config list to the client: {e:?}");
             }
@@ -348,7 +375,7 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
             if let Err(e) = config_list_listener.deref().sendConfigList(
                 StatusCodes::TELEMETRY_SERVICE_API_CALL_SUCCESS,
                 "",
-                &uuids,
+                &uuids.into_iter().map(|uuid| uuid.to_string()).collect::<Vec<_>>(),
             ) {
                 warn!("Unable to send config list to the client: {e:?}");
             }
@@ -523,7 +550,6 @@ mod tests {
 
     use binder::BinderFeatures;
     use google_sdv_telemetry::aidl::google::sdv::telemetry::{
-        status::TelemetryServiceStatus::TelemetryServiceStatus,
         ITelemetryApiStatusListener::BnTelemetryApiStatusListener,
         ITelemetryConfigListListener::BnTelemetryConfigListListener,
         ITelemetryMiscStatusListener::BnTelemetryMiscStatusListener,
@@ -531,6 +557,7 @@ mod tests {
         ITelemetryReportListener::BnTelemetryReportListener,
         ITelemetryReportReadyListener::BnTelemetryReportReadyListener,
         MetricsReportInfo::MetricsReportInfo,
+        status::TelemetryServiceStatus::TelemetryServiceStatus,
     };
     use parking_lot::Mutex;
     use protobuf::Message;
@@ -801,9 +828,11 @@ mod tests {
             status_code: StatusCodes,
             status_message: &str,
         ) {
-            let Some(status_sender) = self.status_senders.lock().remove(&api_call_id) else {
-                panic!("Received unexpected API call id: {api_call_id}");
-            };
+            let status_sender = self
+                .status_senders
+                .lock()
+                .remove(&api_call_id)
+                .unwrap_or_else(|| panic!("Received unexpected API call id {api_call_id}"));
             status_sender.send((status_code, status_message.to_owned())).unwrap();
         }
 
@@ -866,6 +895,7 @@ mod tests {
                 MAX_PERSISTENT_CONFIGURATION_SIZE_MB,
                 Arc::new(MockServicePublisherAccessor::new()),
                 new_stub_pal(),
+                Arc::new(sdv_debug_utils::DebugManager::new("Test Dump Manager")),
             )
             .await
             .unwrap();
@@ -1219,7 +1249,9 @@ mod tests {
         );
 
         let config_uuids = [UUID1.to_string(), UUID2.to_string()];
-        test_environment.metrics_config_manager.populate_active_configs(config_uuids.to_vec());
+        test_environment.metrics_config_manager.populate_active_configs(
+            config_uuids.iter().map(|uuid| uuid.parse().unwrap()).collect::<Vec<_>>(),
+        );
         let status_receiver = config_list_listener.expect_call();
 
         test_environment
@@ -1231,9 +1263,11 @@ mod tests {
         let (status_code, _status_message) = status_receiver.await.unwrap();
         assert_eq!(StatusCodes::TELEMETRY_SERVICE_API_CALL_SUCCESS, status_code);
         assert_eq!(1, test_environment.get_num_get_active_config_calls());
-        assert!(config_uuids
-            .iter()
-            .all(|item| config_list_listener.get_metrics_config_list().contains(item)));
+        assert!(
+            config_uuids
+                .iter()
+                .all(|item| config_list_listener.get_metrics_config_list().contains(item))
+        );
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -1251,7 +1285,9 @@ mod tests {
         );
 
         let config_uuids = [UUID1.to_string(), UUID2.to_string()];
-        test_environment.metrics_config_manager.populate_inactive_configs(config_uuids.to_vec());
+        test_environment.metrics_config_manager.populate_inactive_configs(
+            config_uuids.iter().map(|uuid| uuid.parse().unwrap()).collect::<Vec<_>>(),
+        );
         let status_receiver = config_list_listener.expect_call();
 
         test_environment
@@ -1263,9 +1299,11 @@ mod tests {
         let (status_code, _status_message) = status_receiver.await.unwrap();
         assert_eq!(StatusCodes::TELEMETRY_SERVICE_API_CALL_SUCCESS, status_code);
         assert_eq!(1, test_environment.get_num_get_inactive_config_calls());
-        assert!(config_uuids
-            .iter()
-            .all(|item| config_list_listener.get_metrics_config_list().contains(item)));
+        assert!(
+            config_uuids
+                .iter()
+                .all(|item| config_list_listener.get_metrics_config_list().contains(item))
+        );
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -1582,9 +1620,11 @@ mod tests {
         let (status_code, status_message) = status_receiver.await.unwrap();
         assert_eq!(status_code, StatusCodes::TELEMETRY_SERVICE_API_CALL_SUCCESS);
         assert_eq!(status_message, "Number of ready reports: 0");
-        assert!(ready_reports_info_listener
-            .get_ready_reports_info()
-            .expect("Ready reports info should be set")
-            .is_empty());
+        assert!(
+            ready_reports_info_listener
+                .get_ready_reports_info()
+                .expect("Ready reports info should be set")
+                .is_empty()
+        );
     }
 }

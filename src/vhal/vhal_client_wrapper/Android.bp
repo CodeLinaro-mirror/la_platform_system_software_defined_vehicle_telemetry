@@ -1,0 +1,90 @@
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+cc_defaults {
+    name: "libsdv_telemetry_vhal_client_wrapper_defaults",
+    defaults: [
+        "sdv_telemetry@cc_defaults",
+        "vhalclient_defaults",
+    ],
+    shared_libs: [
+        // keep-sorted start
+        "libbase",
+        "liblog",
+        // keep-sorted end
+    ],
+    static_libs: [
+        // keep-sorted start
+        "libcxx",
+        // keep-sorted end
+    ],
+}
+
+cc_library_static {
+    name: "libsdv_telemetry_vhal_client_wrapper",
+    defaults: [
+        "libsdv_telemetry_vhal_client_wrapper_defaults",
+    ],
+    srcs: ["vhal_client_wrapper.cpp"],
+    shared_libs: [
+        // keep-sorted start
+        "libvhalclient",
+        // keep-sorted end
+    ],
+    generated_headers: [
+        "cxx-bridge-header",
+        "libsdv_telemetry_cxx_vhal_client_wrapper_bridge_header",
+    ],
+    generated_sources: [
+        "libsdv_telemetry_cxx_vhal_client_wrapper_bridge_code",
+    ],
+    export_generated_headers: [
+        "cxx-bridge-header",
+        "libsdv_telemetry_cxx_vhal_client_wrapper_bridge_header",
+    ],
+    static_libs: [
+        // keep-sorted start
+        "libgtest",
+        // keep-sorted end
+    ],
+    export_include_dirs: ["."],
+    cflags: [
+        // Make sure that the log tag is 23 characters or less, otherwise it
+        // will be truncated!
+        "-DLOG_TAG=\"TelemetryVhalClient\"",
+    ],
+    visibility: ["//system/software_defined_vehicle/telemetry:__subpackages__"],
+}
+
+cc_test {
+    name: "sdv_ivi_telemetry_unit_vhal_client_wrapper_test",
+    defaults: [
+        "libsdv_telemetry_vhal_client_wrapper_defaults",
+    ],
+    srcs: [
+        "tests/vhal_client_wrapper_test.cpp",
+    ],
+    static_libs: [
+        // keep-sorted start
+        "libgmock",
+        "libsdv_telemetry_cxx_vhal_client_wrapper_bridge",
+        "libsdv_telemetry_vhal_client_wrapper",
+        "libvhalclient",
+        // keep-sorted end
+    ],
+    test_suites: [
+        "device-tests",
+        "automotive-tests",
+    ],
+}

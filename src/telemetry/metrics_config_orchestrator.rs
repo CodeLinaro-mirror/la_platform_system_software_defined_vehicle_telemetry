@@ -1,4 +1,16 @@
-// Copyright 2023 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 mod async_event_processor;
 mod descriptor_provider;
@@ -22,10 +34,10 @@ mod trigger_factory;
 
 // External dependencies.
 use async_trait::async_trait;
-use log::{debug, error};
+use log::debug;
 use parking_lot::Mutex;
-use protobuf::reflect::FileDescriptor;
 use protobuf::well_known_types::timestamp::Timestamp;
+use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::node_factory::{NodeFactory, NodeFactoryContext, NodeFactoryImpl};
 use sdv_telemetry_expr::{
     node::Node, node_error::NodeError, node_evaluation_context::NodeEvaluationContext,
@@ -37,22 +49,21 @@ use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::fiel
     MinAggregation, NoAggregation, StdDevAggregation, SumAggregation, VectorAggregation,
 };
 use sdv_telemetry_proto_rust::metrics_configuration::{
-    metrics_report::ReportReason, publisher::Publisher_type as PublisherTypeProto,
-    trigger::Trigger_type as TriggerTypeProto, MetricsConfig as MetricsConfigProto, MetricsReport,
-    Publisher as PublisherProto, Trigger as TriggerProto,
+    MetricsConfig as MetricsConfigProto, MetricsReport, Source as SourceProto,
+    Trigger as TriggerProto, metrics_report::ReportReason, source::Source_type as SourceTypeProto,
+    trigger::Trigger_type as TriggerTypeProto,
 };
 use sdv_telemetry_service_publisher_accessor::ServicePublisherAccessor;
+use sdv_telemetry_utils::collection_extension::HashMapExtension;
 use sdv_telemetry_utils::countdown_latch::{Level, MultiLevelCountdownLatch};
-use sdv_telemetry_utils::{
-    collection_extension::HashMapExtension, descriptor_utils::WELL_KNOWN_FILE_DESCRIPTORS,
-};
+use sdv_telemetry_utils::descriptor_utils::FileDescriptorsAndWkts;
 use std::collections::{HashMap, HashSet};
 use std::marker::Sync;
 use std::sync::Arc;
 use tokio::sync::Mutex as AsyncMutex;
-use uuid::Uuid;
 
 // Crate dependencies.
+use crate::metrics_config_uuid::MetricsConfigUuid;
 use crate::status_reporter::StatusReporter;
 
 // Child module dependencies.
@@ -82,18 +93,14 @@ use trigger_factory::{
     TriggerFactoryValidateContext,
 };
 
-const PUBLISHER: &str = "publisher";
+const SOURCE: &str = "source";
 const TRIGGER: &str = "trigger";
-
-fn is_valid_uuid_format(uuid_str: &str) -> bool {
-    Uuid::try_parse(uuid_str).is_ok()
-}
 
 /// Interface of a service that orchestrates lifecycle of Metrics Configurations.
 #[async_trait]
 pub trait MetricsConfigOrchestrator {
     /// get list of currently active metrics configs.
-    fn get_active_metrics_config_uuids(&self) -> Vec<String>;
+    fn get_active_metrics_config_uuids(&self) -> Vec<MetricsConfigUuid>;
 
     /// Initialize lifecycle of the specified Metrics Configuration.
     async fn initialize_config(
@@ -102,7 +109,10 @@ pub trait MetricsConfigOrchestrator {
     ) -> Result<(), MetricsConfigOrchestratorError>;
 
     /// Finish lifecycle of Metrics Configuration with the specified uuid.
-    async fn finish_config(&self, config_uuid: &str) -> Result<(), MetricsConfigOrchestratorError>;
+    async fn finish_config(
+        &self,
+        config_uuid: &MetricsConfigUuid,
+    ) -> Result<(), MetricsConfigOrchestratorError>;
 
     /// Verify that Metrics Configuration is valid.
     async fn validate_config(
@@ -113,14 +123,14 @@ pub trait MetricsConfigOrchestrator {
 
 #[derive(thiserror::Error, Debug)]
 pub(crate) enum MetricsConfigOrchestratorError {
-    #[error("Cycle detected in the publisher and trigger dependency graph")]
-    CycledPublishersTriggers,
-    #[error("Duplicate definition of publisher {publisher_name}")]
-    DuplicatePublisherDefinition { publisher_name: String },
+    #[error("Cycle detected in the source and trigger dependency graph")]
+    CycledSourcesTriggers,
+    #[error("Duplicate definition of source {source_name}")]
+    DuplicateSourceDefinition { source_name: String },
     #[error("Duplicate definition of trigger {trigger_name}")]
     DuplicateTriggerDefinition { trigger_name: String },
     #[error("Duplicate Metrics Config UUID: {uuid}")]
-    DuplicateMetricsConfigUuid { uuid: String },
+    DuplicateMetricsConfigUuid { uuid: MetricsConfigUuid },
     #[error("Duplicate definition of metrics report config {name}")]
     DuplicateMetricsReportConfigName { name: String },
     #[error("Invalid expression nodes. Reason: {e}")]
@@ -139,36 +149,39 @@ pub(crate) enum MetricsConfigOrchestratorError {
         report_config_name: String,
         factory_error: MetricsReportGeneratorFactoryError,
     },
-    #[error("Unable to create DescriptorProvider because of an invalid publisher: {error}")]
-    InvalidPublisherAndDescriptorCombination {
+    #[error("Unable to create DescriptorProvider because of an invalid source: {error}")]
+    InvalidSourceAndDescriptorCombination {
         #[from]
         error: DescriptorProviderFactoryError,
     },
-    #[error("Invalid definition for publisher {publisher_name}: {factory_error}")]
-    InvalidPublisherDefinition { publisher_name: String, factory_error: PublisherFactoryError },
+    #[error("Invalid definition for source {source_name}: {factory_error}")]
+    InvalidSourceDefinition { source_name: String, factory_error: PublisherFactoryError },
     #[error("Invalid definition for trigger {trigger_name}: {factory_error}")]
     InvalidTriggerDefinition { trigger_name: String, factory_error: TriggerFactoryError },
     #[error("Metrics Config with UUID {uuid} not found")]
-    MetricsConfigNotFound { uuid: String },
+    MetricsConfigNotFound { uuid: MetricsConfigUuid },
     #[error("End trigger cannot be set if start trigger is not set")]
     NoStartTriggerDefined,
 }
 
 /// Struct for default implementation of MetricsConfigOrchestrator.
 pub(super) struct MetricsConfigOrchestratorImpl {
-    configs: Mutex<HashMap<String, Arc<MetricsConfig>>>,
+    configs: Mutex<HashMap<MetricsConfigUuid, Arc<MetricsConfig>>>,
     descriptor_provider_factory: Box<dyn DescriptorProviderFactory>,
     metrics_report_generator_factory: Box<dyn MetricsReportGeneratorFactory>,
     node_factory: Box<dyn NodeFactory>,
     publisher_factory: Box<dyn PublisherFactory>,
     trigger_factory: Box<dyn TriggerFactory>,
+    dump_manager: Arc<sdv_debug_utils::DebugManager>,
 
     /// Used to fetch data from service publishers
     service_publisher_manager: Arc<dyn ServicePublisherAccessor>,
 
     /// The function that is called when finish trigger of a Metrics Config is fired.
     finish_trigger_fired_callback: Arc<
-        dyn Fn(String, Arc<NodeEvaluationContext>, Level, MultiLevelCountdownLatch) + Send + Sync,
+        dyn Fn(MetricsConfigUuid, Arc<NodeEvaluationContext>, Level, MultiLevelCountdownLatch)
+            + Send
+            + Sync,
     >,
 
     /// The function that is called when a new Metrics Report is ready.
@@ -176,7 +189,7 @@ pub(super) struct MetricsConfigOrchestratorImpl {
 }
 
 pub(super) struct MetricsConfig {
-    uuid: String,
+    uuid: MetricsConfigUuid,
     state: AsyncMutex<MetricsConfigState>,
     metrics_report_generators: Vec<Arc<dyn MetricsReportGenerator>>,
     ordered_publisher_names: OrderedPublisherNames,
@@ -184,6 +197,39 @@ pub(super) struct MetricsConfig {
     start_trigger: Option<Arc<dyn Trigger>>,
     end_trigger: Option<Arc<dyn Trigger>>,
     finish_trigger: Option<Arc<dyn Trigger>>,
+    retain_aggregations_on_stop: bool,
+}
+
+impl DumpStateReporter for MetricsConfig {
+    fn dump(
+        &self,
+        writer: &mut dyn std::io::Write,
+        args: &[&std::ffi::CStr],
+    ) -> Result<(), std::io::Error> {
+        writeln!(writer, "UUID: {}", self.uuid)?;
+        writeln!(writer, "State: {:?}", *self.state.blocking_lock())?;
+        writeln!(writer, "Number of report generators: {}", self.metrics_report_generators.len())?;
+        writeln!(writer, "Number of publishers: {}", self.publishers.len())?;
+        for publisher in self.publishers.values() {
+            publisher.dump(writer, args)?;
+        }
+        if let Some(start_trigger) = &self.start_trigger {
+            write!(writer, "Start trigger: ")?;
+            start_trigger.dump(writer, args)?;
+            writeln!(writer)?;
+        }
+        if let Some(end_trigger) = &self.end_trigger {
+            write!(writer, "End trigger: ")?;
+            end_trigger.dump(writer, args)?;
+            writeln!(writer)?;
+        }
+        if let Some(finish_trigger) = &self.finish_trigger {
+            write!(writer, "Finish trigger: ")?;
+            finish_trigger.dump(writer, args)?;
+            writeln!(writer)?;
+        }
+        Ok(())
+    }
 }
 
 /// Lifecycle state of the metrics config.
@@ -199,25 +245,24 @@ pub(super) enum MetricsConfigState {
     Finished,
 }
 
-// Topologically sorted publisher names grouped by their required time of activation
+// Topologically sorted publisher names grouped by their required time of starting data collection
 pub(super) struct OrderedPublisherNames {
-    // List of names of publishers which should be activated when the config is initialized,
-    // i.e. when no start_trigger is set or start_trigger firing depends on these publishers
-    on_config_initialization: Vec<String>,
-    // List of names of publishers which should be activated only when data collection is started,
-    // i.e. after start_trigger firing
-    on_start_trigger_fired: Vec<String>,
+    // Publishers that start data collection on config initialization. This includes publishers
+    // that the start trigger depends on, or all publishers if no start trigger is defined.
+    start_collection_on_init: Vec<String>,
+    // Publishers that start data collection only after the start trigger fires.
+    start_collection_on_start_trigger: Vec<String>,
 }
 
 enum DependencyContainer<'a> {
-    Publisher { publisher_proto: &'a PublisherProto },
+    Publisher { source_proto: &'a SourceProto },
     Trigger { trigger_proto: &'a TriggerProto },
 }
 
 #[async_trait]
 impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
-    fn get_active_metrics_config_uuids(&self) -> Vec<String> {
-        self.configs.lock().keys().cloned().collect()
+    fn get_active_metrics_config_uuids(&self) -> Vec<MetricsConfigUuid> {
+        self.configs.lock().keys().copied().collect()
     }
 
     async fn initialize_config(
@@ -226,25 +271,21 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
     ) -> Result<(), MetricsConfigOrchestratorError> {
         let activation_timestamp = Timestamp::now();
 
-        if !is_valid_uuid_format(&config_proto.uuid) {
-            return Err(MetricsConfigOrchestratorError::InvalidMetricsConfigUuid {
+        let uuid = config_proto.uuid.parse().map_err(|_err| {
+            MetricsConfigOrchestratorError::InvalidMetricsConfigUuid {
                 uuid: config_proto.uuid.to_owned(),
-            });
-        }
+            }
+        })?;
 
         // Build the provided proto file descriptors
-        let cloned_descriptor_protos = config_proto.descriptor_protos.to_vec();
-        let mut file_descriptors = FileDescriptor::new_dynamic_fds(
-            cloned_descriptor_protos,
-            &WELL_KNOWN_FILE_DESCRIPTORS,
-        )?;
-        file_descriptors.append(&mut WELL_KNOWN_FILE_DESCRIPTORS.clone());
+        let file_descriptors =
+            FileDescriptorsAndWkts::try_from(config_proto.descriptor_protos.to_vec())?;
 
         // Create expression nodes.
         let message_provider = Arc::new(MessageProviderImpl::new());
         let descriptor_provider = self
             .descriptor_provider_factory
-            .create(&file_descriptors, &config_proto.publishers, &self.service_publisher_manager)
+            .create(&file_descriptors, &config_proto.sources, &self.service_publisher_manager)
             .await?;
         let node_factory_context = NodeFactoryContext {
             message_provider: Some(Arc::<MessageProviderImpl>::clone(&message_provider)),
@@ -257,6 +298,13 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
         // Build graph of triggers and publishers dependencies for sorting them topologically
         let dependency_map = Self::build_dependency_map(config_proto)?;
 
+        // A barrier used to hold incoming data until those who need to receive this data have
+        // registered themselves, i.e. subscribed to the corresponding data sources. In particular,
+        // a message can be received by a Service Publisher before the corresponding Data Trigger
+        // has performed the subscription, which would lead to data loss.
+        let subscription_waiter =
+            MultiLevelCountdownLatch::builder().with_level(Level(0), 1).build();
+
         // Sort publisher and triggers topologically, iterate over sorted vector and create encapsulated objects.
         // Sorted order ensures that all dependencies of the entity are met by the time iterator reaches it.
         // Store topologically sorted list of publisher names in order to activate them in the topological order.
@@ -264,19 +312,19 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
         let (publishers, triggers) = Self::try_fold_topoligically_sorted_publishers_triggers(
             &dependency_map,
             // Create a rust Publisher object using already created Trigger objects to resolve dependencies.
-            |publisher_proto, triggers| {
+            |source_proto, triggers| {
                 let context = PublisherFactoryCreateContext {
                     file_descriptors: &file_descriptors,
                     nodes: &expression_nodes,
                     node_types: &node_types,
                     triggers,
                 };
-                ordered_publisher_names.push(publisher_proto.name.clone());
+                ordered_publisher_names.push(source_proto.name.clone());
                 self.publisher_factory
-                    .create(config_proto.uuid.clone(), publisher_proto, &context)
+                    .create(uuid, source_proto, subscription_waiter.clone(), &context)
                     .map_err(|factory_error| {
-                        MetricsConfigOrchestratorError::InvalidPublisherDefinition {
-                            publisher_name: publisher_proto.name.clone(),
+                        MetricsConfigOrchestratorError::InvalidSourceDefinition {
+                            source_name: source_proto.name.clone(),
                             factory_error,
                         }
                     })
@@ -289,21 +337,19 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
                     publishers,
                     triggers,
                 };
-                self.trigger_factory
-                    .create(config_proto.uuid.clone(), trigger_proto, &context)
-                    .map_err(|factory_error| {
-                        MetricsConfigOrchestratorError::InvalidTriggerDefinition {
-                            trigger_name: trigger_proto.name.clone(),
-                            factory_error,
-                        }
-                    })
+                self.trigger_factory.create(uuid, trigger_proto, &context).map_err(
+                    |factory_error| MetricsConfigOrchestratorError::InvalidTriggerDefinition {
+                        trigger_name: trigger_proto.name.clone(),
+                        factory_error,
+                    },
+                )
             },
         )?;
 
         // Create metrics report generators.
         let context = MetricsReportGeneratorFactoryCreateContext {
             config_activation_timestamp: &activation_timestamp,
-            config_uuid: &config_proto.uuid,
+            config_uuid: &uuid,
             config_version: config_proto.version,
             file_descriptors: &file_descriptors,
             nodes: &expression_nodes,
@@ -335,46 +381,64 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
             },
         )?;
 
-        // Extend dependencies_map with publishers used in expression evaluation and find which
-        // publishers start_trigger is dependent on. Cycles are now allowed in dependencies_map
+        // Find start trigger dependencies.
         let start_trigger_publisher_names =
             Self::get_start_trigger_dependencies(config_proto, dependency_map, &expression_nodes);
 
-        let (on_config_initialization, on_start_trigger_fired) = match start_trigger_publisher_names
-        {
-            // No start_trigger is set, so all publishers should be activated immediately
-            None => (ordered_publisher_names, vec![]),
-            Some(start_trigger_publisher_names) => ordered_publisher_names
-                .into_iter()
-                .partition(|name| start_trigger_publisher_names.contains(name.as_str())),
-        };
+        // Partition publishers into two groups
+        let (start_collection_on_init, start_collection_on_start_trigger) =
+            match start_trigger_publisher_names {
+                // No start_trigger is set, so all publishers should be activated and start data
+                // collection immediately
+                None => (ordered_publisher_names, vec![]),
+                // Start trigger is set. All service publishers, as well as aggregation publisher that
+                // start trigger depends on, should be fully activated immediately. Other aggregation
+                // publishers must start data collection only after start trigger fires.
+                Some(start_trigger_publisher_names) => {
+                    let service_publisher_names = config_proto
+                        .sources
+                        .iter()
+                        .filter(|source| {
+                            matches!(source.source_type, Some(SourceTypeProto::DataSource(_)))
+                        })
+                        .map(|source| source.name.to_owned())
+                        .collect::<HashSet<_>>();
+
+                    ordered_publisher_names.into_iter().partition(|name| {
+                        service_publisher_names.contains(name)
+                            || start_trigger_publisher_names.contains(name)
+                    })
+                }
+            };
 
         // Create MetricsConfig.
         let (start_trigger, end_trigger, finish_trigger) =
             Self::get_lifecycle_triggers(&triggers, config_proto)?;
         let config = Arc::new(MetricsConfig {
-            uuid: config_proto.uuid.clone(),
+            uuid,
             state: MetricsConfigState::NotStarted.into(),
             metrics_report_generators: metrics_report_configs.into_values().collect(),
             ordered_publisher_names: OrderedPublisherNames {
-                on_config_initialization,
-                on_start_trigger_fired,
+                start_collection_on_init,
+                start_collection_on_start_trigger,
             },
             publishers,
             start_trigger: start_trigger.cloned(),
             end_trigger: end_trigger.cloned(),
             finish_trigger: finish_trigger.cloned(),
+            retain_aggregations_on_stop: config_proto.retain_aggregations_on_stop,
         });
+        self.dump_manager.add_reporter("MetricsConfig", &config);
 
         // Store MetricsConfig with encapsulated objects.
         {
             let mut configs = self.configs.lock();
-            match configs.try_insert_value(config_proto.uuid.clone(), Arc::clone(&config)) {
+            match configs.try_insert_value(uuid, Arc::clone(&config)) {
                 Ok(val) => val,
                 Err(_) => {
                     return Err(MetricsConfigOrchestratorError::DuplicateMetricsConfigUuid {
-                        uuid: config_proto.uuid.clone(),
-                    })
+                        uuid,
+                    });
                 }
             };
         };
@@ -386,7 +450,7 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
 
         // Activate publishers which should be activated immediately one by one
         // in topologically sorted order.
-        for publisher_name in &config.ordered_publisher_names.on_config_initialization {
+        for publisher_name in &config.ordered_publisher_names.start_collection_on_init {
             Arc::clone(&config.publishers[publisher_name]).activate().await;
         }
 
@@ -409,10 +473,8 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
 
             // Subscribe to finish trigger if it's set.
             if let Some(finish_trigger) = &config.finish_trigger {
-                let mut maybe_parameters = Some((
-                    Arc::clone(&self.finish_trigger_fired_callback),
-                    config_proto.uuid.clone(),
-                ));
+                let mut maybe_parameters =
+                    Some((Arc::clone(&self.finish_trigger_fired_callback), uuid));
                 Arc::clone(finish_trigger)
                     .subscribe(
                         &TriggerSubscriber::MetricsConfigFinish,
@@ -425,13 +487,18 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
                     )
                     .await;
             }
+
+            subscription_waiter.count_down(Level(0)).await;
         }
         .await;
 
         Ok(())
     }
 
-    async fn finish_config(&self, config_uuid: &str) -> Result<(), MetricsConfigOrchestratorError> {
+    async fn finish_config(
+        &self,
+        config_uuid: &MetricsConfigUuid,
+    ) -> Result<(), MetricsConfigOrchestratorError> {
         let config = self.configs.lock().remove(config_uuid).ok_or_else(|| {
             MetricsConfigOrchestratorError::MetricsConfigNotFound { uuid: config_uuid.to_owned() }
         })?;
@@ -458,7 +525,7 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
                     end_trigger.unsubscribe(&TriggerSubscriber::MetricsConfigEnd).await;
                 }
 
-                Self::end_data_collection(&config, ReportReason::INCOMPLETE_FINISHED).await;
+                Self::end_data_collection(&config, ReportReason::INCOMPLETE_DEACTIVATED).await;
             }
             state => {
                 panic!(
@@ -468,7 +535,7 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
         };
 
         // Deactivate publishers in reverse topologically sorted order.
-        for publisher_name in config.ordered_publisher_names.on_config_initialization.iter().rev() {
+        for publisher_name in config.ordered_publisher_names.start_collection_on_init.iter().rev() {
             config.publishers[publisher_name].deactivate().await;
         }
 
@@ -481,31 +548,25 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
         &self,
         config_proto: &MetricsConfigProto,
     ) -> Result<(), MetricsConfigOrchestratorError> {
-        if !is_valid_uuid_format(&config_proto.uuid) {
-            return Err(MetricsConfigOrchestratorError::InvalidMetricsConfigUuid {
+        let uuid = config_proto.uuid.parse().map_err(|_| {
+            MetricsConfigOrchestratorError::InvalidMetricsConfigUuid {
                 uuid: config_proto.uuid.to_owned(),
-            });
-        }
+            }
+        })?;
 
         {
             let configs = self.configs.lock();
-            if configs.contains_key(&config_proto.uuid) {
-                return Err(MetricsConfigOrchestratorError::DuplicateMetricsConfigUuid {
-                    uuid: config_proto.uuid.clone(),
-                });
+            if configs.contains_key(&uuid) {
+                return Err(MetricsConfigOrchestratorError::DuplicateMetricsConfigUuid { uuid });
             }
         }
 
         // Build the provided proto file descriptors
-        let cloned_descriptor_protos = config_proto.descriptor_protos.to_vec();
-        let mut file_descriptors = FileDescriptor::new_dynamic_fds(
-            cloned_descriptor_protos,
-            &WELL_KNOWN_FILE_DESCRIPTORS,
-        )?;
-        file_descriptors.append(&mut WELL_KNOWN_FILE_DESCRIPTORS.clone());
+        let file_descriptors =
+            FileDescriptorsAndWkts::try_from(config_proto.descriptor_protos.to_vec())?;
         let descriptor_provider = self
             .descriptor_provider_factory
-            .create(&file_descriptors, &config_proto.publishers, &self.service_publisher_manager)
+            .create(&file_descriptors, &config_proto.sources, &self.service_publisher_manager)
             .await?;
         let node_factory_context =
             NodeFactoryContext { message_provider: None, descriptor_provider };
@@ -520,18 +581,18 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
         // Topologically sort publishers and triggers to ensure dependencies exist and there are no cycles.
         let (_publishers, triggers) = Self::try_fold_topoligically_sorted_publishers_triggers(
             &dependency_map,
-            |publisher_proto, _triggers| {
+            |source_proto, _triggers| {
                 let context = PublisherFactoryValidateContext {
                     node_types: &node_types,
                     file_descriptors: &file_descriptors,
                 };
-                self.publisher_factory.validate(publisher_proto, &context).map_err(|e| {
-                    MetricsConfigOrchestratorError::InvalidPublisherDefinition {
-                        publisher_name: publisher_proto.name.clone(),
+                self.publisher_factory.validate(source_proto, &context).map_err(|e| {
+                    MetricsConfigOrchestratorError::InvalidSourceDefinition {
+                        source_name: source_proto.name.clone(),
                         factory_error: e,
                     }
                 })?;
-                Ok(publisher_proto)
+                Ok(source_proto)
             },
             |trigger_proto, publishers, _triggers| {
                 let context = TriggerFactoryValidateContext { node_types: &node_types, publishers };
@@ -577,12 +638,17 @@ impl MetricsConfigOrchestratorImpl {
     pub(super) fn new(
         service_publisher_manager: Arc<dyn ServicePublisherAccessor>,
         pal: Arc<dyn PlatformAbstractionLayer>,
-        finish_trigger_fired_callback: impl Fn(String, Arc<NodeEvaluationContext>, Level, MultiLevelCountdownLatch)
-            + Send
-            + Sync
-            + 'static,
+        finish_trigger_fired_callback: impl Fn(
+            MetricsConfigUuid,
+            Arc<NodeEvaluationContext>,
+            Level,
+            MultiLevelCountdownLatch,
+        ) + Send
+        + Sync
+        + 'static,
         report_ready_callback: impl Fn(MetricsReport) + Send + Sync + 'static,
         status_reporter: Arc<dyn StatusReporter>,
+        dump_manager: Arc<sdv_debug_utils::DebugManager>,
     ) -> Self {
         let message_builder_factory = Arc::new(MessageBuilderFactoryImpl::new());
         let service_adapter = Arc::new(ServiceAdapterImpl::new(
@@ -610,6 +676,7 @@ impl MetricsConfigOrchestratorImpl {
                 node_evaluation_context_factory,
                 Arc::clone(&status_reporter),
             )),
+            dump_manager,
             finish_trigger_fired_callback: Arc::new(finish_trigger_fired_callback),
             report_ready_callback: Arc::new(report_ready_callback),
             service_publisher_manager,
@@ -638,8 +705,9 @@ impl MetricsConfigOrchestratorImpl {
         MetricsConfigOrchestratorError,
     > {
         let start_trigger = Self::maybe_get_trigger(triggers, &config_proto.start_trigger_name)?;
-        let end_trigger = Self::maybe_get_trigger(triggers, &config_proto.end_trigger_name)?;
-        let finish_trigger = Self::maybe_get_trigger(triggers, &config_proto.finish_trigger_name)?;
+        let end_trigger = Self::maybe_get_trigger(triggers, &config_proto.stop_trigger_name)?;
+        let finish_trigger =
+            Self::maybe_get_trigger(triggers, &config_proto.deactivate_trigger_name)?;
 
         if start_trigger.is_none() && end_trigger.is_some() {
             return Err(MetricsConfigOrchestratorError::NoStartTriggerDefined);
@@ -666,7 +734,7 @@ impl MetricsConfigOrchestratorImpl {
     async fn start_data_collection(config: &Arc<MetricsConfig>) {
         // If start trigger is set and has fired, activate publishers used only for data collection
         // in topologically sorted order
-        for publisher_name in &config.ordered_publisher_names.on_start_trigger_fired {
+        for publisher_name in &config.ordered_publisher_names.start_collection_on_start_trigger {
             let publisher = &config.publishers[publisher_name];
             Arc::clone(publisher).activate().await;
         }
@@ -683,7 +751,9 @@ impl MetricsConfigOrchestratorImpl {
         }
         // Deactivate publishers used only for data collection
         // in reversed topologically sorted order
-        for publisher_name in config.ordered_publisher_names.on_start_trigger_fired.iter().rev() {
+        for publisher_name in
+            config.ordered_publisher_names.start_collection_on_start_trigger.iter().rev()
+        {
             let publisher = &config.publishers[publisher_name];
             Arc::clone(publisher).deactivate().await;
         }
@@ -697,9 +767,10 @@ impl MetricsConfigOrchestratorImpl {
         Arc::clone(start_trigger)
             .subscribe(
                 &TriggerSubscriber::MetricsConfigStart,
-                Box::new(move |_context, compute_order, countdown_latch| {
+                Box::new(move |context, compute_order, countdown_latch| {
                     Self::on_start_trigger_fired(
                         config_clone.take(),
+                        context,
                         compute_order,
                         countdown_latch,
                     );
@@ -714,16 +785,15 @@ impl MetricsConfigOrchestratorImpl {
         HashMap<(&str, &str), (DependencyContainer<'_>, Vec<(&str, &str)>)>,
         MetricsConfigOrchestratorError,
     > {
-        let dependency_map = config_proto.publishers.iter().try_fold(
+        let dependency_map = config_proto.sources.iter().try_fold(
             HashMap::new(),
-            |mut acc, publisher_proto| match acc.try_insert_value(
-                (PUBLISHER, publisher_proto.name.as_str()),
+            |mut acc, source_proto| match acc.try_insert_value(
+                (SOURCE, source_proto.name.as_str()),
                 (
-                    DependencyContainer::Publisher { publisher_proto },
-                    if let Some(PublisherTypeProto::AggregationPublisher(aggregation_publisher)) =
-                        &publisher_proto.publisher_type
+                    DependencyContainer::Publisher { source_proto },
+                    if let Some(SourceTypeProto::Aggregator(aggregator)) = &source_proto.source_type
                     {
-                        aggregation_publisher
+                        aggregator
                             .trigger_names
                             .iter()
                             .map(|name| (TRIGGER, name.as_str()))
@@ -734,15 +804,15 @@ impl MetricsConfigOrchestratorImpl {
                 ),
             ) {
                 Ok(_) => Ok(acc),
-                Err(_) => Err(MetricsConfigOrchestratorError::DuplicatePublisherDefinition {
-                    publisher_name: publisher_proto.name.clone(),
+                Err(_) => Err(MetricsConfigOrchestratorError::DuplicateSourceDefinition {
+                    source_name: source_proto.name.clone(),
                 }),
             },
         )?;
 
         let dependency_map =
             config_proto.triggers.iter().try_fold(dependency_map, |mut acc, trigger_proto| {
-                let publisher_key = (PUBLISHER, trigger_proto.name.as_str());
+                let publisher_key = (SOURCE, trigger_proto.name.as_str());
                 if acc.contains_key(&publisher_key) {
                     return Err(MetricsConfigOrchestratorError::DuplicateTriggerDefinition {
                         trigger_name: trigger_proto.name.clone(),
@@ -753,8 +823,15 @@ impl MetricsConfigOrchestratorImpl {
                     (
                         DependencyContainer::Trigger { trigger_proto },
                         match &trigger_proto.trigger_type {
+                            Some(TriggerTypeProto::PeriodicTrigger(periodic_trigger)) => {
+                                periodic_trigger
+                                    .trigger_names
+                                    .iter()
+                                    .map(|name| (TRIGGER, name.as_str()))
+                                    .collect()
+                            }
                             Some(TriggerTypeProto::DataTrigger(data_trigger)) => {
-                                vec![(PUBLISHER, data_trigger.publisher_name.as_str())]
+                                vec![(SOURCE, data_trigger.source_name.as_str())]
                             }
                             Some(TriggerTypeProto::ConditionalTrigger(conditional_trigger)) => {
                                 conditional_trigger
@@ -781,7 +858,7 @@ impl MetricsConfigOrchestratorImpl {
     fn try_fold_topoligically_sorted_publishers_triggers<'a, TTrig, TPub>(
         dependency_map: &'a HashMap<(&str, &str), (DependencyContainer<'_>, Vec<(&str, &str)>)>,
         mut publisher_func: impl FnMut(
-            &'a PublisherProto,
+            &'a SourceProto,
             &HashMap<String, TTrig>,
         ) -> Result<TPub, MetricsConfigOrchestratorError>,
         mut trigger_func: impl FnMut(
@@ -794,7 +871,7 @@ impl MetricsConfigOrchestratorImpl {
         // Retrieve topologically sorted vector of keys.
         let sorted_vector = dependency_map
             .to_topological_sorted_vec(|(_, dependencies)| dependencies)
-            .ok_or(MetricsConfigOrchestratorError::CycledPublishersTriggers)?;
+            .ok_or(MetricsConfigOrchestratorError::CycledSourcesTriggers)?;
 
         // Create publishers and triggers in the topologically sorted order to make sure
         // the dependencies are created before those that reference them.
@@ -802,9 +879,9 @@ impl MetricsConfigOrchestratorImpl {
             (HashMap::new(), HashMap::new()),
             |(mut publishers, mut triggers), container_key| {
                 match dependency_map.get(container_key) {
-                    Some((DependencyContainer::Publisher { publisher_proto, .. }, _)) => {
-                        let publisher = publisher_func(publisher_proto, &triggers)?;
-                        publishers.insert(publisher_proto.name.clone(), publisher);
+                    Some((DependencyContainer::Publisher { source_proto, .. }, _)) => {
+                        let publisher = publisher_func(source_proto, &triggers)?;
+                        publishers.insert(source_proto.name.clone(), publisher);
                     }
                     Some((DependencyContainer::Trigger { trigger_proto, .. }, _)) => {
                         let trigger = trigger_func(trigger_proto, &publishers, &mut triggers)?;
@@ -842,7 +919,7 @@ impl MetricsConfigOrchestratorImpl {
             expression_nodes[node_index].get_node_publishers(&mut node_publishers);
             for publisher_name in node_publishers {
                 let entry = dependency_map.entry(key).or_insert(vec![]);
-                entry.push((PUBLISHER, publisher_name));
+                entry.push((SOURCE, publisher_name));
             }
         };
 
@@ -860,9 +937,9 @@ impl MetricsConfigOrchestratorImpl {
         }
 
         // Add aggregation publisher dependencies on expression node publishers
-        for publisher_proto in &config_proto.publishers {
-            let Some(PublisherTypeProto::AggregationPublisher(aggregation_publisher)) =
-                &publisher_proto.publisher_type
+        for publisher_proto in &config_proto.sources {
+            let Some(SourceTypeProto::Aggregator(aggregation_publisher)) =
+                &publisher_proto.source_type
             else {
                 continue;
             };
@@ -910,7 +987,7 @@ impl MetricsConfigOrchestratorImpl {
                             .expect("Expression node index should be set")
                             as usize;
 
-                        add_node_dependencies((PUBLISHER, publisher_proto.name.as_ref()), index);
+                        add_node_dependencies((SOURCE, publisher_proto.name.as_ref()), index);
                     }
                     _ => panic!("Unexpected aggregation type"),
                 };
@@ -920,7 +997,7 @@ impl MetricsConfigOrchestratorImpl {
         let key = (TRIGGER, config_proto.start_trigger_name.as_str());
         let mut dependencies =
             dependency_map.get_key_dependencies(&key, |dependencies| dependencies);
-        dependencies.retain(|&k| k.0 == PUBLISHER);
+        dependencies.retain(|&k| k.0 == SOURCE);
         let publisher_names =
             dependencies.into_iter().map(|k| k.1.to_owned()).collect::<HashSet<_>>();
         Some(publisher_names)
@@ -930,11 +1007,14 @@ impl MetricsConfigOrchestratorImpl {
 
     fn on_start_trigger_fired(
         maybe_config: Option<Arc<MetricsConfig>>,
+        context: Arc<NodeEvaluationContext>,
         compute_order: Level,
         countdown_latch: MultiLevelCountdownLatch,
     ) {
         tokio::spawn(async move {
             let Some(config) = maybe_config else {
+                // Let other TriggerSubscribers of start_trigger know that MetricsConfigStart
+                // subscriber has finished its job
                 countdown_latch.count_down(compute_order).await;
                 return;
             };
@@ -949,14 +1029,6 @@ impl MetricsConfigOrchestratorImpl {
                     "Start trigger fired handler called for config in unexpected state: {state:?}"
                 ),
             }
-
-            // Unsubscribe from start trigger.
-            config
-                .start_trigger
-                .as_ref()
-                .expect("Start trigger is expected to exist in the start trigger fired handler")
-                .unsubscribe(&TriggerSubscriber::MetricsConfigStart)
-                .await;
 
             // Start data collection.
             Self::start_data_collection(&config).await;
@@ -976,9 +1048,34 @@ impl MetricsConfigOrchestratorImpl {
                     .await;
             }
 
+            // The Self::start_data_collection call above might have introduced new subscribers of
+            // the `start_trigger`. These subscribers also have to be notified that the trigger has
+            // fired, so we fire the trigger manually one more time.
+            //
+            // TODO: b/460078057: the `fire_manually` usage is a workaround and it should never be
+            // called. Ideally, the architecture over object activations should be different so that
+            // it supports such a scenario.
+            config
+                .start_trigger
+                .as_ref()
+                .expect("Start trigger is expected to exist in the start trigger fired handler")
+                .fire_manually(context)
+                .await;
+
+            // Unsubscribe from start trigger.
+            config
+                .start_trigger
+                .as_ref()
+                .expect("Start trigger is expected to exist in the start trigger fired handler")
+                .unsubscribe(&TriggerSubscriber::MetricsConfigStart)
+                .await;
+
+            // Let other TriggerSubscribers of start_trigger know that MetricsConfigStart
+            // subscriber has finished its job
+            countdown_latch.count_down(compute_order).await;
+
             // Change state to Running and release the mutex.
             *config_state = MetricsConfigState::Running;
-            countdown_latch.count_down(compute_order).await;
         });
     }
 
@@ -991,7 +1088,7 @@ impl MetricsConfigOrchestratorImpl {
 
         tokio::spawn(async move {
             // Wait until all computations on end_trigger are done before deactivating the config
-            countdown_latch.wait(Level(compute_order.0 - 1)).await;
+            countdown_latch.wait(compute_order).await;
 
             // Lock state mutex, verify state and hold the mutex until transition is complete.
             let mut config_state = config.state.lock().await;
@@ -1011,7 +1108,15 @@ impl MetricsConfigOrchestratorImpl {
                 .unsubscribe(&TriggerSubscriber::MetricsConfigEnd)
                 .await;
 
-            Self::end_data_collection(&config, ReportReason::INCOMPLETE_END).await;
+            Self::end_data_collection(&config, ReportReason::INCOMPLETE_STOPPED).await;
+
+            if !config.retain_aggregations_on_stop {
+                config
+                    .publishers
+                    .values()
+                    .filter_map(|p| p.as_aggregation_publisher())
+                    .for_each(|aggregation_publisher| aggregation_publisher.reset());
+            }
 
             // Subscribe to start trigger.
             Self::subscribe_to_start_trigger(
@@ -1033,15 +1138,16 @@ impl MetricsConfigOrchestratorImpl {
 mod tests {
     use super::*;
 
+    use futures::FutureExt;
     use googletest::assert_that;
-    use googletest::matchers::{eq, err, pat};
+    use googletest::matchers::{eq, err, len, pat, unordered_elements_are};
     use parking_lot::Mutex;
     use protobuf::descriptor::{
-        field_descriptor_proto, DescriptorProto, FieldDescriptorProto, FileDescriptorProto,
+        DescriptorProto, FieldDescriptorProto, FileDescriptorProto, field_descriptor_proto,
     };
     use protobuf::reflect::ReflectEqMode;
     use protobuf::well_known_types::{empty::Empty, wrappers::Int32Value};
-    use protobuf::{well_known_types, MessageFull};
+    use protobuf::{MessageFull, well_known_types};
     use protobuf_dynamic_message::ProtobufDynamicMessage;
     use sdv_telemetry_expr::{
         node_error::NodeEvaluationError, node_factory::MessageProvider, node_value::NodeValue,
@@ -1049,25 +1155,30 @@ mod tests {
     };
     use sdv_telemetry_proto_rust::expression::{FieldLeafNode, Node as NodeProto};
     use sdv_telemetry_proto_rust::metrics_configuration::{
-        proto_message_builder, AggregationPublisher as AggregationPublisherProto,
-        ConditionalTrigger as ConditionalTriggerProto, DataTrigger as DataTriggerProto,
-        MetricsConfig as MetricsConfigProto, MetricsReportConfig,
-        PeriodicTrigger as PeriodicTriggerProto, ProtoMessageBuilder, Publisher as PublisherProto,
-        ServicePublisher as ServicePublisherProto, Trigger as TriggerProto,
+        Aggregator, ConditionalTrigger as ConditionalTriggerProto, DataSource as DataSourceProto,
+        DataTrigger as DataTriggerProto, MetricsConfig as MetricsConfigProto, MetricsReportConfig,
+        PeriodicTrigger as PeriodicTriggerProto, ProtoMessageBuilder, Source as SourceProto,
+        Trigger as TriggerProto, proto_message_builder,
     };
-    use sdv_telemetry_test_utils::{msg_dyn_eq, oneshot_callback};
+    use sdv_telemetry_test_proto::test_message;
+    use sdv_telemetry_test_utils::assert_matches;
+    use sdv_telemetry_test_utils::match_unwrap;
+    use sdv_telemetry_test_utils::{msg_dyn_eq, oneshot_callback, parameterized_test};
     use std::collections::HashMap;
+    use std::sync::LazyLock;
     use std::sync::atomic::{AtomicU32, Ordering};
 
+    use crate::StatusReporterImpl;
+    use crate::metrics_config_orchestrator::MetricsConfigOrchestratorImpl;
     use crate::metrics_config_orchestrator::descriptor_provider_factory::mock::MockDescriptorProviderFactory;
-    use crate::metrics_config_orchestrator::message_builder_factory::mock::get_test_file_descriptors;
+    use crate::metrics_config_orchestrator::message_builder::mock::MockMessageBuilder;
+    use crate::metrics_config_orchestrator::message_builder_factory::mock::MockMessageBuilderFactory;
     use crate::metrics_config_orchestrator::publisher::mock::MockPublisher;
     use crate::metrics_config_orchestrator::publisher_factory::{
         PublisherFactory, PublisherFactoryError,
     };
     use crate::metrics_config_orchestrator::trigger::mock::MockTrigger;
     use crate::metrics_config_orchestrator::trigger_factory::TriggerFactory;
-    use crate::metrics_config_orchestrator::MetricsConfigOrchestratorImpl;
     use crate::mock_service_publisher_accessor::MockServicePublisherAccessor;
 
     type MockedMetricsConfigOrchestratorImpl = MetricsConfigOrchestratorImpl;
@@ -1090,8 +1201,10 @@ mod tests {
     const COLLECT_AGGREGATION_PUBLISHER_NAME: &str = "CollectAggregationPublisher";
     const TEST_MESSAGE_TYPE_NAME: &str = ".google.sdv.telemetry.test.TestMessage";
     const FIELD_NAME: &str = "field_name";
-    const UUID: &str = "01bf0754-df95-46bb-bb35-522b6af66600";
     const INVALID_UUID: &str = "../01bf0754-df95-46bb-bb35-522b6af66600";
+
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
 
     struct MockMetricsReportGenerator {
         name: String,
@@ -1251,9 +1364,9 @@ mod tests {
     struct MockPublisherFactory {
         publishers: Mutex<HashMap<String, Arc<MockPublisher>>>,
         create_callback:
-            Option<Box<dyn Fn(&PublisherProto) -> Option<PublisherFactoryError> + Send + Sync>>,
+            Option<Box<dyn Fn(&SourceProto) -> Option<PublisherFactoryError> + Send + Sync>>,
         validate_callback:
-            Option<Box<dyn Fn(&PublisherProto) -> Option<PublisherFactoryError> + Send + Sync>>,
+            Option<Box<dyn Fn(&SourceProto) -> Option<PublisherFactoryError> + Send + Sync>>,
     }
 
     impl MockPublisherFactory {
@@ -1275,14 +1388,14 @@ mod tests {
 
         fn set_create_callback(
             &mut self,
-            callback: impl Fn(&PublisherProto) -> Option<PublisherFactoryError> + Send + Sync + 'static,
+            callback: impl Fn(&SourceProto) -> Option<PublisherFactoryError> + Send + Sync + 'static,
         ) {
             self.create_callback.replace(Box::new(callback));
         }
 
         fn set_validate_callback(
             &mut self,
-            callback: impl Fn(&PublisherProto) -> Option<PublisherFactoryError> + Send + Sync + 'static,
+            callback: impl Fn(&SourceProto) -> Option<PublisherFactoryError> + Send + Sync + 'static,
         ) {
             self.validate_callback.replace(Box::new(callback));
         }
@@ -1291,8 +1404,9 @@ mod tests {
     impl PublisherFactory for MockPublisherFactory {
         fn create(
             &self,
-            metrics_config_uuid: String,
-            publisher_proto: &PublisherProto,
+            metrics_config_uuid: MetricsConfigUuid,
+            publisher_proto: &SourceProto,
+            _subscription_waiter: MultiLevelCountdownLatch,
             _context: &PublisherFactoryCreateContext,
         ) -> Result<Arc<dyn Publisher>, PublisherFactoryError> {
             if let Some(callback) = &self.create_callback {
@@ -1310,7 +1424,7 @@ mod tests {
 
         fn validate(
             &self,
-            publisher_proto: &PublisherProto,
+            publisher_proto: &SourceProto,
             _context: &PublisherFactoryValidateContext,
         ) -> Result<(), PublisherFactoryError> {
             if let Some(callback) = &self.validate_callback {
@@ -1360,7 +1474,7 @@ mod tests {
     impl TriggerFactory for MockTriggerFactory {
         fn create(
             &self,
-            metrics_config_uuid: String,
+            metrics_config_uuid: MetricsConfigUuid,
             trigger_proto: &TriggerProto,
             _context: &TriggerFactoryCreateContext,
         ) -> Result<Arc<dyn Trigger>, TriggerFactoryError> {
@@ -1406,6 +1520,7 @@ mod tests {
                 service_publisher_manager: Arc::new(
                     MockServicePublisherAccessor::new().with_next_descriptor(Empty::descriptor()),
                 ),
+                dump_manager: Arc::new(sdv_debug_utils::DebugManager::new("Mocked Dump Manager")),
             }
         }
 
@@ -1430,18 +1545,17 @@ mod tests {
     }
 
     fn create_test_file_descriptor_protos() -> Vec<FileDescriptorProto> {
-        let fds = get_test_file_descriptors();
-        fds.iter().map(|fd| fd.proto()).cloned().collect()
+        vec![test_message::file_descriptor().proto().to_owned()]
     }
 
     fn create_valid_config_with_publisher() -> MetricsConfigProto {
-        let mut publisher = PublisherProto::new();
+        let mut publisher = SourceProto::new();
         SOME_PUBLISHER_NAME.clone_into(&mut publisher.name);
-        publisher.set_service_publisher(ServicePublisherProto::new());
+        publisher.set_data_source(DataSourceProto::new());
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
-        config.publishers.push(publisher);
+        config.uuid = CONFIG_UUID.to_string();
+        config.sources.push(publisher);
         config
     }
 
@@ -1451,7 +1565,7 @@ mod tests {
         trigger.set_periodic_trigger(PeriodicTriggerProto::new());
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.triggers.push(trigger);
         config
     }
@@ -1461,24 +1575,24 @@ mod tests {
         METRICS_REPORT_CONFIG_NAME.clone_into(&mut report_config.name);
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.metrics_report_configs.push(report_config);
         config
     }
 
     fn create_config_with_duplicate_publisher_name() -> MetricsConfigProto {
-        let mut publisher1 = PublisherProto::new();
+        let mut publisher1 = SourceProto::new();
         SOME_PUBLISHER_NAME.clone_into(&mut publisher1.name);
-        publisher1.mut_aggregation_publisher();
+        publisher1.mut_aggregator();
 
-        let mut publisher2 = PublisherProto::new();
+        let mut publisher2 = SourceProto::new();
         publisher2.name.clone_from(&publisher1.name);
-        publisher2.mut_aggregation_publisher();
+        publisher2.mut_aggregator();
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
-        config.publishers.push(publisher1);
-        config.publishers.push(publisher2);
+        config.uuid = CONFIG_UUID.to_string();
+        config.sources.push(publisher1);
+        config.sources.push(publisher2);
         config
     }
 
@@ -1492,24 +1606,24 @@ mod tests {
         trigger2.set_periodic_trigger(PeriodicTriggerProto::new());
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.triggers.push(trigger1);
         config.triggers.push(trigger2);
         config
     }
 
     fn create_config_with_duplicate_publisher_trigger_name() -> MetricsConfigProto {
-        let mut publisher = PublisherProto::new();
+        let mut publisher = SourceProto::new();
         SOME_PUBLISHER_NAME.clone_into(&mut publisher.name);
-        publisher.set_service_publisher(ServicePublisherProto::new());
+        publisher.set_data_source(DataSourceProto::new());
 
         let mut trigger = TriggerProto::new();
         trigger.name.clone_from(&publisher.name);
         trigger.set_periodic_trigger(PeriodicTriggerProto::new());
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
-        config.publishers.push(publisher);
+        config.uuid = CONFIG_UUID.to_string();
+        config.sources.push(publisher);
         config.triggers.push(trigger);
         config
     }
@@ -1522,46 +1636,81 @@ mod tests {
         DATA_TRIGGER_NAME.clone_into(&mut trigger1.name);
         let mut trigger2 = TriggerProto::new();
         CONDITIONAL_TRIGGER_NAME.clone_into(&mut trigger2.name);
-        let mut publisher = PublisherProto::new();
+        let mut publisher = SourceProto::new();
         AGGREGATION_PUBLISHER_NAME.clone_into(&mut publisher.name);
 
         let mut data_trigger = DataTriggerProto::new();
-        data_trigger.publisher_name.clone_from(&publisher.name);
+        data_trigger.source_name.clone_from(&publisher.name);
         trigger1.set_data_trigger(data_trigger);
         let mut conditional_trigger = ConditionalTriggerProto::new();
         conditional_trigger.trigger_names.push(trigger1.name.clone());
         trigger2.set_conditional_trigger(conditional_trigger);
-        let mut aggregation_publisher = AggregationPublisherProto::new();
+        let mut aggregation_publisher = Aggregator::new();
         aggregation_publisher.trigger_names.push(trigger2.name.clone());
         let mut proto_message_builder = ProtoMessageBuilder::new();
         proto_message_builder.message_type = TEST_MESSAGE_TYPE_NAME.to_string();
         aggregation_publisher.message_builder = protobuf::MessageField::some(proto_message_builder);
-        publisher.set_aggregation_publisher(aggregation_publisher);
+        publisher.set_aggregator(aggregation_publisher);
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.descriptor_protos = create_test_file_descriptor_protos();
-        config.publishers.push(publisher);
+        config.sources.push(publisher);
+        config.triggers.push(trigger1);
+        config.triggers.push(trigger2);
+        config
+    }
+
+    fn create_config_with_periodic_trigger_cycle() -> MetricsConfigProto {
+        // The cycle is:
+        // DataTrigger <- PeriodicTrigger <- AggregationPublisher
+        //       L_______________________________________^
+        let mut trigger1 = TriggerProto::new();
+        DATA_TRIGGER_NAME.clone_into(&mut trigger1.name);
+        let mut trigger2 = TriggerProto::new();
+        SOME_TRIGGER_NAME.clone_into(&mut trigger2.name);
+        let mut publisher = SourceProto::new();
+        AGGREGATION_PUBLISHER_NAME.clone_into(&mut publisher.name);
+
+        let mut data_trigger = DataTriggerProto::new();
+        data_trigger.source_name.clone_from(&publisher.name);
+        trigger1.set_data_trigger(data_trigger);
+
+        let mut periodic_trigger = PeriodicTriggerProto::new();
+        periodic_trigger.trigger_names.push(trigger1.name.clone());
+        trigger2.set_periodic_trigger(periodic_trigger);
+
+        let mut aggregation_publisher = Aggregator::new();
+        aggregation_publisher.trigger_names.push(trigger2.name.clone());
+        let mut proto_message_builder = ProtoMessageBuilder::new();
+        proto_message_builder.message_type = TEST_MESSAGE_TYPE_NAME.to_string();
+        aggregation_publisher.message_builder = protobuf::MessageField::some(proto_message_builder);
+        publisher.set_aggregator(aggregation_publisher);
+
+        let mut config = MetricsConfigProto::new();
+        config.uuid = CONFIG_UUID.to_string();
+        config.descriptor_protos = create_test_file_descriptor_protos();
+        config.sources.push(publisher);
         config.triggers.push(trigger1);
         config.triggers.push(trigger2);
         config
     }
 
     fn create_config_with_invalid_aggregation_publisher_trigger() -> MetricsConfigProto {
-        let mut publisher = PublisherProto::new();
+        let mut publisher = SourceProto::new();
         AGGREGATION_PUBLISHER_NAME.clone_into(&mut publisher.name);
 
-        let mut aggregation_publisher = AggregationPublisherProto::new();
+        let mut aggregation_publisher = Aggregator::new();
         aggregation_publisher.trigger_names.push(INVALID_TRIGGER_NAME.to_owned());
         let mut proto_message_builder = ProtoMessageBuilder::new();
         proto_message_builder.message_type = TEST_MESSAGE_TYPE_NAME.to_string();
         aggregation_publisher.message_builder = protobuf::MessageField::some(proto_message_builder);
-        publisher.set_aggregation_publisher(aggregation_publisher);
+        publisher.set_aggregator(aggregation_publisher);
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.descriptor_protos = create_test_file_descriptor_protos();
-        config.publishers.push(publisher);
+        config.sources.push(publisher);
         config
     }
 
@@ -1570,11 +1719,11 @@ mod tests {
         DATA_TRIGGER_NAME.clone_into(&mut trigger.name);
 
         let mut data_trigger = DataTriggerProto::new();
-        INVALID_PUBLISHER_NAME.clone_into(&mut data_trigger.publisher_name);
+        INVALID_PUBLISHER_NAME.clone_into(&mut data_trigger.source_name);
         trigger.set_data_trigger(data_trigger);
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.triggers.push(trigger);
         config
     }
@@ -1588,7 +1737,7 @@ mod tests {
         trigger.set_conditional_trigger(conditional_trigger);
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.triggers.push(trigger);
         config
     }
@@ -1601,7 +1750,7 @@ mod tests {
         METRICS_REPORT_CONFIG_NAME.clone_into(&mut metrics_report2.name);
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.metrics_report_configs.push(metrics_report1);
         config.metrics_report_configs.push(metrics_report2);
         config
@@ -1612,15 +1761,15 @@ mod tests {
         SOME_TRIGGER_NAME.clone_into(&mut trigger.name);
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
-        config.end_trigger_name.clone_from(&trigger.name);
+        config.uuid = CONFIG_UUID.to_string();
+        config.stop_trigger_name.clone_from(&trigger.name);
         config.triggers.push(trigger);
         config
     }
 
     fn create_configs_with_duplicate_uuid() -> (MetricsConfigProto, MetricsConfigProto) {
         let mut config1 = MetricsConfigProto::new();
-        UUID.clone_into(&mut config1.uuid);
+        config1.uuid = CONFIG_UUID.to_string();
         let mut config2 = MetricsConfigProto::new();
         config2.uuid.clone_from(&config1.uuid);
         (config1, config2)
@@ -1631,31 +1780,31 @@ mod tests {
         DATA_TRIGGER_NAME.clone_into(&mut trigger1.name);
         let mut trigger2 = TriggerProto::new();
         CONDITIONAL_TRIGGER_NAME.clone_into(&mut trigger2.name);
-        let mut publisher1 = PublisherProto::new();
+        let mut publisher1 = SourceProto::new();
         SERVICE_PUBLISHER_NAME.clone_into(&mut publisher1.name);
-        let mut publisher2 = PublisherProto::new();
+        let mut publisher2 = SourceProto::new();
         AGGREGATION_PUBLISHER_NAME.clone_into(&mut publisher2.name);
 
         let mut data_trigger = DataTriggerProto::new();
-        data_trigger.publisher_name.clone_from(&publisher1.name);
+        data_trigger.source_name.clone_from(&publisher1.name);
         trigger1.set_data_trigger(data_trigger);
         let mut conditional_trigger = ConditionalTriggerProto::new();
         conditional_trigger.trigger_names.push(trigger1.name.clone());
         trigger2.set_conditional_trigger(conditional_trigger);
-        publisher1.set_service_publisher(ServicePublisherProto::new());
+        publisher1.set_data_source(DataSourceProto::new());
 
-        let mut aggregation_publisher = AggregationPublisherProto::new();
+        let mut aggregation_publisher = Aggregator::new();
         aggregation_publisher.trigger_names.push(trigger2.name.clone());
         let mut proto_message_builder = ProtoMessageBuilder::new();
         proto_message_builder.message_type = TEST_MESSAGE_TYPE_NAME.to_string();
         aggregation_publisher.message_builder = protobuf::MessageField::some(proto_message_builder);
-        publisher2.set_aggregation_publisher(aggregation_publisher);
+        publisher2.set_aggregator(aggregation_publisher);
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.descriptor_protos = create_test_file_descriptor_protos();
-        config.publishers.push(publisher1);
-        config.publishers.push(publisher2);
+        config.sources.push(publisher1);
+        config.sources.push(publisher2);
         config.triggers.push(trigger1);
         config.triggers.push(trigger2);
         config.expression_nodes.push(NodeProto::new());
@@ -1790,23 +1939,15 @@ mod tests {
         file_descriptor_proto.message_type.push(descriptor_proto);
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.descriptor_protos = vec![file_descriptor_proto];
         config.metrics_report_configs.push(MetricsReportConfig::new());
         config
     }
 
-    // Create a config with start_trigger dependency on service_publisher through
+    // Creates a config with start_trigger dependency on service_publisher through
     // aggregation_publisher expression nodes
     fn create_config_with_aggregation_publisher_expression_nodes() -> MetricsConfigProto {
-        // Create publisher protos
-        let mut service_publisher_proto = PublisherProto::new();
-        SERVICE_PUBLISHER_NAME.clone_into(&mut service_publisher_proto.name);
-        let mut start_aggregation_publisher_proto = PublisherProto::new();
-        START_AGGREGATION_PUBLISHER_NAME.clone_into(&mut start_aggregation_publisher_proto.name);
-        let mut collect_aggregation_publisher_proto = PublisherProto::new();
-        COLLECT_AGGREGATION_PUBLISHER_NAME
-            .clone_into(&mut collect_aggregation_publisher_proto.name);
         // Create trigger protos
         let mut start_trigger_proto = TriggerProto::new();
         START_TRIGGER_NAME.clone_into(&mut start_trigger_proto.name);
@@ -1815,9 +1956,12 @@ mod tests {
         let mut finish_trigger_proto = TriggerProto::new();
         FINISH_TRIGGER_NAME.clone_into(&mut finish_trigger_proto.name);
 
-        // Setup start_aggregation_publisher used only to start data collection.
-        // Publisher's expression node is a field leaf node accessing service_publisher.
-        // This publisher is activated immediately on config initialization
+        // Create publisher protos
+        let mut service_publisher_proto = SourceProto::new();
+        SERVICE_PUBLISHER_NAME.clone_into(&mut service_publisher_proto.name);
+        let _ = service_publisher_proto.mut_data_source();
+
+        // Create message builder for start_aggregation_publisher
         let mut proto_field_assignment = proto_message_builder::FieldAssignment::new();
         proto_field_assignment.field_name = FIELD_NAME.to_string();
         proto_field_assignment.set_no_aggregation(NoAggregation {
@@ -1827,43 +1971,51 @@ mod tests {
         let mut proto_message_builder = ProtoMessageBuilder::new();
         proto_message_builder.message_type = TEST_MESSAGE_TYPE_NAME.to_string();
         proto_message_builder.field_assignments.push(proto_field_assignment);
-        let start_aggregation_publisher =
-            start_aggregation_publisher_proto.mut_aggregation_publisher();
+
+        // Create aggregation_publisher which is used only for determining when to start data
+        // collection. Publisher's expression node is a field leaf node accessing service publisher.
+        // The publisher starts its own data collection immediately on config initialization.
+        let mut start_aggregation_publisher_proto = SourceProto::new();
+        START_AGGREGATION_PUBLISHER_NAME.clone_into(&mut start_aggregation_publisher_proto.name);
+        let start_aggregation_publisher = start_aggregation_publisher_proto.mut_aggregator();
         start_aggregation_publisher.message_builder =
+            protobuf::MessageField::some(proto_message_builder);
+
+        // Create message builder for collect_aggregation_publisher
+        let mut proto_message_builder = ProtoMessageBuilder::new();
+        proto_message_builder.message_type = TEST_MESSAGE_TYPE_NAME.to_string();
+
+        // Create aggregation_publisher which is used only for data collection.
+        // This publisher starts data collection after start_trigger fires
+        let mut collect_aggregation_publisher_proto = SourceProto::new();
+        COLLECT_AGGREGATION_PUBLISHER_NAME
+            .clone_into(&mut collect_aggregation_publisher_proto.name);
+        let collect_aggregation_publisher = collect_aggregation_publisher_proto.mut_aggregator();
+        collect_aggregation_publisher.message_builder =
             protobuf::MessageField::some(proto_message_builder);
 
         // Set start_trigger to fire when aggregation publisher publishes a message.
         // This indirectly creates start_trigger's dependency on service publisher which is only a
         // part of expression node, making service_publisher be activated before start trigger fires
         let data_trigger = start_trigger_proto.mut_data_trigger();
-        data_trigger.publisher_name.clone_from(&start_aggregation_publisher_proto.name);
-
-        // Setup collect_aggregation_publisher used for data collection.
-        // This publisher is activated only after start_trigger fires
-        let mut proto_message_builder = ProtoMessageBuilder::new();
-        proto_message_builder.message_type = TEST_MESSAGE_TYPE_NAME.to_string();
-        let collect_aggregation_publisher =
-            collect_aggregation_publisher_proto.mut_aggregation_publisher();
-        collect_aggregation_publisher.message_builder =
-            protobuf::MessageField::some(proto_message_builder);
-        collect_aggregation_publisher.trigger_names.push(start_trigger_proto.name.clone());
+        data_trigger.source_name.clone_from(&start_aggregation_publisher_proto.name);
 
         // Setup expression field leaf node
         let mut node_proto = NodeProto::new();
         node_proto.set_field_leaf_node(FieldLeafNode {
-            publisher_name: SERVICE_PUBLISHER_NAME.to_owned(),
+            source_name: SERVICE_PUBLISHER_NAME.to_owned(),
             ..Default::default()
         });
 
         // Build metrics config
         let mut config = MetricsConfigProto::new();
 
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.start_trigger_name.clone_from(&start_trigger_proto.name);
-        config.end_trigger_name.clone_from(&end_trigger_proto.name);
-        config.finish_trigger_name.clone_from(&finish_trigger_proto.name);
+        config.stop_trigger_name.clone_from(&end_trigger_proto.name);
+        config.deactivate_trigger_name.clone_from(&finish_trigger_proto.name);
         config.descriptor_protos = create_test_file_descriptor_protos();
-        config.publishers.extend([
+        config.sources.extend([
             service_publisher_proto,
             start_aggregation_publisher_proto,
             collect_aggregation_publisher_proto,
@@ -1874,15 +2026,11 @@ mod tests {
         config
     }
 
-    // Create a config with start_trigger dependency on service_publisher through
-    // conditional_trigger selector node index
+    // Create a config with a service publisher, two aggregation publishers, and a conditional start
+    // trigger. One of the aggregation publishers is used to determine when to start data collection
+    // (i.e. start_trigger depends on it through the conditional trigger selector node index). The
+    // second aggregation publisher is used only for data collection
     fn create_config_with_conditional_trigger_expression_nodes() -> MetricsConfigProto {
-        // Create publisher protos
-        let mut service_publisher_proto = PublisherProto::new();
-        SERVICE_PUBLISHER_NAME.clone_into(&mut service_publisher_proto.name);
-        let mut aggregation_publisher_proto = PublisherProto::new();
-        AGGREGATION_PUBLISHER_NAME.clone_into(&mut aggregation_publisher_proto.name);
-
         // Create trigger protos
         let mut parent_trigger_proto = TriggerProto::new();
         PARENT_TRIGGER_NAME.clone_into(&mut parent_trigger_proto.name);
@@ -1893,21 +2041,38 @@ mod tests {
         let mut finish_trigger_proto = TriggerProto::new();
         FINISH_TRIGGER_NAME.clone_into(&mut finish_trigger_proto.name);
 
-        // Create aggregation_publisher which is supposed to be used only for data collection.
-        // It will be activated only after start_trigger fires
+        // Create publisher protos
+        let mut service_publisher_proto = SourceProto::new();
+        SERVICE_PUBLISHER_NAME.clone_into(&mut service_publisher_proto.name);
+        let _ = service_publisher_proto.mut_data_source();
+
+        // Create message builder for aggregation publishers
         let mut proto_message_builder = ProtoMessageBuilder::new();
         proto_message_builder.message_type = TEST_MESSAGE_TYPE_NAME.to_string();
-        let aggregation_publisher = aggregation_publisher_proto.mut_aggregation_publisher();
+
+        // Create aggregation_publisher which is used only for determining when to
+        // start data collection.
+        let mut start_aggregation_publisher_proto = SourceProto::new();
+        START_AGGREGATION_PUBLISHER_NAME.clone_into(&mut start_aggregation_publisher_proto.name);
+        let aggregation_publisher = start_aggregation_publisher_proto.mut_aggregator();
+        aggregation_publisher.message_builder =
+            protobuf::MessageField::some(proto_message_builder.clone());
+
+        // Create aggregation_publisher which is used only for data collection.
+        let mut collect_aggregation_publisher_proto = SourceProto::new();
+        COLLECT_AGGREGATION_PUBLISHER_NAME
+            .clone_into(&mut collect_aggregation_publisher_proto.name);
+        let aggregation_publisher = collect_aggregation_publisher_proto.mut_aggregator();
         aggregation_publisher.message_builder = protobuf::MessageField::some(proto_message_builder);
 
         // Setup expression field lead node
         let mut node_proto = NodeProto::new();
         node_proto.set_field_leaf_node(FieldLeafNode {
-            publisher_name: SERVICE_PUBLISHER_NAME.to_owned(),
+            source_name: START_AGGREGATION_PUBLISHER_NAME.to_owned(),
             ..Default::default()
         });
 
-        // Setup start_trigger as a conditional which depends on service publisher
+        // Setup start_trigger as a conditional which depends on aggregation publisher
         let conditional_trigger = start_trigger_proto.mut_conditional_trigger();
         conditional_trigger.trigger_names.push(parent_trigger_proto.name.clone());
         conditional_trigger.selector_node_index = Some(0);
@@ -1915,12 +2080,16 @@ mod tests {
         // Build metrics config
         let mut config = MetricsConfigProto::new();
 
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.start_trigger_name.clone_from(&start_trigger_proto.name);
-        config.end_trigger_name.clone_from(&end_trigger_proto.name);
-        config.finish_trigger_name.clone_from(&finish_trigger_proto.name);
+        config.stop_trigger_name.clone_from(&end_trigger_proto.name);
+        config.deactivate_trigger_name.clone_from(&finish_trigger_proto.name);
         config.descriptor_protos = create_test_file_descriptor_protos();
-        config.publishers.extend([service_publisher_proto, aggregation_publisher_proto]);
+        config.sources.extend([
+            service_publisher_proto,
+            start_aggregation_publisher_proto,
+            collect_aggregation_publisher_proto,
+        ]);
         config.triggers.extend([
             parent_trigger_proto,
             start_trigger_proto,
@@ -1957,9 +2126,10 @@ mod tests {
 
         let err = orchestrator.initialize_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::DuplicatePublisherDefinition { publisher_name } if publisher_name == SOME_PUBLISHER_NAME),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::DuplicateSourceDefinition { source_name }
+            if source_name == SOME_PUBLISHER_NAME
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -1972,9 +2142,10 @@ mod tests {
 
         let err = orchestrator.initialize_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::DuplicateTriggerDefinition { trigger_name } if trigger_name == SOME_TRIGGER_NAME),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::DuplicateTriggerDefinition { trigger_name }
+            if trigger_name == SOME_TRIGGER_NAME
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -1987,9 +2158,10 @@ mod tests {
 
         let err = orchestrator.initialize_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::DuplicateTriggerDefinition { trigger_name } if trigger_name == SOME_PUBLISHER_NAME),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::DuplicateTriggerDefinition { trigger_name }
+            if trigger_name == SOME_PUBLISHER_NAME
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -2002,10 +2174,19 @@ mod tests {
 
         let err = orchestrator.initialize_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::CycledPublishersTriggers),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, MetricsConfigOrchestratorError::CycledSourcesTriggers);
+        assert_eq!(orchestrator.configs.lock().len(), 0);
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn initialize_config_periodic_trigger_cycle_fails() {
+        let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
+        let config = create_config_with_periodic_trigger_cycle();
+
+        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+
+        assert_matches!(&err, MetricsConfigOrchestratorError::CycledSourcesTriggers);
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
 
@@ -2017,9 +2198,13 @@ mod tests {
 
         let err = orchestrator.initialize_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type } if dependency_name == INVALID_TRIGGER_NAME && dependency_type == TRIGGER),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::InvalidDependency {
+                dependency_name,
+                dependency_type
+            }
+            if dependency_name == INVALID_TRIGGER_NAME && dependency_type == TRIGGER
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -2032,9 +2217,13 @@ mod tests {
 
         let err = orchestrator.initialize_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type } if dependency_name == INVALID_PUBLISHER_NAME && dependency_type == PUBLISHER),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::InvalidDependency {
+                dependency_name,
+                dependency_type
+            }
+            if dependency_name == INVALID_PUBLISHER_NAME && dependency_type == SOURCE
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -2047,9 +2236,13 @@ mod tests {
 
         let err = orchestrator.initialize_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type } if dependency_name == INVALID_TRIGGER_NAME && dependency_type == TRIGGER),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::InvalidDependency {
+                dependency_name,
+                dependency_type
+            }
+            if dependency_name == INVALID_TRIGGER_NAME && dependency_type == TRIGGER
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -2062,9 +2255,10 @@ mod tests {
 
         let err = orchestrator.initialize_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::DuplicateMetricsReportConfigName { name } if name == METRICS_REPORT_CONFIG_NAME),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::DuplicateMetricsReportConfigName { name }
+            if name == METRICS_REPORT_CONFIG_NAME
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -2078,9 +2272,10 @@ mod tests {
 
         let err = orchestrator.initialize_config(&config2).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::DuplicateMetricsConfigUuid { uuid } if uuid == UUID),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::DuplicateMetricsConfigUuid { uuid }
+            if uuid == &*CONFIG_UUID
         );
         assert_eq!(orchestrator.configs.lock().len(), 1);
     }
@@ -2092,15 +2287,12 @@ mod tests {
         orchestrator.node_factory().fail_create_nodes();
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.expression_nodes.push(NodeProto::new());
 
         let err = orchestrator.initialize_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidExpressionNodes { .. }),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, MetricsConfigOrchestratorError::InvalidExpressionNodes { .. });
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
 
@@ -2115,9 +2307,12 @@ mod tests {
 
         let err = orchestrator.initialize_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidPublisherDefinition { factory_error: PublisherFactoryError::UnknownPublisherType, publisher_name } if publisher_name == SOME_PUBLISHER_NAME),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::InvalidSourceDefinition {
+                factory_error: PublisherFactoryError::UnknownPublisherType,
+                source_name
+            } if source_name == SOME_PUBLISHER_NAME
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -2134,9 +2329,12 @@ mod tests {
 
         let err = orchestrator.initialize_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidTriggerDefinition { factory_error: TriggerFactoryError::UnknownTriggerType, trigger_name } if trigger_name == SOME_TRIGGER_NAME),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::InvalidTriggerDefinition {
+                        factory_error: TriggerFactoryError::UnknownTriggerType,
+                        trigger_name
+            } if trigger_name == SOME_TRIGGER_NAME
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -2154,17 +2352,18 @@ mod tests {
 
         let err = orchestrator.initialize_config(&config).await.unwrap_err();
 
-        let MetricsConfigOrchestratorError::InvalidMetricsReportConfig {
-            report_config_name,
-            factory_error,
-        } = err
-        else {
-            panic!("Unexpected error: {err:?}");
-        };
+        let (report_config_name, factory_error) = match_unwrap!(
+            err,
+            MetricsConfigOrchestratorError::InvalidMetricsReportConfig {
+                report_config_name,
+                factory_error,
+            } => (report_config_name, factory_error)
+        );
         assert_eq!(report_config_name, METRICS_REPORT_CONFIG_NAME);
-        assert!(
-            matches!(&factory_error, MetricsReportGeneratorFactoryError::InvalidTriggerName { trigger_name } if trigger_name == SOME_TRIGGER_NAME),
-            "Unexpected error: {factory_error:?}"
+        assert_matches!(
+            &factory_error,
+            MetricsReportGeneratorFactoryError::InvalidTriggerName { trigger_name }
+                if trigger_name == SOME_TRIGGER_NAME
         );
     }
 
@@ -2175,13 +2374,13 @@ mod tests {
         let value2 = Arc::new(Int32Value { value: 10101, ..Default::default() });
 
         let mut service_publisher_mock =
-            MockPublisher::new(SERVICE_PUBLISHER_NAME.to_owned(), UUID.to_owned());
+            MockPublisher::new(SERVICE_PUBLISHER_NAME.to_owned(), *CONFIG_UUID);
         service_publisher_mock
             .latest_message
             .replace(Arc::new(ProtobufDynamicMessage::new(Arc::<Int32Value>::clone(&value1))));
 
         let mut aggregation_publisher_mock =
-            MockPublisher::new(AGGREGATION_PUBLISHER_NAME.to_owned(), UUID.to_owned());
+            MockPublisher::new(AGGREGATION_PUBLISHER_NAME.to_owned(), *CONFIG_UUID);
         aggregation_publisher_mock
             .latest_message
             .replace(Arc::new(ProtobufDynamicMessage::new(Arc::<Int32Value>::clone(&value2))));
@@ -2220,7 +2419,8 @@ mod tests {
             assert_eq!(message_providers.len(), 1);
             let message = message_providers[0]
                 .get_message(SERVICE_PUBLISHER_NAME)
-                .unwrap_sync()
+                .now_or_never()
+                .unwrap()
                 .unwrap()
                 .unwrap()
                 .to_protobuf()
@@ -2228,7 +2428,8 @@ mod tests {
             assert_that!(message, msg_dyn_eq(value1.as_ref(), &ReflectEqMode::default()));
             let message = message_providers[0]
                 .get_message(AGGREGATION_PUBLISHER_NAME)
-                .unwrap_sync()
+                .now_or_never()
+                .unwrap()
                 .unwrap()
                 .unwrap()
                 .to_protobuf()
@@ -2238,14 +2439,11 @@ mod tests {
         let config = {
             let configs = orchestrator.configs.lock();
             assert_eq!(configs.len(), 1);
-            Arc::clone(&configs[&config.uuid])
+            Arc::clone(&configs[&*CONFIG_UUID])
         };
         assert_eq!(config.publishers.len(), 2);
         let config_state = config.state.lock().await;
-        assert!(
-            matches!(&*config_state, MetricsConfigState::Running),
-            "Unexpected config state: {config_state:?}"
-        );
+        assert_matches!(&*config_state, MetricsConfigState::Running);
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -2254,14 +2452,15 @@ mod tests {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         SOME_TRIGGER_NAME.clone_into(&mut config.start_trigger_name);
 
         let err = orchestrator.initialize_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type } if dependency_name == SOME_TRIGGER_NAME && dependency_type == TRIGGER),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type }
+            if dependency_name == SOME_TRIGGER_NAME && dependency_type == TRIGGER
         );
     }
 
@@ -2271,14 +2470,15 @@ mod tests {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
-        SOME_TRIGGER_NAME.clone_into(&mut config.end_trigger_name);
+        config.uuid = CONFIG_UUID.to_string();
+        SOME_TRIGGER_NAME.clone_into(&mut config.stop_trigger_name);
 
         let err = orchestrator.initialize_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type } if dependency_name == SOME_TRIGGER_NAME && dependency_type == TRIGGER),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type }
+            if dependency_name == SOME_TRIGGER_NAME && dependency_type == TRIGGER
         );
     }
 
@@ -2288,14 +2488,15 @@ mod tests {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
-        SOME_TRIGGER_NAME.clone_into(&mut config.finish_trigger_name);
+        config.uuid = CONFIG_UUID.to_string();
+        SOME_TRIGGER_NAME.clone_into(&mut config.deactivate_trigger_name);
 
         let err = orchestrator.initialize_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type } if dependency_name == SOME_TRIGGER_NAME && dependency_type == TRIGGER),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type }
+            if dependency_name == SOME_TRIGGER_NAME && dependency_type == TRIGGER
         );
     }
 
@@ -2308,10 +2509,7 @@ mod tests {
 
         let err = orchestrator.initialize_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::NoStartTriggerDefined),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, MetricsConfigOrchestratorError::NoStartTriggerDefined);
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -2337,7 +2535,7 @@ mod tests {
         // Create start, end and finish mock triggers that use callbacks.
         let mut start_trigger_mock = MockTrigger::new_for_subscriber(
             START_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::MetricsConfigStart,
         );
         start_trigger_mock.set_subscribe_callback(subscribe_callback.clone());
@@ -2345,7 +2543,7 @@ mod tests {
 
         let mut end_trigger_mock = MockTrigger::new_for_subscriber(
             END_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::MetricsConfigEnd,
         );
         end_trigger_mock.set_subscribe_callback(subscribe_callback.clone());
@@ -2353,14 +2551,13 @@ mod tests {
 
         let mut finish_trigger_mock = MockTrigger::new_for_subscriber(
             FINISH_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::MetricsConfigFinish,
         );
         finish_trigger_mock.set_subscribe_callback(subscribe_callback);
 
         // Create and setup mock publisher.
-        let mut publisher_mock =
-            MockPublisher::new(SOME_PUBLISHER_NAME.to_owned(), UUID.to_owned());
+        let mut publisher_mock = MockPublisher::new(SOME_PUBLISHER_NAME.to_owned(), *CONFIG_UUID);
 
         let factory_calls_clone = Arc::clone(&factory_calls);
         publisher_mock.set_activate_callback(move |name| {
@@ -2370,7 +2567,7 @@ mod tests {
         // Create and setup mock report generator.
         let mut report_generator_mock =
             MockMetricsReportGenerator::new(REPORT_GENERATOR_NAME.to_owned());
-        report_generator_mock.expected_reason = Some(ReportReason::INCOMPLETE_END);
+        report_generator_mock.expected_reason = Some(ReportReason::INCOMPLETE_STOPPED);
         let factory_calls_clone = Arc::clone(&factory_calls);
         report_generator_mock.set_activate_callback(move |name| {
             factory_calls_clone.lock().push((ACTIVATE.to_owned(), name.to_owned()))
@@ -2401,19 +2598,19 @@ mod tests {
         END_TRIGGER_NAME.clone_into(&mut end_trigger.name);
         let mut finish_trigger = TriggerProto::new();
         FINISH_TRIGGER_NAME.clone_into(&mut finish_trigger.name);
-        let mut publisher = PublisherProto::new();
+        let mut publisher = SourceProto::new();
         SOME_PUBLISHER_NAME.clone_into(&mut publisher.name);
         let mut metrics_report_config = MetricsReportConfig::new();
         REPORT_GENERATOR_NAME.clone_into(&mut metrics_report_config.name);
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.start_trigger_name.clone_from(&start_trigger.name);
-        config.end_trigger_name.clone_from(&end_trigger.name);
-        config.finish_trigger_name.clone_from(&finish_trigger.name);
+        config.stop_trigger_name.clone_from(&end_trigger.name);
+        config.deactivate_trigger_name.clone_from(&finish_trigger.name);
         config.metrics_report_configs.push(metrics_report_config);
         config.triggers.extend([start_trigger, end_trigger, finish_trigger]);
-        config.publishers.push(publisher);
+        config.sources.push(publisher);
 
         // Initialize config.
         orchestrator.initialize_config(&config).await.unwrap();
@@ -2435,21 +2632,18 @@ mod tests {
         let expected_calls = vec![
             (SUBSCRIBE.to_owned(), START_TRIGGER_NAME.to_owned()),
             (SUBSCRIBE.to_owned(), FINISH_TRIGGER_NAME.to_owned()),
-            (UNSUBSCRIBE.to_owned(), START_TRIGGER_NAME.to_owned()),
             (ACTIVATE.to_owned(), SOME_PUBLISHER_NAME.to_owned()),
             (ACTIVATE.to_owned(), REPORT_GENERATOR_NAME.to_owned()),
             (SUBSCRIBE.to_owned(), END_TRIGGER_NAME.to_owned()),
+            (UNSUBSCRIBE.to_owned(), START_TRIGGER_NAME.to_owned()),
             (UNSUBSCRIBE.to_owned(), END_TRIGGER_NAME.to_owned()),
             (DEACTIVATE.to_owned(), REPORT_GENERATOR_NAME.to_owned()),
             (SUBSCRIBE.to_owned(), START_TRIGGER_NAME.to_owned()),
         ];
         assert_eq!(*factory_calls.lock(), expected_calls);
-        let config = { Arc::clone(&orchestrator.configs.lock()[UUID]) };
+        let config = { Arc::clone(&orchestrator.configs.lock()[&*CONFIG_UUID]) };
         let config_state = config.state.lock().await;
-        assert!(
-            matches!(&*config_state, MetricsConfigState::NotStarted),
-            "Unexpected config state: {config_state:?}"
-        );
+        assert_matches!(&*config_state, MetricsConfigState::NotStarted);
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -2476,7 +2670,7 @@ mod tests {
         REPORT_GENERATOR_NAME.clone_into(&mut metrics_report_config.name);
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.metrics_report_configs.push(metrics_report_config);
 
         // Initialize config.
@@ -2484,12 +2678,9 @@ mod tests {
 
         // Verify that the report generator was activated.
         assert_eq!(num_calls.load(Ordering::Acquire), 1);
-        let config = { Arc::clone(&orchestrator.configs.lock()[UUID]) };
+        let config = { Arc::clone(&orchestrator.configs.lock()[&*CONFIG_UUID]) };
         let config_state = config.state.lock().await;
-        assert!(
-            matches!(&*config_state, MetricsConfigState::Running),
-            "Unexpected config state: {config_state:?}"
-        );
+        assert_matches!(&*config_state, MetricsConfigState::Running);
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -2505,21 +2696,21 @@ mod tests {
         let activate_calls = Arc::new(Mutex::new(vec![]));
 
         let mut aggregation_publisher1_mock =
-            MockPublisher::new(AGGREGATION_PUBLISHER_NAME.to_owned(), UUID.to_owned());
+            MockPublisher::new(AGGREGATION_PUBLISHER_NAME.to_owned(), *CONFIG_UUID);
         let activate_calls_clone = Arc::clone(&activate_calls);
         aggregation_publisher1_mock.set_activate_callback(move |name| {
             activate_calls_clone.lock().push(name.to_owned());
         });
 
         let mut service_publisher_mock =
-            MockPublisher::new(SERVICE_PUBLISHER_NAME.to_owned(), UUID.to_owned());
+            MockPublisher::new(SERVICE_PUBLISHER_NAME.to_owned(), *CONFIG_UUID);
         let activate_calls_clone = Arc::clone(&activate_calls);
         service_publisher_mock.set_activate_callback(move |name| {
             activate_calls_clone.lock().push(name.to_owned());
         });
 
         let mut aggregation_publisher2_mock =
-            MockPublisher::new(AGGREGATION_PUBLISHER_NAME_2.to_owned(), UUID.to_owned());
+            MockPublisher::new(AGGREGATION_PUBLISHER_NAME_2.to_owned(), *CONFIG_UUID);
         let activate_calls_clone = Arc::clone(&activate_calls);
         aggregation_publisher2_mock.set_activate_callback(move |name| {
             activate_calls_clone.lock().push(name.to_owned());
@@ -2535,17 +2726,17 @@ mod tests {
         // Setup config protobuf messages with the following dependencies:
         // Aggregation publisher 2 -> Aggregation data trigger -> Aggregation publisher 1 ->
         // Service data trigger -> Service publisher.
-        let mut service_publisher = PublisherProto::new();
+        let mut service_publisher = SourceProto::new();
         SERVICE_PUBLISHER_NAME.clone_into(&mut service_publisher.name);
-        service_publisher.mut_service_publisher();
+        service_publisher.mut_data_source();
 
         let mut service_data_trigger = TriggerProto::new();
         SERVICE_DATA_TRIGGER_NAME.clone_into(&mut service_data_trigger.name);
-        service_data_trigger.mut_data_trigger().publisher_name.clone_from(&service_publisher.name);
+        service_data_trigger.mut_data_trigger().source_name.clone_from(&service_publisher.name);
 
-        let mut aggregation_publisher1 = PublisherProto::new();
+        let mut aggregation_publisher1 = SourceProto::new();
         AGGREGATION_PUBLISHER_NAME.clone_into(&mut aggregation_publisher1.name);
-        let aggregation_publisher = aggregation_publisher1.mut_aggregation_publisher();
+        let aggregation_publisher = aggregation_publisher1.mut_aggregator();
         aggregation_publisher.message_builder.mut_or_insert_default().message_type =
             TEST_MESSAGE_TYPE_NAME.to_string();
         aggregation_publisher.trigger_names.push(service_data_trigger.name.clone());
@@ -2554,22 +2745,22 @@ mod tests {
         AGGREGATION_DATA_TRIGGER_NAME.clone_into(&mut aggregation_data_trigger.name);
         aggregation_data_trigger
             .mut_data_trigger()
-            .publisher_name
+            .source_name
             .clone_from(&aggregation_publisher1.name);
 
-        let mut aggregation_publisher2 = PublisherProto::new();
+        let mut aggregation_publisher2 = SourceProto::new();
         AGGREGATION_PUBLISHER_NAME_2.clone_into(&mut aggregation_publisher2.name);
-        let aggregation_publisher = aggregation_publisher2.mut_aggregation_publisher();
+        let aggregation_publisher = aggregation_publisher2.mut_aggregator();
         aggregation_publisher.message_builder.mut_or_insert_default().message_type =
             TEST_MESSAGE_TYPE_NAME.to_string();
         aggregation_publisher.trigger_names.push(aggregation_data_trigger.name.clone());
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.descriptor_protos = create_test_file_descriptor_protos();
-        config.publishers.push(aggregation_publisher2);
-        config.publishers.push(aggregation_publisher1);
-        config.publishers.push(service_publisher);
+        config.sources.push(aggregation_publisher2);
+        config.sources.push(aggregation_publisher1);
+        config.sources.push(service_publisher);
         config.triggers.push(aggregation_data_trigger);
         config.triggers.push(service_data_trigger);
 
@@ -2600,7 +2791,7 @@ mod tests {
         // Setup orchestrator.
         let finish_trigger_mock = Arc::new(MockTrigger::new_for_subscriber(
             FINISH_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::MetricsConfigFinish,
         ));
         let mut orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
@@ -2614,8 +2805,8 @@ mod tests {
         FINISH_TRIGGER_NAME.clone_into(&mut finish_trigger_proto.name);
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
-        config.finish_trigger_name.clone_from(&finish_trigger_proto.name);
+        config.uuid = CONFIG_UUID.to_string();
+        config.deactivate_trigger_name.clone_from(&finish_trigger_proto.name);
         config.triggers.push(finish_trigger_proto);
 
         // Initialize config.
@@ -2625,176 +2816,201 @@ mod tests {
         finish_trigger_mock.fire().await;
 
         // Verify uuid that was received by the callback.
-        assert_eq!(&rx.await, UUID);
+        assert_eq!(&rx.await, &*CONFIG_UUID);
     }
+
+    parameterized_test!(
+        #[sdv_telemetry_test_utils::timeout]
+        #[tokio::test]
+        initialize_config_considers_start_trigger_dependencies,
+
+        |config: MetricsConfigProto, parent_trigger: Option<Arc<MockTrigger>>| async move {
+            let start_trigger_mock = Arc::new(MockTrigger::new_for_subscriber(
+                START_TRIGGER_NAME.to_owned(),
+                *CONFIG_UUID,
+                TriggerSubscriber::MetricsConfigStart,
+            ));
+            let end_trigger_mock = Arc::new(MockTrigger::new_for_subscriber(
+                END_TRIGGER_NAME.to_owned(),
+                *CONFIG_UUID,
+                TriggerSubscriber::MetricsConfigEnd,
+            ));
+            let finish_trigger_mock = Arc::new(MockTrigger::new_for_subscriber(
+                FINISH_TRIGGER_NAME.to_owned(),
+                *CONFIG_UUID,
+                TriggerSubscriber::MetricsConfigFinish,
+            ));
+
+            // Set up activation and start_data_collection callbacks
+            let actions_container = Arc::new(Mutex::new(Vec::new()));
+
+            let actions_container_clone = Arc::clone(&actions_container);
+            let activate_callback = move |name: &str| {
+                actions_container_clone.lock().push(("activate", name.to_owned()));
+            };
+
+            // Setup mock publishers.
+            let mut service_publisher_mock =
+                MockPublisher::new(SERVICE_PUBLISHER_NAME.to_owned(), *CONFIG_UUID);
+            service_publisher_mock.set_activate_callback(activate_callback.clone());
+
+            let mut start_aggregation_publisher_mock =
+                MockPublisher::new(START_AGGREGATION_PUBLISHER_NAME.to_owned(), *CONFIG_UUID);
+            start_aggregation_publisher_mock.set_activate_callback(activate_callback.clone());
+
+            let mut collect_aggregation_publisher_mock =
+                MockPublisher::new(COLLECT_AGGREGATION_PUBLISHER_NAME.to_owned(), *CONFIG_UUID);
+            collect_aggregation_publisher_mock.set_activate_callback(activate_callback.clone());
+
+            // Setup orchestrator with a real (non-mocked) node factory
+            let mut orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
+            orchestrator.node_factory = Box::new(NodeFactoryImpl::new());
+
+            orchestrator.publisher_factory().add_publishers(vec![
+                Arc::new(service_publisher_mock),
+                Arc::new(start_aggregation_publisher_mock),
+                Arc::new(collect_aggregation_publisher_mock),
+            ]);
+
+            // Include parent trigger if set
+            if let Some(parent_trigger) = parent_trigger {
+                orchestrator.trigger_factory().add_triggers(vec![parent_trigger]);
+            }
+            orchestrator.trigger_factory().add_triggers(vec![
+                Arc::clone(&start_trigger_mock),
+                end_trigger_mock,
+                finish_trigger_mock,
+            ]);
+
+            // Initialize config.
+            orchestrator.initialize_config(&config).await.unwrap();
+
+            // Verify that publishers were activated and data collection has been started for
+            // those which start trigger depends on. Activation order of start aggregation and
+            // service publishers can be any because expressions do not impact topological sorting
+            assert_that!(
+                *actions_container.lock(),
+                unordered_elements_are!(
+                    eq(&("activate", START_AGGREGATION_PUBLISHER_NAME.to_owned())),
+                    eq(&("activate", SERVICE_PUBLISHER_NAME.to_owned())),
+                )
+            );
+
+            // Start data collection
+            start_trigger_mock.fire().await;
+            // Yield to make sure trigger handler task is processed.
+            tokio::task::yield_now().await;
+
+            // Verify that data collection has been started for collection publisher
+            assert_that!(*actions_container.lock(), len(eq(3)));
+            assert_that!(
+                *actions_container.lock().last().unwrap(),
+                eq(&("activate", COLLECT_AGGREGATION_PUBLISHER_NAME.to_owned())),
+            );
+        },
+
+        // This test verifies that aggregation publishers are considered in resolving dependencies
+        // of a start trigger. For example, start trigger might be a conditional trigger firing when
+        // a certain aggregation satisfies some condition. In that case, such aggregation publishers
+        // should start data collection immediately when metrics config is initialized, while
+        // other aggregation publishers must start their data collection after start trigger fires.
+        on_aggregation_publisher: (
+            create_config_with_aggregation_publisher_expression_nodes(),
+            None
+        ),
+
+        // This test verifies that conditional triggers are considered in resolving dependencies of
+        // a start trigger. This includes start trigger itself being a conditional trigger, or
+        // having an indirect dependency on another conditional trigger through the other objects it
+        // depends on. Even though triggers are never activated on its own but only when a
+        // subscribed object is activated, they still might use aggregation publishers for their
+        // expression evaluation, and in that case such publishers should start data collection
+        // immediately when the metrics config is initialized, while other aggregation publishers
+        // have to start their own data collection only after start trigger fires.
+        on_conditional_trigger: (
+            create_config_with_conditional_trigger_expression_nodes(),
+            Some(Arc::new(MockTrigger::new_for_subscriber(
+                PARENT_TRIGGER_NAME.to_owned(),
+                *CONFIG_UUID,
+                TriggerSubscriber::ConditionalTrigger { name: START_TRIGGER_NAME.to_owned() },
+            )))
+        ),
+    );
 
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
-    async fn initialize_config_with_expression_nodes_publisher_publishers_activated_on_usage() {
-        // Setup trigger mocks.
-        let start_trigger_mock = Arc::new(MockTrigger::new_for_subscriber(
-            START_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
-            TriggerSubscriber::MetricsConfigStart,
-        ));
-        let end_trigger_mock = Arc::new(MockTrigger::new_for_subscriber(
-            END_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
-            TriggerSubscriber::MetricsConfigEnd,
-        ));
-
-        let finish_trigger_mock = Arc::new(MockTrigger::new_for_subscriber(
-            FINISH_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
-            TriggerSubscriber::MetricsConfigFinish,
-        ));
-
-        // Create activation callbacks
-        let activate_container = Arc::new(Mutex::new(HashSet::new()));
-        let activate_container_clone = Arc::clone(&activate_container);
-        let activate_callback = move |name: &str| {
-            activate_container_clone.lock().insert(name.to_owned());
-        };
-
-        // Setup mock publishers.
-        let mut service_publisher_mock =
-            MockPublisher::new(SERVICE_PUBLISHER_NAME.to_owned(), UUID.to_owned());
-        service_publisher_mock.set_activate_callback(activate_callback.clone());
-
-        let mut start_aggregation_publisher_mock =
-            MockPublisher::new(START_AGGREGATION_PUBLISHER_NAME.to_owned(), UUID.to_owned());
-        start_aggregation_publisher_mock.set_activate_callback(activate_callback.clone());
-
-        let mut collect_aggregation_publisher_mock =
-            MockPublisher::new(COLLECT_AGGREGATION_PUBLISHER_NAME.to_owned(), UUID.to_owned());
-        collect_aggregation_publisher_mock.set_activate_callback(activate_callback.clone());
-
-        // Setup orchestrator with real node factory (not mocked)
+    async fn initialize_config_aggregation_publisher_acts_on_start_trigger() {
+        // Create orchestrator
         let mut orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
-        orchestrator.node_factory = Box::new(NodeFactoryImpl::new());
 
-        orchestrator.publisher_factory().add_publishers(vec![
-            Arc::new(service_publisher_mock),
-            Arc::new(start_aggregation_publisher_mock),
-            Arc::new(collect_aggregation_publisher_mock),
-        ]);
-        orchestrator.trigger_factory().add_triggers(vec![
-            Arc::clone(&start_trigger_mock),
-            Arc::clone(&end_trigger_mock),
-            Arc::clone(&finish_trigger_mock),
-        ]);
+        // Create start trigger
+        let mut start_trigger_mock = MockTrigger::new(START_TRIGGER_NAME.to_owned(), *CONFIG_UUID);
+        start_trigger_mock.expected_subscribers.push(TriggerSubscriber::MetricsConfigStart);
+        start_trigger_mock.expected_subscribers.push(TriggerSubscriber::AggregationPublisher {
+            name: AGGREGATION_PUBLISHER_NAME.to_owned(),
+        });
+        let start_trigger_mock = Arc::new(start_trigger_mock);
 
-        // Create metrics config with publisher and trigger protos
-        let config = create_config_with_aggregation_publisher_expression_nodes();
+        // Create trigger factory
+        let mut trigger_factory = MockTriggerFactory::new();
+        trigger_factory.add_triggers(vec![Arc::clone(&start_trigger_mock)]);
+        orchestrator.trigger_factory = Box::new(trigger_factory);
 
-        // Initialize config.
+        // Create message builder
+        let message_builder = Arc::new(MockMessageBuilder::new());
+        let message_builder_factory = MockMessageBuilderFactory::new();
+        message_builder_factory.set_next_builder(Arc::clone(&message_builder));
+
+        // Create components of publisher factory
+        let service_adapter = Arc::new(ServiceAdapterImpl::new(
+            Arc::new(MockServicePublisherAccessor::new()),
+            Arc::new(StatusReporterImpl::new(|_| {})),
+        ));
+        let node_evaluation_context_factory = Arc::new(NodeEvaluationContextFactoryImpl::new(
+            sdv_telemetry_platform_abstraction_layer::new_stub_pal(),
+        ));
+        let status_reporter = Arc::new(StatusReporterImpl::new(|_| {}));
+
+        // Create publisher factory
+        orchestrator.publisher_factory = Box::new(PublisherFactoryImpl::new(
+            Arc::new(message_builder_factory),
+            service_adapter,
+            node_evaluation_context_factory,
+            status_reporter,
+        ));
+
+        // Create start trigger proto
+        let mut start_trigger_proto = TriggerProto::new();
+        start_trigger_proto.name = START_TRIGGER_NAME.to_owned();
+
+        // Create aggregation publisher proto
+        let mut publisher_proto = SourceProto::new();
+        publisher_proto.name = AGGREGATION_PUBLISHER_NAME.to_owned();
+        let publisher = publisher_proto.mut_aggregator();
+        publisher.trigger_names.push(START_TRIGGER_NAME.to_owned());
+        let mut message_builder_proto = ProtoMessageBuilder::new();
+        message_builder_proto.message_type = TEST_MESSAGE_TYPE_NAME.to_string();
+        publisher.message_builder = protobuf::MessageField::some(message_builder_proto);
+
+        // Create Metrics Config
+        let mut config = MetricsConfigProto::new();
+        config.uuid = CONFIG_UUID.to_string();
+        config.start_trigger_name = START_TRIGGER_NAME.to_owned();
+        config.sources.push(publisher_proto);
+        config.triggers.push(start_trigger_proto);
+        config.descriptor_protos = create_test_file_descriptor_protos();
+
+        // Initialize config
         orchestrator.initialize_config(&config).await.unwrap();
 
-        // Verify required publishers were activated before start trigger fired.
-        // Activation order here can be any regardless of aggregation publisher's expression_node
-        // dependency on service publisher because expressions do not impact topological sorting
-        assert_eq!(
-            *activate_container.lock(),
-            [SERVICE_PUBLISHER_NAME.to_owned(), START_AGGREGATION_PUBLISHER_NAME.to_owned()]
-                .into_iter()
-                .collect()
-        );
-
-        // Start data collection and verify data collection aggregation publisher was activated
+        // Start data collection
         start_trigger_mock.fire().await;
         // Yield to make sure trigger handler task is processed.
         tokio::task::yield_now().await;
-        assert_eq!(
-            *activate_container.lock(),
-            [
-                SERVICE_PUBLISHER_NAME.to_owned(),
-                START_AGGREGATION_PUBLISHER_NAME.to_owned(),
-                COLLECT_AGGREGATION_PUBLISHER_NAME.to_owned()
-            ]
-            .into_iter()
-            .collect()
-        );
-    }
 
-    #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
-    async fn initialize_config_with_expression_nodes_trigger_publishers_activated_on_usage() {
-        // Setup trigger mocks.
-        let parent_trigger_mock = Arc::new(MockTrigger::new_for_subscriber(
-            START_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
-            TriggerSubscriber::ConditionalTrigger { name: START_TRIGGER_NAME.to_owned() },
-        ));
-        let start_trigger_mock = Arc::new(MockTrigger::new_for_subscriber(
-            START_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
-            TriggerSubscriber::MetricsConfigStart,
-        ));
-        let end_trigger_mock = Arc::new(MockTrigger::new_for_subscriber(
-            END_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
-            TriggerSubscriber::MetricsConfigEnd,
-        ));
-
-        let finish_trigger_mock = Arc::new(MockTrigger::new_for_subscriber(
-            FINISH_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
-            TriggerSubscriber::MetricsConfigFinish,
-        ));
-
-        // Create activation callbacks
-        let activate_container = Arc::new(Mutex::new(HashSet::new()));
-        let activate_container_clone = Arc::clone(&activate_container);
-        let activate_callback = move |name: &str| {
-            activate_container_clone.lock().insert(name.to_owned());
-        };
-
-        // Setup mock publishers.
-        let mut service_publisher_mock =
-            MockPublisher::new(SERVICE_PUBLISHER_NAME.to_owned(), UUID.to_owned());
-        service_publisher_mock.set_activate_callback(activate_callback.clone());
-
-        let mut aggregation_publisher_mock =
-            MockPublisher::new(AGGREGATION_PUBLISHER_NAME.to_owned(), UUID.to_owned());
-        aggregation_publisher_mock.set_activate_callback(activate_callback.clone());
-
-        // Setup orchestrator with real node factory (not mocked)
-        let mut orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
-        orchestrator.node_factory = Box::new(NodeFactoryImpl::new());
-
-        orchestrator.publisher_factory().add_publishers(vec![
-            Arc::new(service_publisher_mock),
-            Arc::new(aggregation_publisher_mock),
-        ]);
-        orchestrator.trigger_factory().add_triggers(vec![
-            Arc::clone(&parent_trigger_mock),
-            Arc::clone(&start_trigger_mock),
-            Arc::clone(&end_trigger_mock),
-            Arc::clone(&finish_trigger_mock),
-        ]);
-
-        // Create metrics config with publisher and trigger protos
-        let config = create_config_with_conditional_trigger_expression_nodes();
-
-        // Initialize config.
-        orchestrator.initialize_config(&config).await.unwrap();
-
-        // Verify service_publisher was activated before start_trigger fired
-        assert_eq!(
-            *activate_container.lock(),
-            [SERVICE_PUBLISHER_NAME.to_owned()].into_iter().collect()
-        );
-
-        // Start data collection and verify data collection aggregation publisher was activated
-        start_trigger_mock.fire().await;
-        // Yield to make sure trigger handler task is processed.
-        tokio::task::yield_now().await;
-        assert_eq!(
-            *activate_container.lock(),
-            [SERVICE_PUBLISHER_NAME.to_owned(), AGGREGATION_PUBLISHER_NAME.to_owned(),]
-                .into_iter()
-                .collect()
-        );
+        // The aggregation publisher should be triggered by the start trigger, which in turn
+        // calls the message builder.
+        assert_eq!(message_builder.get_num_build_calls(), 1);
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -2802,11 +3018,11 @@ mod tests {
     async fn finish_config_non_existing_uuid_fails() {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
 
-        let err = orchestrator.finish_config(UUID).await.unwrap_err();
+        let err = orchestrator.finish_config(&CONFIG_UUID).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::MetricsConfigNotFound { uuid } if uuid == UUID),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::MetricsConfigNotFound { uuid } if uuid == &*CONFIG_UUID
         )
     }
 
@@ -2817,7 +3033,7 @@ mod tests {
         let name_container = Arc::new(Mutex::new(vec![]));
         let mut start_trigger_mock = MockTrigger::new_for_subscriber(
             START_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::MetricsConfigStart,
         );
         let name_container_clone = Arc::clone(&name_container);
@@ -2827,7 +3043,7 @@ mod tests {
 
         let mut end_trigger_mock = MockTrigger::new_for_subscriber(
             END_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::MetricsConfigEnd,
         );
         let name_container_clone = Arc::clone(&name_container);
@@ -2837,7 +3053,7 @@ mod tests {
 
         let mut finish_trigger_mock = MockTrigger::new_for_subscriber(
             FINISH_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::MetricsConfigFinish,
         );
         let name_container_clone = Arc::clone(&name_container);
@@ -2847,14 +3063,14 @@ mod tests {
 
         // Setup mock publishers.
         let mut service_publisher_mock =
-            MockPublisher::new(SERVICE_PUBLISHER_NAME.to_owned(), UUID.to_owned());
+            MockPublisher::new(SERVICE_PUBLISHER_NAME.to_owned(), *CONFIG_UUID);
         let name_container_clone = Arc::clone(&name_container);
         service_publisher_mock.set_deactivate_callback(move |name| {
             name_container_clone.lock().push(name.to_owned());
         });
 
         let mut aggregation_publisher_mock =
-            MockPublisher::new(AGGREGATION_PUBLISHER_NAME.to_owned(), UUID.to_owned());
+            MockPublisher::new(AGGREGATION_PUBLISHER_NAME.to_owned(), *CONFIG_UUID);
         let name_container_clone = Arc::clone(&name_container);
         aggregation_publisher_mock.set_deactivate_callback(move |name| {
             name_container_clone.lock().push(name.to_owned());
@@ -2876,9 +3092,9 @@ mod tests {
         ]);
 
         // Setup Metrics Config.
-        let mut service_publisher_proto = PublisherProto::new();
+        let mut service_publisher_proto = SourceProto::new();
         SERVICE_PUBLISHER_NAME.clone_into(&mut service_publisher_proto.name);
-        let mut aggregation_publisher_proto = PublisherProto::new();
+        let mut aggregation_publisher_proto = SourceProto::new();
         AGGREGATION_PUBLISHER_NAME.clone_into(&mut aggregation_publisher_proto.name);
         let mut start_trigger_proto = TriggerProto::new();
         START_TRIGGER_NAME.clone_into(&mut start_trigger_proto.name);
@@ -2887,32 +3103,32 @@ mod tests {
         let mut finish_trigger_proto = TriggerProto::new();
         FINISH_TRIGGER_NAME.clone_into(&mut finish_trigger_proto.name);
 
-        let aggregation_publisher = aggregation_publisher_proto.mut_aggregation_publisher();
+        let aggregation_publisher = aggregation_publisher_proto.mut_aggregator();
         aggregation_publisher.trigger_names.push(start_trigger_proto.name.clone());
         let mut proto_message_builder = ProtoMessageBuilder::new();
         proto_message_builder.message_type = TEST_MESSAGE_TYPE_NAME.to_string();
         aggregation_publisher.message_builder = protobuf::MessageField::some(proto_message_builder);
 
         let data_trigger = start_trigger_proto.mut_data_trigger();
-        data_trigger.publisher_name.clone_from(&service_publisher_proto.name);
+        data_trigger.source_name.clone_from(&service_publisher_proto.name);
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.start_trigger_name.clone_from(&start_trigger_proto.name);
-        config.end_trigger_name.clone_from(&end_trigger_proto.name);
-        config.finish_trigger_name.clone_from(&finish_trigger_proto.name);
+        config.stop_trigger_name.clone_from(&end_trigger_proto.name);
+        config.deactivate_trigger_name.clone_from(&finish_trigger_proto.name);
         config.descriptor_protos = create_test_file_descriptor_protos();
-        config.publishers.extend([service_publisher_proto, aggregation_publisher_proto]);
+        config.sources.extend([service_publisher_proto, aggregation_publisher_proto]);
         config.triggers.extend([start_trigger_proto, end_trigger_proto, finish_trigger_proto]);
 
         // Initialize config.
         orchestrator.initialize_config(&config).await.unwrap();
 
         // Store metrics config Rust object.
-        let metrics_config = Arc::clone(&orchestrator.configs.lock()[UUID]);
+        let metrics_config = Arc::clone(&orchestrator.configs.lock()[&CONFIG_UUID]);
 
         // Finish config.
-        orchestrator.finish_config(UUID).await.unwrap();
+        orchestrator.finish_config(&CONFIG_UUID).await.unwrap();
 
         // Fire start trigger. This should be ignored.
         start_trigger_mock.fire().await;
@@ -2920,16 +3136,12 @@ mod tests {
         // Verify config state.
         {
             let config_state = metrics_config.state.lock().await;
-            assert!(
-                matches!(*config_state, MetricsConfigState::Finished),
-                "Unexpected state: {:?}",
-                *config_state
-            );
+            assert_matches!(*config_state, MetricsConfigState::Finished);
         }
 
         // Verify that the config was removed from the map.
         assert!(
-            !orchestrator.configs.lock().contains_key(UUID),
+            !orchestrator.configs.lock().contains_key(&*CONFIG_UUID),
             "Config was not removed from the map"
         );
 
@@ -2950,7 +3162,7 @@ mod tests {
 
         let mut end_trigger_mock = MockTrigger::new_for_subscriber(
             END_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::MetricsConfigEnd,
         );
         let name_container_clone = Arc::clone(&name_container);
@@ -2960,7 +3172,7 @@ mod tests {
 
         let mut finish_trigger_mock = MockTrigger::new_for_subscriber(
             FINISH_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::MetricsConfigFinish,
         );
         let name_container_clone = Arc::clone(&name_container);
@@ -2970,14 +3182,14 @@ mod tests {
 
         // Setup mock publishers.
         let mut service_publisher_mock =
-            MockPublisher::new(SERVICE_PUBLISHER_NAME.to_owned(), UUID.to_owned());
+            MockPublisher::new(SERVICE_PUBLISHER_NAME.to_owned(), *CONFIG_UUID);
         let name_container_clone = Arc::clone(&name_container);
         service_publisher_mock.set_deactivate_callback(move |name| {
             name_container_clone.lock().push(name.to_owned());
         });
 
         let mut aggregation_publisher_mock =
-            MockPublisher::new(AGGREGATION_PUBLISHER_NAME.to_owned(), UUID.to_owned());
+            MockPublisher::new(AGGREGATION_PUBLISHER_NAME.to_owned(), *CONFIG_UUID);
         let name_container_clone = Arc::clone(&name_container);
         aggregation_publisher_mock.set_deactivate_callback(move |name| {
             name_container_clone.lock().push(name.to_owned());
@@ -2986,7 +3198,7 @@ mod tests {
         // Setup mock report generator.
         let mut report_generator_mock =
             MockMetricsReportGenerator::new(REPORT_GENERATOR_NAME.to_owned());
-        report_generator_mock.expected_reason = Some(ReportReason::INCOMPLETE_FINISHED);
+        report_generator_mock.expected_reason = Some(ReportReason::INCOMPLETE_DEACTIVATED);
         let name_container_clone = Arc::clone(&name_container);
         report_generator_mock
             .set_deactivate_callback(move |name| name_container_clone.lock().push(name.to_owned()));
@@ -2994,7 +3206,7 @@ mod tests {
         // Setup orchestrator.
         let start_trigger_mock = Arc::new(MockTrigger::new_for_subscriber(
             START_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::MetricsConfigStart,
         ));
         let end_trigger_mock = Arc::new(end_trigger_mock);
@@ -3014,9 +3226,9 @@ mod tests {
             .add_report_generators(vec![report_generator_mock.into()]);
 
         // Setup Metrics Config.
-        let mut service_publisher_proto = PublisherProto::new();
+        let mut service_publisher_proto = SourceProto::new();
         SERVICE_PUBLISHER_NAME.clone_into(&mut service_publisher_proto.name);
-        let mut aggregation_publisher_proto = PublisherProto::new();
+        let mut aggregation_publisher_proto = SourceProto::new();
         AGGREGATION_PUBLISHER_NAME.clone_into(&mut aggregation_publisher_proto.name);
         let mut start_trigger_proto = TriggerProto::new();
         START_TRIGGER_NAME.clone_into(&mut start_trigger_proto.name);
@@ -3027,30 +3239,30 @@ mod tests {
         let mut metrics_report_config = MetricsReportConfig::new();
         REPORT_GENERATOR_NAME.clone_into(&mut metrics_report_config.name);
 
-        let aggregation_publisher = aggregation_publisher_proto.mut_aggregation_publisher();
+        let aggregation_publisher = aggregation_publisher_proto.mut_aggregator();
         aggregation_publisher.trigger_names.push(start_trigger_proto.name.clone());
         let mut proto_message_builder = ProtoMessageBuilder::new();
         proto_message_builder.message_type = TEST_MESSAGE_TYPE_NAME.to_string();
         aggregation_publisher.message_builder = protobuf::MessageField::some(proto_message_builder);
 
         let data_trigger = start_trigger_proto.mut_data_trigger();
-        data_trigger.publisher_name.clone_from(&service_publisher_proto.name);
+        data_trigger.source_name.clone_from(&service_publisher_proto.name);
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.start_trigger_name.clone_from(&start_trigger_proto.name);
-        config.end_trigger_name.clone_from(&end_trigger_proto.name);
-        config.finish_trigger_name.clone_from(&finish_trigger_proto.name);
+        config.stop_trigger_name.clone_from(&end_trigger_proto.name);
+        config.deactivate_trigger_name.clone_from(&finish_trigger_proto.name);
         config.descriptor_protos = create_test_file_descriptor_protos();
         config.metrics_report_configs.push(metrics_report_config);
-        config.publishers.extend([service_publisher_proto, aggregation_publisher_proto]);
+        config.sources.extend([service_publisher_proto, aggregation_publisher_proto]);
         config.triggers.extend([start_trigger_proto, end_trigger_proto, finish_trigger_proto]);
 
         // Initialize config.
         orchestrator.initialize_config(&config).await.unwrap();
 
         // Store metrics config Rust object.
-        let metrics_config = Arc::clone(&orchestrator.configs.lock()[UUID]);
+        let metrics_config = Arc::clone(&orchestrator.configs.lock()[&*CONFIG_UUID]);
 
         // Fire start trigger. This should start data collection.
         start_trigger_mock.fire().await;
@@ -3059,7 +3271,7 @@ mod tests {
         tokio::task::yield_now().await;
 
         // Finish config.
-        orchestrator.finish_config(UUID).await.unwrap();
+        orchestrator.finish_config(&CONFIG_UUID).await.unwrap();
 
         // Fire end and finish triggers. This should be ignored.
         end_trigger_mock.fire().await;
@@ -3068,16 +3280,12 @@ mod tests {
         // Verify config state.
         {
             let config_state = metrics_config.state.lock().await;
-            assert!(
-                matches!(*config_state, MetricsConfigState::Finished),
-                "Unexpected state: {:?}",
-                *config_state
-            );
+            assert_matches!(*config_state, MetricsConfigState::Finished);
         }
 
         // Verify that the config was removed from the map.
         assert!(
-            !orchestrator.configs.lock().contains_key(UUID),
+            !orchestrator.configs.lock().contains_key(&*CONFIG_UUID),
             "Config was not removed from the map"
         );
 
@@ -3100,18 +3308,18 @@ mod tests {
         // Setup trigger mocks.
         let start_trigger_mock = Arc::new(MockTrigger::new_for_subscriber(
             START_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::MetricsConfigStart,
         ));
         let end_trigger_mock = Arc::new(MockTrigger::new_for_subscriber(
             END_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::MetricsConfigEnd,
         ));
 
         let finish_trigger_mock = Arc::new(MockTrigger::new_for_subscriber(
             FINISH_TRIGGER_NAME.to_owned(),
-            UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::MetricsConfigFinish,
         ));
 
@@ -3126,15 +3334,15 @@ mod tests {
 
         // Setup mock publishers.
         let mut service_publisher_mock =
-            MockPublisher::new(SERVICE_PUBLISHER_NAME.to_owned(), UUID.to_owned());
+            MockPublisher::new(SERVICE_PUBLISHER_NAME.to_owned(), *CONFIG_UUID);
         set_deactivation_callback(&mut service_publisher_mock);
 
         let mut start_aggregation_publisher_mock =
-            MockPublisher::new(START_AGGREGATION_PUBLISHER_NAME.to_owned(), UUID.to_owned());
+            MockPublisher::new(START_AGGREGATION_PUBLISHER_NAME.to_owned(), *CONFIG_UUID);
         set_deactivation_callback(&mut start_aggregation_publisher_mock);
 
         let mut collect_aggregation_publisher_mock =
-            MockPublisher::new(COLLECT_AGGREGATION_PUBLISHER_NAME.to_owned(), UUID.to_owned());
+            MockPublisher::new(COLLECT_AGGREGATION_PUBLISHER_NAME.to_owned(), *CONFIG_UUID);
         set_deactivation_callback(&mut collect_aggregation_publisher_mock);
 
         // Setup orchestrator with real node factory (not mocked)
@@ -3173,7 +3381,7 @@ mod tests {
         );
 
         // Finish config and verify all publishers are deactivated
-        orchestrator.finish_config(UUID).await.unwrap();
+        orchestrator.finish_config(&CONFIG_UUID).await.unwrap();
         assert_eq!(
             *deactivation_container.lock(),
             [
@@ -3211,10 +3419,7 @@ mod tests {
 
         let err = orchestrator.validate_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidExpressionNodes { .. }),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, MetricsConfigOrchestratorError::InvalidExpressionNodes { .. });
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -3225,9 +3430,10 @@ mod tests {
 
         let err = orchestrator.validate_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::DuplicatePublisherDefinition { publisher_name } if publisher_name == SOME_PUBLISHER_NAME),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::DuplicateSourceDefinition { source_name }
+            if source_name == SOME_PUBLISHER_NAME
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -3240,9 +3446,10 @@ mod tests {
 
         let err = orchestrator.validate_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::DuplicateTriggerDefinition { trigger_name } if trigger_name == SOME_TRIGGER_NAME),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::DuplicateTriggerDefinition { trigger_name }
+            if trigger_name == SOME_TRIGGER_NAME
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -3255,9 +3462,10 @@ mod tests {
 
         let err = orchestrator.validate_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::DuplicateTriggerDefinition { trigger_name } if trigger_name == SOME_PUBLISHER_NAME),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::DuplicateTriggerDefinition { trigger_name }
+            if trigger_name == SOME_PUBLISHER_NAME
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -3270,10 +3478,7 @@ mod tests {
 
         let err = orchestrator.validate_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::CycledPublishersTriggers),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, MetricsConfigOrchestratorError::CycledSourcesTriggers);
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
 
@@ -3285,9 +3490,10 @@ mod tests {
 
         let err = orchestrator.validate_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type } if dependency_name == INVALID_TRIGGER_NAME && dependency_type == TRIGGER),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type }
+            if dependency_name == INVALID_TRIGGER_NAME && dependency_type == TRIGGER
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -3300,9 +3506,10 @@ mod tests {
 
         let err = orchestrator.validate_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type } if dependency_name == INVALID_PUBLISHER_NAME && dependency_type == PUBLISHER),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type }
+            if dependency_name == INVALID_PUBLISHER_NAME && dependency_type == SOURCE
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -3315,9 +3522,10 @@ mod tests {
 
         let err = orchestrator.validate_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type } if dependency_name == INVALID_TRIGGER_NAME && dependency_type == TRIGGER),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type }
+            if dependency_name == INVALID_TRIGGER_NAME && dependency_type == TRIGGER
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -3330,9 +3538,10 @@ mod tests {
 
         let err = orchestrator.validate_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::DuplicateMetricsReportConfigName { name } if name == METRICS_REPORT_CONFIG_NAME),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::DuplicateMetricsReportConfigName { name }
+                if name == METRICS_REPORT_CONFIG_NAME
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -3346,9 +3555,10 @@ mod tests {
 
         let err = orchestrator.validate_config(&config2).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::DuplicateMetricsConfigUuid { uuid } if uuid == UUID),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::DuplicateMetricsConfigUuid { uuid }
+                if uuid == &*CONFIG_UUID
         );
         assert_eq!(orchestrator.configs.lock().len(), 1);
     }
@@ -3360,15 +3570,12 @@ mod tests {
         orchestrator.node_factory().fail_validate();
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         config.expression_nodes.push(NodeProto::new());
 
         let err = orchestrator.validate_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidExpressionNodes { .. }),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, MetricsConfigOrchestratorError::InvalidExpressionNodes { .. });
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
 
@@ -3383,9 +3590,12 @@ mod tests {
 
         let err = orchestrator.validate_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidPublisherDefinition { factory_error: PublisherFactoryError::UnknownPublisherType, publisher_name } if publisher_name == SOME_PUBLISHER_NAME),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::InvalidSourceDefinition {
+                factory_error: PublisherFactoryError::UnknownPublisherType,
+                source_name
+            } if source_name == SOME_PUBLISHER_NAME
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -3401,9 +3611,12 @@ mod tests {
 
         let err = orchestrator.validate_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidTriggerDefinition { factory_error: TriggerFactoryError::UnknownTriggerType, trigger_name } if trigger_name == SOME_TRIGGER_NAME),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::InvalidTriggerDefinition {
+                factory_error: TriggerFactoryError::UnknownTriggerType,
+                trigger_name
+            } if trigger_name == SOME_TRIGGER_NAME
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -3421,17 +3634,18 @@ mod tests {
 
         let err = orchestrator.validate_config(&config).await.unwrap_err();
 
-        let MetricsConfigOrchestratorError::InvalidMetricsReportConfig {
-            report_config_name,
-            factory_error,
-        } = err
-        else {
-            panic!("Unexpected error: {err:?}");
-        };
+        let (report_config_name, factory_error) = match_unwrap!(
+            err,
+            MetricsConfigOrchestratorError::InvalidMetricsReportConfig {
+                report_config_name,
+                factory_error,
+            } => (report_config_name, factory_error)
+        );
         assert_eq!(report_config_name, METRICS_REPORT_CONFIG_NAME);
-        assert!(
-            matches!(&factory_error, MetricsReportGeneratorFactoryError::InvalidTriggerName { trigger_name } if trigger_name == SOME_TRIGGER_NAME),
-            "Unexpected error: {factory_error:?}"
+        assert_matches!(
+            &factory_error,
+            MetricsReportGeneratorFactoryError::InvalidTriggerName { trigger_name }
+            if trigger_name == SOME_TRIGGER_NAME
         );
     }
 
@@ -3479,14 +3693,15 @@ mod tests {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
+        config.uuid = CONFIG_UUID.to_string();
         SOME_TRIGGER_NAME.clone_into(&mut config.start_trigger_name);
 
         let err = orchestrator.validate_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type } if dependency_name == SOME_TRIGGER_NAME && dependency_type == TRIGGER),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type }
+            if dependency_name == SOME_TRIGGER_NAME && dependency_type == TRIGGER
         );
     }
 
@@ -3496,14 +3711,15 @@ mod tests {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
-        SOME_TRIGGER_NAME.clone_into(&mut config.end_trigger_name);
+        config.uuid = CONFIG_UUID.to_string();
+        SOME_TRIGGER_NAME.clone_into(&mut config.stop_trigger_name);
 
         let err = orchestrator.validate_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type } if dependency_name == SOME_TRIGGER_NAME && dependency_type == TRIGGER),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type }
+            if dependency_name == SOME_TRIGGER_NAME && dependency_type == TRIGGER
         );
     }
 
@@ -3513,14 +3729,15 @@ mod tests {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
 
         let mut config = MetricsConfigProto::new();
-        UUID.clone_into(&mut config.uuid);
-        SOME_TRIGGER_NAME.clone_into(&mut config.finish_trigger_name);
+        config.uuid = CONFIG_UUID.to_string();
+        SOME_TRIGGER_NAME.clone_into(&mut config.deactivate_trigger_name);
 
         let err = orchestrator.validate_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type } if dependency_name == SOME_TRIGGER_NAME && dependency_type == TRIGGER),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type }
+            if dependency_name == SOME_TRIGGER_NAME && dependency_type == TRIGGER
         );
     }
 
@@ -3533,9 +3750,6 @@ mod tests {
 
         let err = orchestrator.validate_config(&config).await.unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsConfigOrchestratorError::NoStartTriggerDefined),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, MetricsConfigOrchestratorError::NoStartTriggerDefined);
     }
 }

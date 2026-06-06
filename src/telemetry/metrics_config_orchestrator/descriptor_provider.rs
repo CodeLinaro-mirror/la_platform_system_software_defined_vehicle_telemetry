@@ -1,4 +1,16 @@
-// Copyright 2023 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 use protobuf::reflect::MessageDescriptor;
 use sdv_telemetry_expr::{node_error::DescriptorProviderError, node_factory::DescriptorProvider};
@@ -29,6 +41,7 @@ mod tests {
 
     use protobuf::MessageFull;
     use sdv_telemetry_test_proto::test_message::TestMessage;
+    use sdv_telemetry_test_utils::assert_matches;
 
     const PUBLISHER_1: &str = "pub_1";
     const PUBLISHER_2: &str = "pub_2";
@@ -58,9 +71,6 @@ mod tests {
 
         let err = descriptor_provider.get_descriptor(PUBLISHER_2).unwrap_err();
 
-        assert!(
-            matches!(&err, DescriptorProviderError::InvalidPublisherName),
-            "Unexpected error: {err}"
-        );
+        assert_matches!(&err, DescriptorProviderError::InvalidPublisherName);
     }
 }

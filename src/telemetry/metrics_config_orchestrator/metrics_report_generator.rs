@@ -1,28 +1,40 @@
-// Copyright 2023 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 use async_trait::async_trait;
+use futures::future::BoxFuture;
 use log::debug;
 use protobuf::well_known_types::{any::Any, timestamp::Timestamp};
 use sdv_telemetry_expr::dynamic_message::DynamicMessage;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
 use sdv_telemetry_proto_rust::metrics_configuration::{
-    metrics_report::ReportReason, MetricsReport, MetricsReportConfig,
+    MetricsReport, MetricsReportConfig, metrics_report::ReportReason,
 };
 use sdv_telemetry_utils::countdown_latch::{Level, MultiLevelCountdownLatch};
-use sdv_telemetry_utils::value_holder::ValueHolder;
 use std::fmt::Display;
 use std::marker::{Send, Sync};
-use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, Ordering};
 use tokio::sync::Mutex as AsyncMutex;
 use uuid::Uuid;
 
 use crate::metrics_config_orchestrator::message_builder::{MessageBuilder, MessageBuilderError};
 use crate::metrics_config_orchestrator::{
-    error_status_codes::ErrorStatusCodes,
+    Trigger, error_status_codes::ErrorStatusCodes,
     node_evaluation_context_factory::NodeEvaluationContextFactory, trigger::TriggerSubscriber,
-    Trigger,
 };
+use crate::metrics_config_uuid::MetricsConfigUuid;
 use crate::status_reporter::StatusReporter;
 
 use google_sdv_telemetry::aidl::google::sdv::telemetry::status::{
@@ -42,7 +54,7 @@ downcast_rs::impl_downcast!(sync MetricsReportGenerator);
 
 pub(crate) struct MetricsReportGeneratorImpl {
     config_activation_timestamp: Timestamp,
-    config_uuid: String,
+    config_uuid: MetricsConfigUuid,
     config_version: u32,
     is_active: AsyncMutex<bool>,
     message_builder: Arc<dyn MessageBuilder>,
@@ -118,7 +130,7 @@ impl MetricsReportGeneratorImpl {
     pub(super) fn new(
         metrics_report_config: &MetricsReportConfig,
         config_activation_timestamp: Timestamp,
-        config_uuid: String,
+        config_uuid: MetricsConfigUuid,
         config_version: u32,
         message_builder: Arc<dyn MessageBuilder>,
         triggers: Vec<Arc<dyn Trigger>>,
@@ -149,14 +161,14 @@ impl MetricsReportGeneratorImpl {
 
     async fn generate_report(
         &self,
-        build_result: ValueHolder<
+        build_result: BoxFuture<
             'static,
             (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>),
         >,
         report_reason: ReportReason,
         trigger_name: Option<&str>,
     ) {
-        let (build_result, builder_errors) = build_result.into_future().await;
+        let (build_result, builder_errors) = build_result.await;
 
         let error_ids = builder_errors
             .into_iter()
@@ -177,7 +189,7 @@ impl MetricsReportGeneratorImpl {
         let mut report = MetricsReport::new();
         report.config_activation_timestamp = Some(self.config_activation_timestamp.clone()).into();
         report.error_ids = error_ids;
-        report.metrics_config_uuid.clone_from(&self.config_uuid);
+        report.metrics_config_uuid = self.config_uuid.to_string();
         report.metrics_config_version = self.config_version;
         report.report_config_name.clone_from(&self.name);
         report.report_data = Some(Any::pack_dyn(report_data.as_ref()).unwrap()).into();
@@ -209,7 +221,7 @@ impl MetricsReportGeneratorImpl {
             format!("Metrics config {} metrics report generation for '{}' failed due to message builder error: {}", self.config_uuid, self.name, err),
             StatusDetails::MetricsReportGeneratorErrorDetails(
                 MetricsReportGeneratorErrorDetails {
-                    metricsConfigUUID: self.config_uuid.clone(),
+                    metricsConfigUUID: self.config_uuid.to_string(),
                     metricsReportName: self.name.clone(),
                     fieldName: field_name_provider(err),
                 },
@@ -229,7 +241,7 @@ impl MetricsReportGeneratorImpl {
         tokio::spawn(async move {
             // Wait until other objects (such as aggregation publishers) finish their computations
             // caused be same trigger firing
-            countdown_latch.wait(Level(compute_order.0 - 1)).await;
+            countdown_latch.wait(compute_order).await;
 
             // Build the message and generate the report
             let res = Arc::clone(&self_clone.message_builder).build(&context_clone);
@@ -253,20 +265,24 @@ mod test {
     use sdv_telemetry_expr::node_error::NodeEvaluationError;
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
     use sdv_telemetry_test_proto::test_message::TestMessage;
+    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::oneshot_callback;
+    use std::sync::LazyLock;
     use std::{future, sync::atomic::AtomicU32, thread, time::Duration};
     use tokio::sync::mpsc;
 
+    use crate::StatusReporterImpl;
     use crate::metrics_config_orchestrator::message_builder::{
-        mock::MockMessageBuilder, MessageBuilderError, MessageBuilderErrorType,
+        MessageBuilderError, MessageBuilderErrorType, mock::MockMessageBuilder,
     };
     use crate::metrics_config_orchestrator::{
         node_evaluation_context_factory::NodeEvaluationContextFactoryImpl,
         protobuf_dynamic_message::ProtobufDynamicMessage, trigger::mock::MockTrigger,
     };
-    use crate::StatusReporterImpl;
 
-    const CONFIG_UUID: &str = "01bf0754-df95-46bb-bb35-522b6af66600";
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
+
     const CONFIG_VERSION: u32 = 42;
     const REPORT_CONFIG_NAME: &str = "name";
     const FIELD_NAME: &str = "field_name";
@@ -290,7 +306,7 @@ mod test {
         MetricsReportGeneratorImpl::new(
             &create_report_config_proto(report_initial),
             Timestamp::now(),
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             CONFIG_VERSION,
             message_builder,
             vec![],
@@ -305,7 +321,7 @@ mod test {
     fn create_trigger() -> MockTrigger {
         MockTrigger::new_for_subscriber(
             String::default(),
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::MetricsReportGenerator { name: REPORT_CONFIG_NAME.to_owned() },
         )
     }
@@ -359,7 +375,7 @@ mod test {
             generator.config_activation_timestamp
         );
         assert!(report.error_ids.is_empty(), "Unexpected error ids: {:?}", report.error_ids);
-        assert_eq!(report.metrics_config_uuid, CONFIG_UUID);
+        assert_eq!(report.metrics_config_uuid, CONFIG_UUID.to_string());
         assert_eq!(report.metrics_config_version, CONFIG_VERSION);
         assert_eq!(report.report_config_name, REPORT_CONFIG_NAME);
         assert_eq!(report.report_number, 1);
@@ -367,7 +383,7 @@ mod test {
             // Less than 1 hour old.
             Timestamp::now().seconds - report.report_timestamp.as_ref().unwrap().seconds < 60 * 60
         );
-        assert!(matches!(report.report_reason.unwrap(), ReportReason::INITIAL));
+        assert_matches!(report.report_reason.unwrap(), ReportReason::INITIAL);
         assert!(!Uuid::try_parse(&report.report_uuid).unwrap().is_nil());
 
         // as built by MockMessageBuilder
@@ -404,7 +420,7 @@ mod test {
             generator.config_activation_timestamp
         );
         assert!(report.error_ids.is_empty(), "Unexpected error ids: {:?}", report.error_ids);
-        assert_eq!(report.metrics_config_uuid, CONFIG_UUID);
+        assert_eq!(report.metrics_config_uuid, CONFIG_UUID.to_string());
         assert_eq!(report.metrics_config_version, CONFIG_VERSION);
         assert_eq!(report.report_config_name, REPORT_CONFIG_NAME);
         assert_eq!(report.report_number, 2);
@@ -412,7 +428,7 @@ mod test {
             // Less than 1 hour old.
             Timestamp::now().seconds - report.report_timestamp.as_ref().unwrap().seconds < 60 * 60
         );
-        assert!(matches!(report.report_reason.unwrap(), ReportReason::REGULAR));
+        assert_matches!(report.report_reason.unwrap(), ReportReason::REGULAR);
         assert!(!Uuid::try_parse(&report.report_uuid).unwrap().is_nil());
 
         // as built by MockMessageBuilder
@@ -448,8 +464,9 @@ mod test {
 
         // Wait for error status to be delivered.
         let status = rx.await;
-        assert!(
-            matches!(&status, TelemetryServiceStatus {
+        assert_matches!(
+            &status,
+            TelemetryServiceStatus {
                 id: 0,
                 code: StatusCodes::METRICS_CONFIG_RUNTIME_EXPRESSION_NODE_EVALUATION_ERROR,
                 message,
@@ -457,8 +474,9 @@ mod test {
                     MetricsReportGeneratorErrorDetails { metricsConfigUUID, metricsReportName, fieldName }
                 ),
             }
-            if message.contains("failed due to message builder error") && metricsConfigUUID == CONFIG_UUID && metricsReportName == REPORT_CONFIG_NAME && fieldName == FIELD_NAME),
-            "Unexpected status: {status:?}"
+            if message.contains("failed due to message builder error")
+                && *metricsConfigUUID == CONFIG_UUID.to_string()
+                && metricsReportName == REPORT_CONFIG_NAME && fieldName == FIELD_NAME
         );
     }
 
@@ -469,14 +487,14 @@ mod test {
 
         let message_builder = MockMessageBuilder::new();
         message_builder.set_result_callback(|context| {
-            (
+            future::ready((
                 Some(Box::new(ProtobufDynamicMessage::new(Arc::new(TestMessage {
                     repeated_i64s: vec![i64::try_from(context.root_id()).unwrap()],
                     ..Default::default()
                 }))) as Box<dyn DynamicMessage>),
                 vec![],
-            )
-                .into()
+            ))
+            .boxed()
         });
         let mut generator = create_generator(Arc::new(message_builder), false);
         let (tx, rx) = oneshot_callback();
@@ -582,7 +600,7 @@ mod test {
     async fn deactivate_already_inactive_panics() {
         let generator = Arc::new(create_default_generator());
 
-        generator.deactivate(ReportReason::INCOMPLETE_FINISHED).await;
+        generator.deactivate(ReportReason::INCOMPLETE_DEACTIVATED).await;
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -600,7 +618,7 @@ mod test {
         let generator = Arc::new(generator);
 
         Arc::clone(&generator).activate().await;
-        generator.deactivate(ReportReason::INCOMPLETE_FINISHED).await;
+        generator.deactivate(ReportReason::INCOMPLETE_DEACTIVATED).await;
 
         assert_eq!(num_fired.load(Ordering::Acquire), 1);
     }
@@ -615,10 +633,10 @@ mod test {
         let generator = Arc::new(generator);
 
         Arc::clone(&generator).activate().await;
-        generator.deactivate(ReportReason::INCOMPLETE_FINISHED).await;
+        generator.deactivate(ReportReason::INCOMPLETE_DEACTIVATED).await;
         let report = rx.await;
 
-        assert_eq!(report.report_reason, ReportReason::INCOMPLETE_FINISHED.into());
+        assert_eq!(report.report_reason, ReportReason::INCOMPLETE_DEACTIVATED.into());
         let message = report.report_data.unpack::<TestMessage>().unwrap().unwrap();
         assert_eq!(message.int_field, 1);
     }

@@ -1,4 +1,16 @@
-// Copyright 2024 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 syntax = "proto3";
 
@@ -28,6 +40,9 @@ message SimulationPublisher {
   // single data generator with no configuration object set. ONLY A SINGLE DATA
   // GENERATOR WITH NO CONFIGURATION SPECIFIED CURRENTLY SUPPORTED.
   repeated DataGenerator data_generators = 4;
+
+  // The publishing strategy to use.
+  PublishingStrategy publishing_strategy = 5;
 }
 
 message DataGenerator {
@@ -61,4 +76,24 @@ message CSVFile {
 
   // Delimiter must be a single character.
   string delimiter = 2;
+}
+
+message PublishingStrategy {
+  oneof type {
+    ConfigurablePublisherRegistry configurable_publisher_registry = 1;
+    SdvCommsDataTunnel sdv_comms_data_tunnel = 2;
+    SdvCommsRpc sdv_comms_rpc = 3;
+  }
+
+  // The publisher uses Telemetry's Configurable Publisher Registry.
+  message ConfigurablePublisherRegistry {}
+
+  // The publisher uses SDV Comms Data Tunnel.
+  message SdvCommsDataTunnel {
+    uint32 message_count = 1;
+    uint32 message_size = 2;
+  }
+
+  // The publisher uses SDV Comms RPC.
+  message SdvCommsRpc {}
 }

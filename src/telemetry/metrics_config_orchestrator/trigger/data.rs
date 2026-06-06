@@ -1,22 +1,49 @@
-// Copyright 2024 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 use async_trait::async_trait;
+use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
 use std::sync::{Arc, Weak};
+use tokio::sync::Mutex as AsyncMutex;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
-use super::base::{BaseTrigger, TriggerState};
 use super::Trigger;
+use super::base::BaseTrigger;
+use crate::metrics_config_orchestrator::Publisher;
 use crate::metrics_config_orchestrator::async_event_processor::{
     AsyncEventHandler, AsyncEventProcessor,
 };
 use crate::metrics_config_orchestrator::subscription_manager::{Activatable, ActivationId};
 use crate::metrics_config_orchestrator::trigger::{TriggerCallbackFn, TriggerSubscriber};
-use crate::metrics_config_orchestrator::Publisher;
+use crate::metrics_config_uuid::MetricsConfigUuid;
+
+#[derive(strum_macros::Display)]
+#[strum(serialize_all = "title_case")]
+pub(super) enum DataTriggerState {
+    Inactive,
+    Active {
+        // Processor of incoming events.
+        _event_processor: AsyncEventProcessor,
+    },
+}
 
 pub(crate) struct DataTrigger {
     base: BaseTrigger,
+    state: AsyncMutex<DataTriggerState>,
+
     publisher: Arc<dyn Publisher>,
 }
 
@@ -26,7 +53,7 @@ impl Trigger for DataTrigger {
         self.base.get_name()
     }
 
-    fn get_metrics_config_uuid(&self) -> &str {
+    fn get_metrics_config_uuid(&self) -> &MetricsConfigUuid {
         self.base.get_metrics_config_uuid()
     }
 
@@ -41,15 +68,39 @@ impl Trigger for DataTrigger {
     async fn unsubscribe(&self, subscriber: &TriggerSubscriber) {
         self.base.subscription_manager.unsubscribe(subscriber).await;
     }
+
+    async fn fire_manually(&self, context: Arc<NodeEvaluationContext>) {
+        let maybe_activation_id = self.base.subscription_manager.get_current_activation_id().await;
+        if let Some(activation_id) = maybe_activation_id {
+            self.base.fire_trigger(activation_id, context).await;
+        }
+    }
+}
+
+impl DumpStateReporter for DataTrigger {
+    fn dump(
+        &self,
+        writer: &mut dyn std::io::Write,
+        _args: &[&std::ffi::CStr],
+    ) -> Result<(), std::io::Error> {
+        write!(
+            writer,
+            "[{}] '{}', data trigger on publisher {}",
+            self.state.blocking_lock(),
+            self.get_name(),
+            self.publisher.get_name(),
+        )?;
+        Ok(())
+    }
 }
 
 #[async_trait]
 impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for DataTrigger {
     async fn activate(self: Arc<Self>, activation_id: ActivationId) {
         // Lock state mutex and hold it until the state transition is complete.
-        let mut state_lock = self.base.state.lock().await;
+        let mut state_lock = self.state.lock().await;
         assert!(
-            matches!(*state_lock, TriggerState::Inactive),
+            matches!(*state_lock, DataTriggerState::Inactive),
             "Unable to activate trigger {}: it's in {} state",
             self.get_name(),
             state_lock
@@ -86,14 +137,14 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for DataTrigger 
         );
 
         // Set the new state and release the mutex.
-        *state_lock = TriggerState::Active { _event_processor: event_processor };
+        *state_lock = DataTriggerState::Active { _event_processor: event_processor };
     }
 
     async fn deactivate(&self) {
         // Lock state mutex and hold it until the state transition is complete.
-        let mut state_lock = self.base.state.lock().await;
+        let mut state_lock = self.state.lock().await;
         assert!(
-            matches!(*state_lock, TriggerState::Active { .. }),
+            matches!(*state_lock, DataTriggerState::Active { .. }),
             "Unable to deactivate trigger {}: it's in {} state",
             self.get_name(),
             state_lock
@@ -102,14 +153,14 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for DataTrigger 
         self.publisher.unsubscribe(self.get_name()).await;
 
         // Set the new state and release the mutex.
-        *state_lock = TriggerState::Inactive;
+        *state_lock = DataTriggerState::Inactive;
     }
 }
 
 impl DataTrigger {
     pub(crate) fn new(
         name: String,
-        metrics_config_uuid: String,
+        metrics_config_uuid: MetricsConfigUuid,
         publisher: Arc<dyn Publisher>,
     ) -> Arc<Self> {
         Arc::new_cyclic(|me: &Weak<Self>| Self {
@@ -118,6 +169,7 @@ impl DataTrigger {
                 metrics_config_uuid,
                 Weak::clone(me) as Weak<dyn Activatable<_, _>>,
             ),
+            state: DataTriggerState::Inactive.into(),
             publisher,
         })
     }
@@ -127,6 +179,8 @@ impl DataTrigger {
 mod tests {
     use super::*;
 
+    use std::sync::LazyLock;
+
     use crate::metrics_config_orchestrator::trigger::mock::{
         MockCallbackListener, MockSubscriptionManager,
     };
@@ -134,19 +188,21 @@ mod tests {
         publisher::mock::MockPublisher, subscription_manager::Activatable,
     };
 
-    const CONFIG_UUID: &str = "01bf0754-df95-46bb-bb35-522b6af66600";
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
+
     const TRIGGER_NAME: &str = "trigger";
     const PUBLISHER_NAME: &str = "publisher";
     const ACTIVATION_ID: ActivationId = ActivationId::new(3);
 
     fn create_valid_mock_publisher() -> MockPublisher {
-        let mut publisher = MockPublisher::new(PUBLISHER_NAME.to_owned(), CONFIG_UUID.to_owned());
+        let mut publisher = MockPublisher::new(PUBLISHER_NAME.to_owned(), *CONFIG_UUID);
         publisher.expected_trigger_names.insert(TRIGGER_NAME.to_owned());
         publisher
     }
 
     fn create_valid_data_trigger(publisher: Arc<MockPublisher>) -> Arc<DataTrigger> {
-        DataTrigger::new(TRIGGER_NAME.to_owned(), CONFIG_UUID.to_owned(), publisher)
+        DataTrigger::new(TRIGGER_NAME.to_owned(), *CONFIG_UUID, publisher)
     }
 
     fn create_valid_data_trigger_with_mock_subscription_manager(
@@ -186,6 +242,46 @@ mod tests {
         assert_eq!(activation_id, ACTIVATION_ID);
         // Verify that the trigger fired once.
         assert_eq!(callback_listener.get_fired_count(), 1);
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn fire_manually_inactive_does_nothing() {
+        let publisher = Arc::new(create_valid_mock_publisher());
+        let (trigger, subscription_manager) =
+            create_valid_data_trigger_with_mock_subscription_manager(publisher);
+
+        trigger.fire_manually(Arc::new(NodeEvaluationContext::new(None))).await;
+        assert_eq!(subscription_manager.get_notify_count(), 0);
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn fire_manually_notifies_subscriber() {
+        let publisher = Arc::new(create_valid_mock_publisher());
+        let (trigger, subscription_manager) =
+            create_valid_data_trigger_with_mock_subscription_manager(publisher);
+        let callback_listener = Arc::new(MockCallbackListener::new());
+
+        subscription_manager
+            .subscribe_for_test(
+                TriggerSubscriber::MetricsConfigStart,
+                callback_listener.create_callback(),
+            )
+            .await;
+
+        // Manually set activation_id to simulate an active state
+        subscription_manager.set_activation_id(ACTIVATION_ID).await;
+
+        let context = Arc::new(NodeEvaluationContext::new(None));
+        trigger.fire_manually(Arc::clone(&context)).await;
+
+        let (activation_id, received_context) = callback_listener.wait_for_callback_fired().await;
+
+        assert_eq!(activation_id, ACTIVATION_ID);
+        assert!(Arc::ptr_eq(&received_context, &context));
+        assert_eq!(callback_listener.get_fired_count(), 1);
+        assert_eq!(subscription_manager.get_notify_count(), 1);
     }
 
     #[sdv_telemetry_test_utils::timeout]

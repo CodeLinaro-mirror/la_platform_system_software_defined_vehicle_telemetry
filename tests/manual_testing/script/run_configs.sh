@@ -1,5 +1,17 @@
 #!/bin/bash
-# Copyright 2024 Google LLC
+# Copyright (C) 2026 The Android Open Source Project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 
 set -eu -o pipefail
 source tests/manual_testing/script/.env
@@ -52,7 +64,7 @@ done
 
 adb root
 
-if [ "$TARGET_PRODUCT" = "sdv_core_cf" ]; then
+if [ "$TARGET_PRODUCT" = "aosp_cf_x86_64_sdv_core" ]; then
   log "Running in SDV Core"
   PUBLISHERS=$CORE_PUBLISHERS
   CLIENT=telemetry_rust_c_client
@@ -72,12 +84,8 @@ elif [ "$TARGET_PRODUCT" = "sdv_ivi_cf" ]; then
   else
     FILES="$@"
   fi
-
-  log "Starting Telemetry Service"
-  adb shell sdv_ivi_telemetry_service_agent &
-  trap "pkill -f sdv_ivi_telemetry_service_agent" 0 2 3 15
 else
-  log "[ERROR] \$TARGET_PRODUCT is missing or unsupported. Please \`lunch\` one of the supported Android targets (\`sdv_core_cf-*\` or \`sdv_ivi_cf-*\`)."
+  log "[ERROR] \$TARGET_PRODUCT is missing or unsupported. Please \`lunch\` one of the supported Android targets (\`aosp_cf_x86_64_sdv_core-*\` or \`sdv_ivi_cf-*\`)."
   exit 1
 fi
 

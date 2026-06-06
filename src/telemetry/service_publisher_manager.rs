@@ -1,13 +1,26 @@
-// Copyright 2023 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 //! Implementation of ServicePublisherAccessor trait that delegates execution
 //! to the underlying implementations.
 
 use async_trait::async_trait;
 use futures::future;
-use protobuf::{well_known_types::any::Any, MessageDyn};
+use protobuf::well_known_types::any::Any;
 use sdv_telemetry_service_publisher_accessor::{
-    AvailabilityCallbackRegistration, CreateSubscriptionOutcome, GetMessageProviderOutcome,
+    AvailabilityCallback, AvailabilityCallbackRegistration, CancellationCallback,
+    CreateSubscriptionOutcome, GetMessageProviderOutcome, NewMessageCallback,
     ServicePublisherAccessor, ServicePublisherAccessorError, ServicePublisherMetadata,
     SubSamplingInterval,
 };
@@ -68,16 +81,14 @@ impl ServicePublisherAccessor for ServicePublisherManager {
         })
     }
 
-    async fn create_subscription(
-        &self,
-        service_name: &str,
-        configuration: Option<&Any>,
+    async fn create_subscription<'a>(
+        &'a self,
+        service_name: &'a str,
+        configuration: Option<&'a Any>,
         fetch_last_message: bool,
-        sub_sampling_interval: &SubSamplingInterval,
-        mut new_message_callback: Box<
-            dyn FnMut(Result<Box<dyn MessageDyn>, ServicePublisherAccessorError>) + Send + Sync,
-        >,
-        mut cancellation_callback: Box<dyn FnOnce() + Send + Sync>,
+        sub_sampling_interval: &'a SubSamplingInterval,
+        mut new_message_callback: NewMessageCallback,
+        mut cancellation_callback: CancellationCallback,
     ) -> Result<CreateSubscriptionOutcome, ServicePublisherAccessorError> {
         for accessor in &self.service_publisher_registry {
             (new_message_callback, cancellation_callback) = match accessor
@@ -91,7 +102,7 @@ impl ServicePublisherAccessor for ServicePublisherManager {
                 )
                 .await?
             {
-                outcome @ CreateSubscriptionOutcome::Subscribed(_) => return Ok(outcome),
+                outcome @ CreateSubscriptionOutcome::Subscribed { .. } => return Ok(outcome),
                 CreateSubscriptionOutcome::NotRegistered {
                     new_message_callback,
                     cancellation_callback,
@@ -105,7 +116,7 @@ impl ServicePublisherAccessor for ServicePublisherManager {
     async fn register_availability_callback(
         &self,
         service_name: &str,
-        callback: &Arc<dyn Fn() + Send + Sync>,
+        callback: &AvailabilityCallback,
     ) -> anyhow::Result<Option<Box<dyn AvailabilityCallbackRegistration>>> {
         let mut registrations = Vec::new();
 
@@ -146,8 +157,11 @@ mod tests {
     use super::*;
 
     use anyhow::anyhow;
-    use protobuf::well_known_types::{empty::Empty, wrappers::Int32Value};
     use protobuf::MessageFull;
+    use protobuf::well_known_types::{empty::Empty, wrappers::Int32Value};
+    use sdv_telemetry_service_publisher_accessor::FetchLastMessageOutcome;
+    use sdv_telemetry_test_utils::assert_matches;
+    use sdv_telemetry_test_utils::match_unwrap;
     use std::sync::Arc;
 
     use crate::mock_service_publisher_accessor::MockServicePublisherAccessor;
@@ -156,14 +170,12 @@ mod tests {
     const SERVICE_NAME: &str = "TEST_SERVICE_NAME";
     const SERVICE_NAME2: &str = "TEST_SERVICE_NAME2";
 
-    fn create_empty_fn_box() -> Box<dyn FnOnce() + Send + Sync> {
-        Box::new(|| unreachable!())
+    fn create_empty_message_handler() -> NewMessageCallback {
+        Box::new(|_| unreachable!())
     }
 
-    fn create_empty_message_handler(
-    ) -> Box<dyn FnMut(Result<Box<dyn MessageDyn>, ServicePublisherAccessorError>) + Send + Sync>
-    {
-        Box::new(|_| unreachable!())
+    fn create_empty_cancellation_handler() -> CancellationCallback {
+        Box::new(|| unreachable!())
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -219,10 +231,7 @@ mod tests {
 
         let outcome = service_publisher_manager_impl.get_message_provider(SERVICE_NAME).await;
 
-        assert!(
-            matches!(outcome, Ok(GetMessageProviderOutcome::Success(_))),
-            "Unexpected outcome: {outcome:?}"
-        );
+        assert_matches!(outcome, Ok(GetMessageProviderOutcome::Success(_)));
 
         assert_eq!(service_publisher.get_num_get_message_provider_calls(), 1);
     }
@@ -254,10 +263,7 @@ mod tests {
 
         let outcome = service_publisher_manager_impl.get_message_provider(SERVICE_NAME2).await;
 
-        assert!(
-            matches!(outcome, Ok(GetMessageProviderOutcome::NotRegistered)),
-            "Unexpected outcome: {outcome:?}"
-        );
+        assert_matches!(outcome, Ok(GetMessageProviderOutcome::NotRegistered));
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -271,10 +277,7 @@ mod tests {
 
         let outcome = service_publisher_manager_impl.get_message_provider(SERVICE_NAME).await;
 
-        assert!(
-            matches!(outcome, Ok(GetMessageProviderOutcome::GetNotSupported)),
-            "Unexpected outcome: {outcome:?}"
-        );
+        assert_matches!(outcome, Ok(GetMessageProviderOutcome::GetNotSupported));
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -290,10 +293,7 @@ mod tests {
 
         let outcome = service_publisher_manager_impl.get_message_provider(SERVICE_NAME).await;
 
-        assert!(
-            matches!(outcome, Ok(GetMessageProviderOutcome::GetNotSupported)),
-            "Unexpected outcome: {outcome:?}"
-        );
+        assert_matches!(outcome, Ok(GetMessageProviderOutcome::GetNotSupported));
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -313,7 +313,7 @@ mod tests {
                 false,
                 &SubSamplingInterval::ZERO,
                 create_empty_message_handler(),
-                create_empty_fn_box(),
+                create_empty_cancellation_handler(),
             )
             .await
             .unwrap();
@@ -339,7 +339,7 @@ mod tests {
                 false,
                 &SubSamplingInterval::ZERO,
                 create_empty_message_handler(),
-                create_empty_fn_box(),
+                create_empty_cancellation_handler(),
             )
             .await
             .err()
@@ -364,12 +364,12 @@ mod tests {
                 false,
                 &SubSamplingInterval::ZERO,
                 create_empty_message_handler(),
-                create_empty_fn_box(),
+                create_empty_cancellation_handler(),
             )
             .await
             .unwrap();
 
-        assert!(matches!(res, CreateSubscriptionOutcome::NotRegistered { .. }));
+        assert_matches!(res, CreateSubscriptionOutcome::NotRegistered { .. });
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -382,18 +382,24 @@ mod tests {
 
         let service_publisher_manager_impl = ServicePublisherManager::new(service_publishers);
 
-        let subscription = service_publisher_manager_impl
+        let outcome = service_publisher_manager_impl
             .create_subscription(
                 SERVICE_NAME,
                 None,
                 false,
                 &SubSamplingInterval::ZERO,
                 create_empty_message_handler(),
-                create_empty_fn_box(),
+                create_empty_cancellation_handler(),
             )
             .await
-            .unwrap()
             .unwrap();
+        let subscription = match_unwrap!(
+            outcome,
+            CreateSubscriptionOutcome::Subscribed {
+                subscription,
+                fetch_last_message_outcome: FetchLastMessageOutcome::NotSupported,
+            } => subscription
+        );
         subscription.unsubscribe().await;
 
         assert_eq!(service_publisher.get_num_subscribe_calls(), 1);

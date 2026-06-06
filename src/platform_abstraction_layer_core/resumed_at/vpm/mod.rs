@@ -1,8 +1,20 @@
-// Copyright 2025 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 mod power_state_listener;
 
-use google_sdv_vpm_aidl::aidl::google::sdv::vpm::IPowerStateClientApi::{
+use google_sdv_vpm::aidl::google::sdv::vpm::IPowerStateClientApi::{
     BpPowerStateClientApi, IPowerStateClientApi,
 };
 
@@ -14,7 +26,7 @@ use tokio::{sync::watch, task::JoinError};
 use tokio_util::task::AbortOnDropHandle;
 
 use self::power_state_listener::PowerStateListener;
-use crate::resumed_at::{log_error, ResumedAt};
+use crate::resumed_at::{ResumedAt, log_error};
 
 fn blocking_wait_for_power_state_client_api() -> binder::Strong<dyn IPowerStateClientApi> {
     let descriptor =
@@ -60,9 +72,9 @@ impl VpmClient {
     pub(crate) fn with_custom_power_state_client_api_factory(
         resumed_at_tx: watch::Sender<ResumedAt>,
         power_state_client_api_factory: impl Fn() -> binder::Strong<dyn IPowerStateClientApi>
-            + Send
-            + Sync
-            + 'static,
+        + Send
+        + Sync
+        + 'static,
     ) -> Self {
         // We do not want to wait for the connection to the VPM, so that the Telemetry Service
         // startup is as fast as possible. Hence, we spawn a new task to create the connection.
@@ -84,18 +96,18 @@ impl VpmClient {
 mod tests {
     use super::*;
 
-    use google_sdv_vpm_aidl::aidl::google::sdv::vpm::IPowerStateClientApi::{
+    use google_sdv_vpm::aidl::google::sdv::vpm::IPowerStateClientApi::{
         BnPowerStateClientApi, MockIPowerStateClientApi,
     };
-    use google_sdv_vpm_aidl::aidl::google::sdv::vpm::PowerStateReport::PowerStateReport;
+    use google_sdv_vpm::aidl::google::sdv::vpm::PowerStateReport::PowerStateReport;
 
     use binder::BinderFeatures;
     use googletest::expect_that;
     use googletest::matcher::MatcherBase;
     use googletest::matchers::{anything, eq, ge, le, none, ok, some};
     use sdv_telemetry_test_utils::parameterized_test;
-    use sdv_telemetry_time_wrapper::get_monotonic_time_since_boot;
     use sdv_telemetry_time_wrapper::Microseconds;
+    use sdv_telemetry_time_wrapper::get_monotonic_time_since_boot;
     use std::time::Duration;
     use tokio::{select, sync::mpsc, time::sleep};
 

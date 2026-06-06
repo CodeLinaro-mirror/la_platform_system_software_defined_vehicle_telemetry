@@ -1,12 +1,30 @@
-// Copyright 2023 Google LLC
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#![cfg(test)]
 
 use async_trait::async_trait;
 use parking_lot::Mutex;
-use protobuf::{reflect::MessageDescriptor, well_known_types::any::Any, MessageDyn};
+use protobuf::{MessageDyn, reflect::MessageDescriptor, well_known_types::any::Any};
 use sdv_telemetry_service_publisher_accessor::{
-    AvailabilityCallbackRegistration, CreateSubscriptionOutcome, GetMessageProviderOutcome,
-    ServicePublisherAccessor, ServicePublisherAccessorError, ServicePublisherMessageProvider,
-    ServicePublisherMetadata, ServicePublisherSubscription, SubSamplingInterval,
+    AvailabilityCallback, AvailabilityCallbackRegistration, CancellationCallback,
+    CreateSubscriptionOutcome, FetchLastMessageOutcome, GetMessageProviderOutcome, MessageId,
+    NewMessageCallback, ServicePublisherAccessor, ServicePublisherAccessorError,
+    ServicePublisherMessageProvider, ServicePublisherMetadata, ServicePublisherSubscription,
+    SubSamplingInterval,
 };
 use sdv_telemetry_utils::collection_extension::HashMapExtension;
 use std::collections::HashMap;
@@ -21,12 +39,9 @@ pub(crate) struct MockServicePublisherAccessor {
 
 struct MockServicePublisherAccessorData {
     /// The map of subscribed callbacks, keyed by service name and sub-sampling interval.
-    new_message_callbacks: HashMap<
-        (String, SubSamplingInterval),
-        Box<dyn FnMut(Result<Box<dyn MessageDyn>, ServicePublisherAccessorError>) + Send + Sync>,
-    >,
+    new_message_callbacks: HashMap<(String, SubSamplingInterval), NewMessageCallback>,
     /// Last passed cancellation callback.
-    cancellation_callback: Option<Box<dyn FnOnce() + Send + Sync>>,
+    cancellation_callback: Option<CancellationCallback>,
     /// The last configuration message that was passed to create_subscription.
     last_configuration: Option<Any>,
     /// When set, the descriptor will be returned on the next call to get_metadata.
@@ -59,6 +74,7 @@ struct MockServicePublisherMessageProvider {
     data: Weak<Mutex<MockServicePublisherAccessorData>>,
 }
 
+#[derive(Debug)]
 struct MockServicePublisherSubscription {
     data: Weak<Mutex<MockServicePublisherAccessorData>>,
     service_name: String,
@@ -108,16 +124,14 @@ impl ServicePublisherAccessor for MockServicePublisherAccessor {
         })))
     }
 
-    async fn create_subscription(
-        &self,
-        service_name: &str,
-        configuration: Option<&Any>,
+    async fn create_subscription<'a>(
+        &'a self,
+        service_name: &'a str,
+        configuration: Option<&'a Any>,
         _fetch_last_message: bool,
-        sub_sampling_interval: &SubSamplingInterval,
-        new_message_callback: Box<
-            dyn FnMut(Result<Box<dyn MessageDyn>, ServicePublisherAccessorError>) + Send + Sync,
-        >,
-        cancellation_callback: Box<dyn FnOnce() + Send + Sync>,
+        sub_sampling_interval: &'a SubSamplingInterval,
+        new_message_callback: NewMessageCallback,
+        cancellation_callback: CancellationCallback,
     ) -> Result<CreateSubscriptionOutcome, ServicePublisherAccessorError> {
         let mut data = self.data.lock();
         data.last_configuration = configuration.cloned();
@@ -150,13 +164,16 @@ impl ServicePublisherAccessor for MockServicePublisherAccessor {
             data: Arc::downgrade(&self.data),
             sub_sampling_interval: sub_sampling_interval.to_owned(),
         };
-        Ok(CreateSubscriptionOutcome::Subscribed(Box::new(subscription)))
+        Ok(CreateSubscriptionOutcome::Subscribed {
+            subscription: Box::new(subscription),
+            fetch_last_message_outcome: FetchLastMessageOutcome::NotSupported,
+        })
     }
 
     async fn register_availability_callback(
         &self,
         _service_name: &str,
-        _callback: &Arc<dyn Fn() + Send + Sync>,
+        _callback: &AvailabilityCallback,
     ) -> anyhow::Result<Option<Box<dyn AvailabilityCallbackRegistration>>> {
         let mut data = self.data.lock();
         data.num_register_availability_callback_calls += 1;
@@ -224,7 +241,7 @@ impl MockServicePublisherAccessor {
         &self,
         service_name: &str,
         sub_sampling_interval: &SubSamplingInterval,
-        message: Result<Box<dyn MessageDyn>, ServicePublisherAccessorError>,
+        message: Result<(Box<dyn MessageDyn>, Option<MessageId>), ServicePublisherAccessorError>,
     ) {
         let mut data_lock = self.data.lock();
         data_lock

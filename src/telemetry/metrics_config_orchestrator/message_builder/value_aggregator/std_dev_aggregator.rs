@@ -1,4 +1,16 @@
-// Copyright 2024 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 use sdv_telemetry_expr::node_value::NodeValue;
 
@@ -23,7 +35,7 @@ impl ValueAggregator for StdDevAggregator {
     fn compute(&mut self, node_value: Option<NodeValue>) -> Result<NodeValue, AggregationError> {
         let node_value = node_value.expect("Aggregator should be provided with a value");
         if node_value.is_none() {
-            return Ok(NodeValue::None);
+            return Ok(if self.n == 0 { NodeValue::None } else { self.current_std_dev.clone() });
         }
 
         if !node_value.is_numeric() {
@@ -51,6 +63,10 @@ impl ValueAggregator for StdDevAggregator {
         self.current_avg = DEFAULT_DOUBLE_VALUE;
         self.current_std_dev = DEFAULT_DOUBLE_VALUE;
         self.n = 0;
+    }
+
+    fn default_value(&self) -> NodeValue {
+        NodeValue::None
     }
 }
 
@@ -159,8 +175,12 @@ mod tests {
     fn compute_with_none_value_ok() {
         let mut aggregator = StdDevAggregator::new();
         let res = aggregator.compute(Some(NodeValue::None)).unwrap();
-
         assert_eq!(res, NodeValue::None);
+
+        aggregator.compute(Some(2.into())).unwrap();
+        aggregator.compute(Some(4.into())).unwrap();
+        let res = aggregator.compute(Some(NodeValue::None)).unwrap();
+        assert_eq!(res, NodeValue::Double(1.0));
     }
 
     #[test]
@@ -187,5 +207,11 @@ mod tests {
         assert_eq!(aggregator.current_avg, DEFAULT_DOUBLE_VALUE);
         assert_eq!(aggregator.current_std_dev, DEFAULT_DOUBLE_VALUE);
         assert_eq!(aggregator.n, 0);
+    }
+
+    #[test]
+    fn default_value_none() {
+        let default_value = StdDevAggregator::new().default_value();
+        assert_eq!(default_value, NodeValue::None);
     }
 }

@@ -1,29 +1,44 @@
-// Copyright 2024 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 use async_trait::async_trait;
+use futures::FutureExt;
+use futures::future;
+use futures::future::BoxFuture;
+use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::dynamic_message::DynamicMessage;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
 use sdv_telemetry_service_publisher_accessor::ServicePublisherAccessorError;
 use sdv_telemetry_utils::{
     collection_extension::HashMapExtension,
     countdown_latch::{Level, MultiLevelCountdownLatch},
-    operation_result::OperationResult,
-    value_holder::ValueHolder,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::{Arc, Weak};
-use tokio::sync::{mpsc, Mutex as AsyncMutex};
+use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
-use super::{base::BasePublisher, CallbackFn, Publisher};
+use super::{CallbackFn, Publisher, base::BasePublisher};
 use crate::metrics_config_orchestrator::async_event_processor::{
     AsyncEventHandler, AsyncEventProcessor,
 };
 use crate::metrics_config_orchestrator::error_status_codes::ErrorStatusCodes;
 use crate::metrics_config_orchestrator::message_builder::{MessageBuilder, MessageBuilderError};
 use crate::metrics_config_orchestrator::trigger::{Trigger, TriggerSubscriber};
+use crate::metrics_config_uuid::MetricsConfigUuid;
 use crate::status_reporter::StatusReporter;
 
 use google_sdv_telemetry::aidl::google::sdv::telemetry::status::{
@@ -64,7 +79,7 @@ impl Publisher for AggregationPublisher {
         self.base.get_name()
     }
 
-    fn get_metrics_config_uuid(&self) -> &str {
+    fn get_metrics_config_uuid(&self) -> &MetricsConfigUuid {
         self.base.get_metrics_config_uuid()
     }
 
@@ -74,14 +89,25 @@ impl Publisher for AggregationPublisher {
 
     fn get_latest_message(
         self: Arc<Self>,
-    ) -> OperationResult<'static, Option<Arc<dyn DynamicMessage>>, ServicePublisherAccessorError>
+    ) -> BoxFuture<'static, Result<Option<Arc<dyn DynamicMessage>>, ServicePublisherAccessorError>>
     {
-        let latest_message = self.base.get_latest_message();
+        let latest_message = self
+            .base
+            .get_latest_message()
+            .or_else(|| Some(self.message_builder.build_default().into()));
+
         if self.reset_on_get {
+            // Reset the state after it has been retrieved.
+            // This ensures that state is cleared when consumers read the message.
             self.base.reset_latest_message();
             self.message_builder.reset();
         }
-        Ok(latest_message).into()
+
+        future::ready(Ok(latest_message)).boxed()
+    }
+
+    fn as_aggregation_publisher(&self) -> Option<&AggregationPublisher> {
+        Some(self)
     }
 
     async fn activate(self: Arc<Self>) {
@@ -107,15 +133,13 @@ impl Publisher for AggregationPublisher {
                         let self_clone = self_reference.upgrade().expect(
                             "Callback should only be called when aggregation publisher is active",
                         );
-                        let eval_context =
-                            if let Some(latest_message) = self_clone.base.get_latest_message() {
-                                Cow::Owned(Arc::new(context.to_child_context(
-                                    self_clone.base.get_name().to_owned(),
-                                    latest_message,
-                                )))
-                            } else {
-                                Cow::Borrowed(&context)
-                            };
+                        let eval_context = match self_clone.base.get_latest_message() {
+                            Some(latest_message) => Cow::Owned(Arc::new(context.to_child_context(
+                                self_clone.base.get_name().to_owned(),
+                                latest_message,
+                            ))),
+                            _ => Cow::Borrowed(&context),
+                        };
                         let build_result =
                             Arc::clone(&self_clone.message_builder).build(&eval_context);
                         sender_clone
@@ -133,7 +157,7 @@ impl Publisher for AggregationPublisher {
         #[async_trait]
         impl
             AsyncEventHandler<(
-                ValueHolder<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)>,
+                BoxFuture<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)>,
                 Arc<NodeEvaluationContext>,
                 Level,
                 MultiLevelCountdownLatch,
@@ -142,15 +166,13 @@ impl Publisher for AggregationPublisher {
             async fn handle(
                 &mut self,
                 (build_result, context, compute_order, countdown_latch): (
-                    ValueHolder<
-                        'static,
-                        (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>),
-                    >,
+                    BoxFuture<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)>,
                     Arc<NodeEvaluationContext>,
                     Level,
                     MultiLevelCountdownLatch,
                 ),
             ) {
+                countdown_latch.wait(compute_order).await;
                 if let Some(aggregation_publisher) = self.aggregation_publisher.upgrade() {
                     aggregation_publisher.on_new_message(build_result, context).await;
                 };
@@ -253,11 +275,24 @@ impl Publisher for AggregationPublisher {
     }
 }
 
+impl DumpStateReporter for AggregationPublisher {
+    fn dump(
+        &self,
+        writer: &mut dyn std::io::Write,
+        _args: &[&std::ffi::CStr],
+    ) -> Result<(), std::io::Error> {
+        let status = self.state.blocking_lock();
+        let name = self.base.get_name();
+        writeln!(writer, "[{status}] Aggregation publisher: '{name}'")?;
+        Ok(())
+    }
+}
+
 impl AggregationPublisher {
     pub(crate) fn new(
         name: String,
         message_builder: Arc<dyn MessageBuilder>,
-        metrics_config_uuid: String,
+        metrics_config_uuid: MetricsConfigUuid,
         reset_on_get: bool,
         triggers: Vec<Arc<dyn Trigger>>,
 
@@ -275,6 +310,10 @@ impl AggregationPublisher {
         }
     }
 
+    pub fn reset(&self) {
+        self.message_builder.reset();
+    }
+
     fn report_error<T: ErrorStatusCodes + Display>(
         &self,
         err: T,
@@ -287,7 +326,7 @@ impl AggregationPublisher {
             format!("Metrics config {metrics_config_uuid} aggregation publisher {publisher_name} failed to build message: {err}"),
             StatusDetails::AggregationPublisherErrorDetails(
                 AggregationPublisherErrorDetails {
-                    metricsConfigUUID: metrics_config_uuid.to_owned(),
+                    metricsConfigUUID: metrics_config_uuid.to_string(),
                     publisherName: publisher_name.to_owned(),
                     fieldName: field_name_provider(err),
                 },
@@ -296,7 +335,7 @@ impl AggregationPublisher {
 
     async fn on_new_message(
         &self,
-        build_result: ValueHolder<
+        build_result: BoxFuture<
             'static,
             (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>),
         >,
@@ -309,7 +348,7 @@ impl AggregationPublisher {
             return;
         };
 
-        let (message, builder_errors) = build_result.into_future().await;
+        let (message, builder_errors) = build_result.await;
         if !builder_errors.is_empty() {
             for err in builder_errors {
                 self.report_error(err, |err| err.field_name);
@@ -320,9 +359,18 @@ impl AggregationPublisher {
         }
 
         let message = message.expect("Message should be Some if no builder errors occurred").into();
-        let context = context.to_child_context(self.get_name().to_owned(), Arc::clone(&message));
 
-        self.base.set_new_message(message, &context.into(), callback_map);
+        // If reset_on_get is enabled, we DO NOT add the message to the evaluation context.
+        // This forces downstream consumers to query the publisher via `get_latest_message`
+        // instead of accessing it via the context, ensuring that the state is correctly
+        // reset upon read.
+        let context = if self.reset_on_get {
+            context
+        } else {
+            Arc::new(context.to_child_context(self.get_name().to_owned(), Arc::clone(&message)))
+        };
+
+        self.base.set_new_message(message, &context, callback_map);
     }
 }
 
@@ -335,21 +383,28 @@ mod tests {
         TelemetryServiceStatus::TelemetryServiceStatus,
         TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes,
     };
-    use protobuf::well_known_types::wrappers::Int32Value;
     use protobuf::MessageDyn;
+    use protobuf::well_known_types::wrappers::Int32Value;
     use sdv_telemetry_expr::dynamic_message::DynamicMessage;
     use sdv_telemetry_expr::node_error::NodeEvaluationError;
     use sdv_telemetry_test_proto::test_message::TestMessage;
+    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::oneshot_callback;
-    use std::{future, sync::Arc};
+    use std::future;
+    use std::sync::Arc;
+    use std::sync::LazyLock;
+    use std::time::Duration;
+    use tokio::time::sleep;
 
-    use crate::metrics_config_orchestrator::message_builder::mock::MockMessageBuilder;
+    use crate::StatusReporterImpl;
     use crate::metrics_config_orchestrator::message_builder::MessageBuilderErrorType;
+    use crate::metrics_config_orchestrator::message_builder::mock::MockMessageBuilder;
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
     use crate::metrics_config_orchestrator::trigger::mock::MockTrigger;
-    use crate::StatusReporterImpl;
 
-    const CONFIG_UUID: &str = "01bf0754-df95-46bb-bb35-522b6af66600";
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
+
     const DATA_TRIGGER_NAME: &str = "datatrigger";
     const PUBLISHER_NAME: &str = "publisher";
     const PUBLISHER_NAME_2: &str = "publisher2";
@@ -363,7 +418,7 @@ mod tests {
         let publisher = Arc::new(AggregationPublisher::new(
             PUBLISHER_NAME.to_owned(),
             Arc::<MockMessageBuilder>::clone(&message_builder),
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             false,
             triggers,
             Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
@@ -397,18 +452,28 @@ mod tests {
 
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
-    #[should_panic]
+    async fn get_latest_message_returns_default_when_none() {
+        let (publisher, message_builder) = create_active_aggregation_publisher(vec![]).await;
+
+        let result = Arc::clone(&publisher).get_latest_message().now_or_never().unwrap().unwrap();
+
+        assert!(result.is_some(), "Expected a default message, but got None");
+        assert_eq!(message_builder.get_num_build_default_calls(), 1);
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
     async fn get_latest_message_resets() {
         let trigger = Arc::new(MockTrigger::new_for_subscriber(
             TRIGGER_NAME.to_owned(),
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::AggregationPublisher { name: PUBLISHER_NAME.to_owned() },
         ));
         let message_builder = Arc::new(MockMessageBuilder::new());
         let publisher = Arc::new(AggregationPublisher::new(
             PUBLISHER_NAME.to_owned(),
             Arc::<MockMessageBuilder>::clone(&message_builder),
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             true,
             vec![Arc::<MockTrigger>::clone(&trigger)],
             Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
@@ -416,18 +481,70 @@ mod tests {
 
         Arc::clone(&publisher).activate().await;
         trigger.fire().await;
+
+        // Give the message some time to be built and processed.
+        sleep(Duration::from_millis(50)).await;
+
         let msg1 = Arc::clone(&publisher)
             .get_latest_message()
-            .unwrap_sync()
-            .expect("Message retrieval should be successful");
-        let msg2 = publisher
-            .get_latest_message()
-            .unwrap_sync()
+            .now_or_never()
+            .unwrap()
             .expect("Message retrieval should be successful");
 
-        assert!(msg1.is_some());
-        assert!(msg2.is_none(), "Unexpected message: {:?}", msg2.unwrap());
-        assert_eq!(message_builder.get_num_reset_calls(), 1);
+        let msg2 = publisher
+            .get_latest_message()
+            .now_or_never()
+            .unwrap()
+            .expect("Message retrieval should be successful");
+
+        assert!(msg1.is_some(), "Expected a message, but got None");
+        assert!(msg2.is_some(), "Expected a message, but got None");
+        assert_eq!(message_builder.get_num_build_calls(), 1);
+        assert_eq!(message_builder.get_num_build_default_calls(), 1);
+        assert_eq!(message_builder.get_num_reset_calls(), 2);
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn get_latest_message_does_not_reset_when_false() {
+        let trigger = Arc::new(MockTrigger::new_for_subscriber(
+            TRIGGER_NAME.to_owned(),
+            *CONFIG_UUID,
+            TriggerSubscriber::AggregationPublisher { name: PUBLISHER_NAME.to_owned() },
+        ));
+        let message_builder = Arc::new(MockMessageBuilder::new());
+        let publisher = Arc::new(AggregationPublisher::new(
+            PUBLISHER_NAME.to_owned(),
+            Arc::<MockMessageBuilder>::clone(&message_builder),
+            *CONFIG_UUID,
+            false,
+            vec![Arc::<MockTrigger>::clone(&trigger)],
+            Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
+        ));
+
+        Arc::clone(&publisher).activate().await;
+        trigger.fire().await;
+
+        // Give the message some time to be built and processed.
+        sleep(Duration::from_millis(50)).await;
+
+        let msg1 = Arc::clone(&publisher)
+            .get_latest_message()
+            .now_or_never()
+            .unwrap()
+            .expect("Message retrieval should be successful");
+
+        let msg2 = publisher
+            .get_latest_message()
+            .now_or_never()
+            .unwrap()
+            .expect("Message retrieval should be successful");
+
+        assert!(msg1.is_some(), "Expected a message, but got None");
+        assert!(msg2.is_some(), "Expected a message, but got None");
+        assert_eq!(message_builder.get_num_build_calls(), 1);
+        assert_eq!(message_builder.get_num_build_default_calls(), 0);
+        assert_eq!(message_builder.get_num_reset_calls(), 0);
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -480,7 +597,7 @@ mod tests {
     async fn subscribe_notifies_subscriber_when_triggered() {
         let trigger = Arc::new(MockTrigger::new_for_subscriber(
             TRIGGER_NAME.to_owned(),
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::AggregationPublisher { name: PUBLISHER_NAME.to_owned() },
         ));
         let (publisher, _) =
@@ -504,7 +621,8 @@ mod tests {
             rx.await.to_protobuf().unwrap(),
             Arc::clone(&publisher)
                 .get_latest_message()
-                .unwrap_sync()
+                .now_or_never()
+                .unwrap()
                 .unwrap()
                 .unwrap()
                 .to_protobuf()
@@ -522,7 +640,7 @@ mod tests {
     async fn subscribe_passes_latest_message_to_builder_when_triggered() {
         let trigger = Arc::new(MockTrigger::new_for_subscriber(
             TRIGGER_NAME.to_owned(),
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::AggregationPublisher { name: PUBLISHER_NAME.to_owned() },
         ));
         let message_builder = Arc::new(MockMessageBuilder::new());
@@ -530,13 +648,13 @@ mod tests {
         // Capture the context passed to the message builder
         message_builder.set_result_callback(move |ctx| {
             tx(Arc::clone(ctx));
-            ValueHolder::Synchronous((None, vec![]))
+            future::ready((None, vec![])).boxed()
         });
 
         let publisher = Arc::new(AggregationPublisher::new(
             PUBLISHER_NAME.to_owned(),
             Arc::<MockMessageBuilder>::clone(&message_builder),
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             false,
             vec![Arc::<MockTrigger>::clone(&trigger)],
             Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
@@ -568,7 +686,7 @@ mod tests {
     async fn subscribe_passes_trigger_context_when_triggered() {
         let trigger = Arc::new(MockTrigger::new_for_subscriber(
             TRIGGER_NAME.to_owned(),
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::AggregationPublisher { name: PUBLISHER_NAME.to_owned() },
         ));
         let (publisher, _) =
@@ -602,7 +720,7 @@ mod tests {
     async fn subscribe_handles_async_expression_result() {
         let trigger = Arc::new(MockTrigger::new_for_subscriber(
             TRIGGER_NAME.to_owned(),
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::AggregationPublisher { name: PUBLISHER_NAME.to_owned() },
         ));
         let (publisher, message_builder) =
@@ -634,7 +752,14 @@ mod tests {
 
         let messages = [
             rx.await.to_protobuf().unwrap(),
-            publisher.get_latest_message().unwrap_sync().unwrap().unwrap().to_protobuf().unwrap(),
+            publisher
+                .get_latest_message()
+                .now_or_never()
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .to_protobuf()
+                .unwrap(),
         ];
         for message in messages {
             let test_message =
@@ -674,7 +799,7 @@ mod tests {
     async fn on_new_message_reports_builder_error() {
         let trigger = Arc::new(MockTrigger::new_for_subscriber(
             TRIGGER_NAME.to_owned(),
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::AggregationPublisher { name: PUBLISHER_NAME.to_owned() },
         ));
 
@@ -690,7 +815,7 @@ mod tests {
         let publisher = Arc::new(AggregationPublisher::new(
             PUBLISHER_NAME.to_owned(),
             Arc::clone(&message_builder) as Arc<dyn MessageBuilder>,
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             false,
             vec![Arc::<MockTrigger>::clone(&trigger)],
             Arc::new(StatusReporterImpl::new(tx)),
@@ -702,8 +827,9 @@ mod tests {
 
         // Wait for error status to be delivered.
         let status = rx.await;
-        assert!(
-            matches!(&status, TelemetryServiceStatus {
+        assert_matches!(
+            &status,
+            TelemetryServiceStatus {
                 id: 0,
                 code: StatusCodes::METRICS_CONFIG_RUNTIME_EXPRESSION_NODE_EVALUATION_ERROR,
                 message,
@@ -711,8 +837,67 @@ mod tests {
                     AggregationPublisherErrorDetails { metricsConfigUUID, publisherName, fieldName }
                 ),
             }
-            if message.contains("failed to build message") && metricsConfigUUID == CONFIG_UUID && publisherName == PUBLISHER_NAME && fieldName == FIELD_NAME),
-            "Unexpected status: {status:?}"
+            if message.contains("failed to build message")
+                && *metricsConfigUUID == CONFIG_UUID.to_string()
+                && publisherName == PUBLISHER_NAME
+                && fieldName == FIELD_NAME
         );
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn reset_on_get_clears_state() {
+        let trigger = Arc::new(MockTrigger::new_for_subscriber(
+            TRIGGER_NAME.to_owned(),
+            *CONFIG_UUID,
+            TriggerSubscriber::AggregationPublisher { name: PUBLISHER_NAME.to_owned() },
+        ));
+        let message_builder = Arc::new(MockMessageBuilder::new());
+
+        let publisher = Arc::new(AggregationPublisher::new(
+            PUBLISHER_NAME.to_owned(),
+            Arc::<MockMessageBuilder>::clone(&message_builder),
+            *CONFIG_UUID,
+            true, // reset_on_get = true
+            vec![Arc::<MockTrigger>::clone(&trigger)],
+            Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
+        ));
+
+        // Activate and simulate a message arrival
+        Arc::clone(&publisher).activate().await;
+
+        message_builder.set_next_async_result(
+            future::ready((
+                Some(Box::new(ProtobufDynamicMessage::new(Arc::new(TestMessage {
+                    int_field: 42,
+                    ..Default::default()
+                }))) as Box<dyn DynamicMessage>),
+                vec![],
+            ))
+            .boxed(),
+        );
+
+        trigger.fire().await;
+
+        // Give the message some time to be built and processed.
+        sleep(Duration::from_millis(50)).await;
+
+        // First get should return the message
+        let outcome = Arc::clone(&publisher).get_latest_message().now_or_never().unwrap().unwrap();
+        assert!(outcome.is_some());
+        let message = outcome.unwrap();
+        let protobuf = message.to_protobuf().unwrap();
+        let test_message =
+            <dyn MessageDyn>::downcast_ref::<TestMessage>(protobuf.as_ref()).unwrap();
+        assert_eq!(test_message.int_field, 42);
+
+        // Second get should return a default message because it was reset
+        let outcome2 = Arc::clone(&publisher).get_latest_message().now_or_never().unwrap().unwrap();
+        assert!(outcome2.is_some());
+        let message2 = outcome2.unwrap();
+        let protobuf2 = message2.to_protobuf().unwrap();
+        let test_message2 =
+            <dyn MessageDyn>::downcast_ref::<TestMessage>(protobuf2.as_ref()).unwrap();
+        assert_eq!(test_message2.int_field, 0); // Default value is 0
     }
 }

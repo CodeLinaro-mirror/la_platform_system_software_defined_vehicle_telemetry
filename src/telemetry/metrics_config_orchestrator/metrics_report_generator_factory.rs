@@ -1,9 +1,21 @@
-// Copyright 2023 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
-use protobuf::reflect::FileDescriptor;
 use protobuf::well_known_types::timestamp::Timestamp;
 use sdv_telemetry_expr::{node::Node, node_value_type::NodeValueType};
 use sdv_telemetry_proto_rust::metrics_configuration::{MetricsReport, MetricsReportConfig};
+use sdv_telemetry_utils::descriptor_utils::FileDescriptorsAndWkts;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -12,9 +24,10 @@ use crate::metrics_config_orchestrator::message_builder_factory::{
     MessageBuilderFactoryValidateContext,
 };
 use crate::metrics_config_orchestrator::{
-    node_evaluation_context_factory::NodeEvaluationContextFactory, MetricsReportGenerator,
-    MetricsReportGeneratorImpl, Trigger,
+    MetricsReportGenerator, MetricsReportGeneratorImpl, Trigger,
+    node_evaluation_context_factory::NodeEvaluationContextFactory,
 };
+use crate::metrics_config_uuid::MetricsConfigUuid;
 use crate::status_reporter::StatusReporter;
 
 #[cfg_attr(test, sdv_telemetry_utils::with_super_trait(downcast_rs::Downcast))]
@@ -41,9 +54,9 @@ downcast_rs::impl_downcast!(MetricsReportGeneratorFactory);
 
 pub(crate) struct MetricsReportGeneratorFactoryCreateContext<'a> {
     pub config_activation_timestamp: &'a Timestamp,
-    pub config_uuid: &'a str,
+    pub config_uuid: &'a MetricsConfigUuid,
     pub config_version: u32,
-    pub file_descriptors: &'a [FileDescriptor],
+    pub file_descriptors: &'a FileDescriptorsAndWkts,
     pub nodes: &'a [Arc<Node>],
     pub node_types: &'a [Option<NodeValueType>],
     pub report_ready_callback: &'a Arc<dyn Fn(MetricsReport) + Send + Sync>,
@@ -52,7 +65,7 @@ pub(crate) struct MetricsReportGeneratorFactoryCreateContext<'a> {
 
 pub(crate) struct MetricsReportGeneratorFactoryValidateContext<'a> {
     pub node_types: &'a [Option<NodeValueType>],
-    pub file_descriptors: &'a [FileDescriptor],
+    pub file_descriptors: &'a FileDescriptorsAndWkts,
     pub trigger_protos: &'a HashMap<String, ()>,
 }
 
@@ -136,7 +149,7 @@ impl MetricsReportGeneratorFactory for MetricsReportGeneratorFactoryImpl {
             context.config_activation_timestamp.to_owned(),
             context.config_uuid.to_owned(),
             context.config_version,
-            message_builder.into(),
+            message_builder,
             triggers,
             Arc::clone(&self.node_evaluation_context_factory),
             Arc::clone(&self.status_reporter),
@@ -210,22 +223,27 @@ mod tests {
     use sdv_telemetry_proto_rust::metrics_configuration::{
         MetricsConfig as MetricsConfigProto, ProtoMessageBuilder,
     };
+    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::oneshot_callback;
     use sdv_telemetry_utils::collection_extension::VecExtension;
+    use std::sync::LazyLock;
     use std::time::Duration;
 
+    use crate::StatusReporterImpl;
     use crate::metrics_config_orchestrator::message_builder_factory::mock::{
-        get_test_file_descriptors, get_test_node_types, get_test_nodes, MockMessageBuilderFactory,
+        MockMessageBuilderFactory, get_test_file_descriptors, get_test_node_types, get_test_nodes,
     };
     use crate::metrics_config_orchestrator::node_evaluation_context_factory::NodeEvaluationContextFactoryImpl;
     use crate::metrics_config_orchestrator::trigger::{
-        mock::MockTrigger, periodic::PeriodicTrigger, TriggerSubscriber,
+        TriggerSubscriber, mock::MockTrigger, periodic::PeriodicTrigger,
     };
-    use crate::StatusReporterImpl;
+    use crate::metrics_config_uuid::MetricsConfigUuid;
+
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
 
     const METRICS_REPORT_CONFIG_NAME: &str = "mrc";
     const TRIGGER_NAME: &str = "trigger";
-    const CONFIG_UUID: &str = "01bf0754-df95-46bb-bb35-522b6af66600";
     const VERSION: u32 = 42;
 
     impl MetricsReportGeneratorFactoryImpl {
@@ -257,7 +275,7 @@ mod tests {
             });
             let context = MetricsReportGeneratorFactoryCreateContext {
                 config_activation_timestamp: &Timestamp::now(),
-                config_uuid: &metrics_config_proto.uuid,
+                config_uuid: &metrics_config_proto.uuid.parse().unwrap(),
                 config_version: metrics_config_proto.version,
                 file_descriptors: get_test_file_descriptors(),
                 nodes: get_test_nodes(),
@@ -348,10 +366,7 @@ mod tests {
 
         let err = factory.create_using_empty_context(&config).err().unwrap();
 
-        assert!(
-            matches!(&err, MetricsReportGeneratorFactoryError::NameNotSet),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, MetricsReportGeneratorFactoryError::NameNotSet);
     }
 
     #[test]
@@ -361,10 +376,7 @@ mod tests {
 
         let err = factory.create_using_empty_context(&config).err().unwrap();
 
-        assert!(
-            matches!(&err, MetricsReportGeneratorFactoryError::ProtoMessageBuilderNotSet),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, MetricsReportGeneratorFactoryError::ProtoMessageBuilderNotSet);
     }
 
     #[test]
@@ -374,9 +386,9 @@ mod tests {
 
         let err = factory.create_using_empty_context(&config).err().unwrap();
 
-        assert!(
-            matches!(&err, MetricsReportGeneratorFactoryError::InvalidTriggerName { trigger_name } if trigger_name == TRIGGER_NAME),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsReportGeneratorFactoryError::InvalidTriggerName { trigger_name } if trigger_name == TRIGGER_NAME
         );
     }
 
@@ -397,8 +409,10 @@ mod tests {
         let config = create_valid_config();
         let trigger = PeriodicTrigger::new(
             TRIGGER_NAME.to_owned(),
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
+            vec![],
             Duration::ZERO,
+            None,
             node_evaluation_context_factory,
         );
 
@@ -412,9 +426,9 @@ mod tests {
             .err()
             .unwrap();
 
-        assert!(
-            matches!(&err, MetricsReportGeneratorFactoryError::InvalidProtoMessageBuilder { .. }),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsReportGeneratorFactoryError::InvalidProtoMessageBuilder { .. }
         );
     }
 
@@ -423,13 +437,13 @@ mod tests {
         let factory = create_factory();
         let report_config = create_valid_config();
         let metrics_config = MetricsConfigProto {
-            uuid: CONFIG_UUID.to_owned(),
+            uuid: CONFIG_UUID.to_string(),
             version: VERSION,
             ..Default::default()
         };
         let mut trigger = MockTrigger::new_for_subscriber(
             TRIGGER_NAME.to_owned(),
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::MetricsReportGenerator { name: report_config.name.clone() },
         );
         let (tx, rx) = oneshot_callback();
@@ -456,10 +470,7 @@ mod tests {
 
         let err = factory.validate_using_empty_context(&config).unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsReportGeneratorFactoryError::NameNotSet),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, MetricsReportGeneratorFactoryError::NameNotSet);
     }
 
     #[test]
@@ -469,10 +480,7 @@ mod tests {
 
         let err = factory.validate_using_empty_context(&config).unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsReportGeneratorFactoryError::ProtoMessageBuilderNotSet),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, MetricsReportGeneratorFactoryError::ProtoMessageBuilderNotSet);
     }
 
     #[test]
@@ -482,10 +490,7 @@ mod tests {
 
         let err = factory.validate_using_empty_context(&config).unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsReportGeneratorFactoryError::InvalidTriggerName { trigger_name } if trigger_name == TRIGGER_NAME),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, MetricsReportGeneratorFactoryError::InvalidTriggerName { trigger_name } if trigger_name == TRIGGER_NAME);
     }
 
     #[test]
@@ -506,9 +511,9 @@ mod tests {
             .err()
             .unwrap();
 
-        assert!(
-            matches!(&err, MetricsReportGeneratorFactoryError::InvalidProtoMessageBuilder { .. }),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            &err,
+            MetricsReportGeneratorFactoryError::InvalidProtoMessageBuilder { .. }
         );
     }
 
@@ -518,10 +523,7 @@ mod tests {
         let config = create_config_with_empty_trigger_names(/*incomplete_report=*/ false);
         let err = factory.validate_using_empty_context(&config).unwrap_err();
 
-        assert!(
-            matches!(&err, MetricsReportGeneratorFactoryError::TriggerNameRequired),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, MetricsReportGeneratorFactoryError::TriggerNameRequired);
     }
 
     #[test]

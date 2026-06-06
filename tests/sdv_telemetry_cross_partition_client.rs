@@ -1,17 +1,27 @@
-// Copyright 2025 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 //! Binary for testing Telemetry service cross partitions
 
 use log::info;
-
 use protobuf::Message;
 use sdv_telemetry_proto_rust::metrics_configuration::MetricsConfig;
 use sdv_telemetry_rust_wrapper::TelemetryServiceHolder;
-use sdv_telemetry_sample_utils::metrics_config_reader_utils;
-use std::path::Path;
 use tokio::sync::mpsc;
 
-const CONFIG_PATH: &str = "/product/etc/telemetry_test_config.textproto";
+const METRICS_CONFIG: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/cross_partition_test_config.binpb"));
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -33,11 +43,10 @@ async fn main() -> anyhow::Result<()> {
         .await
         .unwrap();
 
-    let serialized_config = metrics_config_reader_utils::read(Path::new(CONFIG_PATH)).unwrap();
-    let config = MetricsConfig::parse_from_bytes(&serialized_config).unwrap();
+    let config = MetricsConfig::parse_from_bytes(METRICS_CONFIG).unwrap();
 
     info!("Adding config");
-    service.add_metrics_config(&serialized_config).await.unwrap();
+    service.add_metrics_config(METRICS_CONFIG).await.unwrap();
 
     info!("Activating config");
     service.activate_metrics_config(&config.uuid).await.unwrap();

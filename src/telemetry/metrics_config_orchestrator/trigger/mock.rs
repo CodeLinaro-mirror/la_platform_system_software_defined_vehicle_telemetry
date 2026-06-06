@@ -1,17 +1,31 @@
-// Copyright 2023 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 use super::*;
 
 use async_trait::async_trait;
 use parking_lot::Mutex;
+use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
 use sdv_telemetry_utils::countdown_latch::{Level, MultiLevelCountdownLatch};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
-use tokio::sync::mpsc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::mpsc;
 
 use crate::metrics_config_orchestrator::subscription_manager::{ActivationId, SubscriptionManager};
+use crate::metrics_config_uuid::MetricsConfigUuid;
 
 /// Mock implementation of Trigger trait for unit tests.
 pub(crate) struct MockTrigger {
@@ -20,7 +34,7 @@ pub(crate) struct MockTrigger {
     pub unsubscribe_callback: Option<Box<dyn Fn(&str) + Send + Sync>>,
 
     name: String,
-    metrics_config_uuid: String,
+    metrics_config_uuid: MetricsConfigUuid,
     on_fired_callback: AsyncMutex<Option<(TriggerSubscriber, TriggerCallbackFn)>>,
 }
 
@@ -30,7 +44,7 @@ impl Trigger for MockTrigger {
         &self.name
     }
 
-    fn get_metrics_config_uuid(&self) -> &str {
+    fn get_metrics_config_uuid(&self) -> &MetricsConfigUuid {
         &self.metrics_config_uuid
     }
 
@@ -54,10 +68,25 @@ impl Trigger for MockTrigger {
             callback(&self.name);
         }
     }
+
+    async fn fire_manually(&self, context: Arc<NodeEvaluationContext>) {
+        self.fire_with_context(context).await;
+    }
+}
+
+impl DumpStateReporter for MockTrigger {
+    fn dump(
+        &self,
+        writer: &mut dyn std::io::Write,
+        _args: &[&std::ffi::CStr],
+    ) -> Result<(), std::io::Error> {
+        writeln!(writer, "MockTrigger")?;
+        Ok(())
+    }
 }
 
 impl MockTrigger {
-    pub(crate) fn new(name: String, metrics_config_uuid: String) -> Self {
+    pub(crate) fn new(name: String, metrics_config_uuid: MetricsConfigUuid) -> Self {
         Self {
             name,
             metrics_config_uuid,
@@ -70,7 +99,7 @@ impl MockTrigger {
 
     pub(crate) fn new_for_subscriber(
         name: String,
-        metrics_config_uuid: String,
+        metrics_config_uuid: MetricsConfigUuid,
         expected_subscriber: TriggerSubscriber,
     ) -> Self {
         let mut trigger = Self::new(name, metrics_config_uuid);
@@ -109,6 +138,7 @@ impl MockTrigger {
     fn verify_subscriber(&self, subscriber: &TriggerSubscriber) {
         assert!(self.expected_subscribers.iter().any(|other| match subscriber {
             TriggerSubscriber::AggregationPublisher { name } => matches!(other, TriggerSubscriber::AggregationPublisher { name: other_name } if name == other_name),
+            TriggerSubscriber::PeriodicTrigger { name } => matches!(other, TriggerSubscriber::PeriodicTrigger { name: other_name } if name == other_name),
             TriggerSubscriber::ConditionalTrigger { name } => matches!(other, TriggerSubscriber::ConditionalTrigger { name: other_name } if name == other_name),
             TriggerSubscriber::MetricsConfigStart => matches!(other, TriggerSubscriber::MetricsConfigStart),
             TriggerSubscriber::MetricsConfigEnd => matches!(other, TriggerSubscriber::MetricsConfigEnd),
@@ -155,6 +185,7 @@ pub(super) struct MockSubscriptionManager {
     pub(super) key: Arc<Mutex<Option<TriggerSubscriber>>>,
     pub(super) callback: Arc<Mutex<Option<TriggerCallbackFn>>>,
     activation_id: Arc<Mutex<Option<ActivationId>>>,
+    notify_count: Arc<Mutex<u32>>,
 }
 
 #[async_trait]
@@ -171,14 +202,21 @@ impl SubscriptionManager<TriggerSubscriber, Arc<NodeEvaluationContext>>
     }
 
     async fn notify(&self, activation_id: ActivationId, arg: Arc<NodeEvaluationContext>) {
+        *self.notify_count.lock() += 1;
+
+        self.set_activation_id(activation_id).await;
+
         let mut callback_lock = self.callback.lock();
-        *self.activation_id.lock() = Some(activation_id);
         if let Some(callback) = &mut *callback_lock {
             let compute_order = Level(self.key.lock().as_ref().unwrap().compute_order());
             let countdown_latch =
                 MultiLevelCountdownLatch::builder().with_level(compute_order, 1).build();
             callback(arg, compute_order, countdown_latch.clone());
         }
+    }
+
+    async fn get_current_activation_id(&self) -> Option<ActivationId> {
+        self.activation_id.lock().as_ref().copied()
     }
 }
 
@@ -188,7 +226,17 @@ impl MockSubscriptionManager {
             key: Arc::new(Mutex::new(None)),
             callback: Arc::new(Mutex::new(None)),
             activation_id: Arc::new(Mutex::new(None)),
+            notify_count: Arc::new(Mutex::new(0)),
         }
+    }
+
+    pub(super) fn get_notify_count(&self) -> u32 {
+        *self.notify_count.lock()
+    }
+
+    // Sets activation id
+    pub(super) async fn set_activation_id(&self, activation_id: ActivationId) {
+        *self.activation_id.lock() = Some(activation_id);
     }
 
     /// Just like `subscribe`, but also passes the `ActivationId` of the notification to the

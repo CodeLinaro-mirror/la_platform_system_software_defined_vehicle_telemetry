@@ -1,4 +1,16 @@
-// Copyright 2025 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 use sdv_telemetry_expr::node_value::NodeValue;
 
@@ -41,8 +53,8 @@ mod tests {
 
     use googletest::assert_that;
     use googletest::matchers::container_eq;
-    use lazy_static::lazy_static;
     use sdv_telemetry_test_utils::parameterized_test;
+    use std::sync::LazyLock;
 
     const NONE: NodeValue = NodeValue::None;
     const FALSE: NodeValue = NodeValue::Bool(false);
@@ -50,9 +62,7 @@ mod tests {
     const INT_0: NodeValue = NodeValue::Int32(0);
     const INT_1: NodeValue = NodeValue::Int32(1);
 
-    lazy_static! {
-        static ref STR_0: NodeValue = NodeValue::String("0".to_owned());
-    }
+    static STR_0: LazyLock<NodeValue> = LazyLock::new(|| NodeValue::String("0".to_owned()));
 
     // Helper constants to make specifying the expected result more succinct.
     const T: Result<bool, ()> = Ok(true);

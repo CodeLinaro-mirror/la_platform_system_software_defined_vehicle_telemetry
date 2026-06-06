@@ -1,8 +1,24 @@
-// Copyright 2023 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
-mod value_aggregator;
+pub(super) mod value_aggregator;
 pub(super) mod value_aggregator_factory;
 
+use futures::FutureExt;
+use futures::StreamExt;
+use futures::future::BoxFuture;
+use futures::stream::FuturesUnordered;
 use log::trace;
 use parking_lot::Mutex;
 use protobuf::reflect::MessageDescriptor;
@@ -12,21 +28,22 @@ use sdv_telemetry_expr::{
     node_value::NodeValue,
 };
 use sdv_telemetry_utils::collection_extension::HashMapExtension;
-use sdv_telemetry_utils::value_holder::ValueHolder;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use self::value_aggregator::AggregationError;
+use self::value_aggregator::ValueAggregator;
 use crate::metrics_config_orchestrator::node_value_dynamic_message::NodeValueDynamicMessage;
-
-pub(super) use value_aggregator::AggregationError;
-use value_aggregator::ValueAggregator;
 
 pub(crate) trait MessageBuilder: Send + Sync {
     /// Builds a protobuf message dynamically.
     fn build(
         self: Arc<Self>,
         context: &Arc<NodeEvaluationContext>,
-    ) -> ValueHolder<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)>;
+    ) -> BoxFuture<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)>;
+
+    // Builds a protobuf message with default values provided by value aggregators.
+    fn build_default(&self) -> Box<dyn DynamicMessage>;
 
     /// Resets internal aggregation state of the builder.
     fn reset(&self);
@@ -63,43 +80,55 @@ impl MessageBuilder for MessageBuilderImpl {
     fn build(
         self: Arc<Self>,
         context: &Arc<NodeEvaluationContext>,
-    ) -> ValueHolder<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)> {
+    ) -> BoxFuture<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)> {
         let node_evaluation_state = Arc::new(NodeEvaluationState::new(Arc::clone(context)));
-        let eval_results = self.value_providers.iter().map(|(field_name, node)| {
-            let name_clone = field_name.to_owned();
-            node.evaluate_with_state(Arc::clone(&node_evaluation_state))
-                .map(move |res| (name_clone, res.map(|(value, _state)| value)))
-        });
         let self_clone = Arc::clone(&self);
-        ValueHolder::collect_unordered(eval_results).map(move |eval_results| {
-            let mut eval_results = eval_results.into_iter().collect::<HashMap<_, _>>();
+        self.value_providers
+            .iter()
+            .map(|(field_name, node)| {
+                let field_name = field_name.to_owned();
+                node.evaluate_with_state(Arc::clone(&node_evaluation_state))
+                    .map(move |res| (field_name, res.map(|(value, _state)| value)))
+            })
+            .collect::<FuturesUnordered<_>>()
+            .collect::<HashMap<_, _>>()
+            .map(move |mut eval_results| {
+                let mut message_values = HashMap::new();
+                let mut builder_errors = vec![];
 
-            let mut message_values = HashMap::new();
-            let mut builder_errors = vec![];
-
-            let mut field_assignments = self_clone.field_assignments.lock();
-            for (field_name, field_aggregator) in &mut *field_assignments {
-                if let Err(err) = self.build_field(
-                    field_name,
-                    field_aggregator,
-                    &mut eval_results,
-                    &mut message_values,
-                ) {
-                    builder_errors.push(err);
+                let mut field_assignments = self_clone.field_assignments.lock();
+                for (field_name, field_aggregator) in &mut *field_assignments {
+                    if let Err(err) = self.build_field(
+                        field_name,
+                        field_aggregator,
+                        &mut eval_results,
+                        &mut message_values,
+                    ) {
+                        builder_errors.push(err);
+                    }
                 }
-            }
 
-            if field_assignments.is_empty() || field_assignments.len() != builder_errors.len() {
-                let dynamic_message = NodeValueDynamicMessage::new(
-                    self_clone.message_descriptor.clone(),
-                    message_values,
-                );
-                (Some(Box::new(dynamic_message) as Box<dyn DynamicMessage>), builder_errors)
-            } else {
-                // Don't return the message if all field assignments failed
-                (None, builder_errors)
-            }
-        })
+                if field_assignments.is_empty() || field_assignments.len() != builder_errors.len() {
+                    let dynamic_message = NodeValueDynamicMessage::new(
+                        self_clone.message_descriptor.clone(),
+                        message_values,
+                    );
+                    (Some(Box::new(dynamic_message) as Box<dyn DynamicMessage>), builder_errors)
+                } else {
+                    // Don't return the message if all field assignments failed
+                    (None, builder_errors)
+                }
+            })
+            .boxed()
+    }
+
+    fn build_default(&self) -> Box<dyn DynamicMessage> {
+        let mut message_values = HashMap::new();
+        let field_assignments = self.field_assignments.lock();
+        for (field_name, field_aggregator) in &*field_assignments {
+            message_values.insert(field_name.to_owned(), field_aggregator.default_value());
+        }
+        Box::new(NodeValueDynamicMessage::new(self.message_descriptor.clone(), message_values))
     }
 
     fn reset(&self) {
@@ -141,13 +170,13 @@ impl MessageBuilderImpl {
                 error: MessageBuilderErrorType::BadAggregation { e },
             })?;
 
+        trace!("Assigning value {aggregated_value:?} to field {field_name} of {}", self.owner_name);
+
         // if aggregated_value is none, skip populating this field
         if aggregated_value.is_none() {
             // TODO: b/307547570 - properly handle absent values
             return Ok(());
         }
-
-        trace!("Assigning value to field {} of {}", field_name, self.owner_name);
 
         message_values
             .try_insert_value(field_name.to_owned(), aggregated_value)
@@ -164,32 +193,32 @@ pub(crate) mod mock;
 mod tests {
     use super::*;
 
-    use futures::{future, FutureExt};
+    use futures::{FutureExt, future};
     use googletest::assert_that;
-    use lazy_static::lazy_static;
     use protobuf::well_known_types::any::Any;
-    use protobuf::{reflect::ReflectEqMode, MessageField, MessageFull};
+    use protobuf::{MessageField, MessageFull, reflect::ReflectEqMode};
     use sdv_telemetry_expr::dynamic_message::DynamicMessage;
     use sdv_telemetry_expr::mock::MockMessageProvider;
     use sdv_telemetry_expr::node_error::MessageProviderError;
     use sdv_telemetry_expr::node_value::NodeValue;
     use sdv_telemetry_proto_rust::expression::combination_node::{ArithmeticOperator, Operator};
     use sdv_telemetry_test_proto::test_message::{TestEnum, TestMessage, TestNestedMessage};
-    use sdv_telemetry_test_utils::{msg_dyn_eq, TEST_MESSAGE};
+    use sdv_telemetry_test_utils::assert_matches;
+    use sdv_telemetry_test_utils::{TEST_MESSAGE, msg_dyn_eq};
     use std::sync::Arc;
-    use value_aggregator::mock::MockValueAggregator;
+    use std::sync::LazyLock;
 
+    use self::value_aggregator::MockValueAggregator;
+    use self::value_aggregator::pass_through_aggregator::PassThroughAggregator;
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
 
-    lazy_static! {
-        static ref REFLECT_EQ_MODE: ReflectEqMode = ReflectEqMode::default();
-        static ref TEST_NESTED_MESSAGE: TestNestedMessage = {
-            let mut msg = TestNestedMessage::new();
-            msg.bool_field = true;
-            msg.repeated_i32s = vec![1, 2];
-            msg
-        };
-    }
+    static REFLECT_EQ_MODE: LazyLock<ReflectEqMode> = LazyLock::new(ReflectEqMode::default);
+    static TEST_NESTED_MESSAGE: LazyLock<TestNestedMessage> = LazyLock::new(|| {
+        let mut msg = TestNestedMessage::new();
+        msg.bool_field = true;
+        msg.repeated_i32s = vec![1, 2];
+        msg
+    });
 
     // For all available field names, see src/test_utils/test_message.proto
     const ANY_FIELD_NAME: &str = "any_field";
@@ -215,10 +244,7 @@ mod tests {
         let (field_assignments, value_providers) = field_name_and_value_pairs
             .into_iter()
             .map(|(field, value)| {
-                // the mocked field value aggregator always returns the node value
-                // that is passed to it.
-                let mock_aggregator: Box<dyn ValueAggregator> =
-                    Box::new(MockValueAggregator::new());
+                let mock_aggregator: Box<dyn ValueAggregator> = Box::new(PassThroughAggregator {});
                 ((field.to_owned(), mock_aggregator), (field.to_owned(), Arc::new(value)))
             })
             .unzip();
@@ -252,7 +278,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert!(errors.is_empty());
         assert_that!(
@@ -280,7 +306,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert!(errors.is_empty());
         assert_that!(
@@ -316,7 +342,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert!(errors.is_empty());
         assert_that!(
@@ -351,7 +377,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert!(errors.is_empty());
         assert_that!(
@@ -383,7 +409,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert!(errors.is_empty());
         // verify the newly-built message does set the fields to the expected values
@@ -410,7 +436,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert!(errors.is_empty());
         assert_that!(
@@ -433,7 +459,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert!(errors.is_empty());
         assert_that!(
@@ -459,7 +485,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert!(errors.is_empty());
         assert_that!(
@@ -492,7 +518,7 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert_that!(
             message.unwrap().to_protobuf().unwrap(),
@@ -501,22 +527,25 @@ mod tests {
 
         assert_eq!(errors.len(), 1);
         let err = &errors[0].error;
-        assert!(
-            matches!(
-                err,
-                MessageBuilderErrorType::ExpressionEvaluationError {
-                    e: NodeEvaluationError::DivideByZero,
-                }
-            ),
-            "Unexpected error: {err:?}"
+        assert_matches!(
+            err,
+            MessageBuilderErrorType::ExpressionEvaluationError {
+                e: NodeEvaluationError::DivideByZero,
+            }
         );
     }
 
     #[test]
     fn build_aggregated_field_value_compute_error_fails() {
+        let mut mock_aggregator = MockValueAggregator::new();
+        mock_aggregator.expect_compute().returning(|_| {
+            Err(AggregationError::VectorInitializationError {
+                value: "Simulated failure".to_owned(),
+            })
+        });
         let field_assignments = vec![(
             INT_FIELD_NAME.to_owned(),
-            Box::new(MockValueAggregator::new().fail_compute()) as Box<dyn ValueAggregator>,
+            Box::new(mock_aggregator) as Box<dyn ValueAggregator>,
         )];
         let builder = Arc::new(MessageBuilderImpl::new(
             String::default(),
@@ -527,16 +556,13 @@ mod tests {
 
         // action
         let context = Arc::new(NodeEvaluationContext::new(None));
-        let (message, errors) = builder.build(&context).unwrap_sync();
+        let (message, errors) = builder.build(&context).now_or_never().unwrap();
 
         assert!(message.is_none());
         assert_eq!(errors.len(), 1);
 
         let err = &errors[0].error;
-        assert!(
-            matches!(err, MessageBuilderErrorType::BadAggregation { .. }),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(err, MessageBuilderErrorType::BadAggregation { .. });
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -544,7 +570,7 @@ mod tests {
     async fn build_from_asynchronous_result_propagates_error() {
         // Setup a field node that always returns an error.
         let message_provider = Arc::new(MockMessageProvider::new());
-        message_provider.set_next_async_result(
+        message_provider.set_next_result(
             future::ready(Err(MessageProviderError::InvalidPublisherName)).boxed(),
         );
         let field_node = Arc::new(Node::FieldLeaf {
@@ -557,24 +583,17 @@ mod tests {
         let builder = Arc::new(MessageBuilderImpl::new(
             String::default(),
             TestMessage::descriptor(),
-            vec![(
-                INT_FIELD_NAME.to_owned(),
-                Box::new(MockValueAggregator::new()) as Box<dyn ValueAggregator>,
-            )],
+            vec![(INT_FIELD_NAME.to_owned(), Box::new(PassThroughAggregator {}))],
             vec![(INT_FIELD_NAME.to_owned(), field_node)],
         ));
 
-        let (message, errors) =
-            builder.build(&Arc::new(NodeEvaluationContext::new(None))).unwrap_async().await;
+        let (message, errors) = builder.build(&Arc::new(NodeEvaluationContext::new(None))).await;
 
         assert!(message.is_none());
         assert_eq!(errors.len(), 1);
 
         let err = &errors[0].error;
-        assert!(
-            matches!(err, MessageBuilderErrorType::ExpressionEvaluationError { .. }),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(err, MessageBuilderErrorType::ExpressionEvaluationError { .. });
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -584,7 +603,7 @@ mod tests {
 
         // Setup a field node that returns the value of the test message int field.
         let message_provider = Arc::new(MockMessageProvider::new());
-        message_provider.set_next_async_result(
+        message_provider.set_next_result(
             future::ready(Ok(Some(Arc::new(ProtobufDynamicMessage::new(Arc::new(
                 TEST_MESSAGE.clone(),
             ))) as Arc<dyn DynamicMessage>)))
@@ -600,15 +619,11 @@ mod tests {
         let builder = Arc::new(MessageBuilderImpl::new(
             String::default(),
             TestMessage::descriptor(),
-            vec![(
-                INT_FIELD_NAME.to_owned(),
-                Box::new(MockValueAggregator::new()) as Box<dyn ValueAggregator>,
-            )],
+            vec![(INT_FIELD_NAME.to_owned(), Box::new(PassThroughAggregator {}))],
             vec![(INT_FIELD_NAME.to_owned(), field_node)],
         ));
 
-        let (message, errors) =
-            builder.build(&Arc::new(NodeEvaluationContext::new(None))).unwrap_async().await;
+        let (message, errors) = builder.build(&Arc::new(NodeEvaluationContext::new(None))).await;
 
         assert!(errors.is_empty());
         assert_that!(
@@ -623,9 +638,12 @@ mod tests {
             TestMessage { int_field: 80, float_field: 100.0, ..Default::default() };
 
         let message_provider = Arc::new(MockMessageProvider::new());
-        message_provider.set_next_sync_result(Ok(Some(Arc::new(ProtobufDynamicMessage::new(
-            Arc::new(TEST_MESSAGE.clone()),
-        )) as Arc<dyn DynamicMessage>)));
+        message_provider.set_next_result(
+            future::ready(Ok(Some(Arc::new(ProtobufDynamicMessage::new(Arc::new(
+                TEST_MESSAGE.clone(),
+            ))) as Arc<dyn DynamicMessage>)))
+            .boxed(),
+        );
         let field_node1 = Arc::new(Node::FieldLeaf {
             publisher_name: PUBLISHER_NAME.to_owned(),
             fields: vec![INT_FIELD_NAME.to_owned()],
@@ -643,11 +661,11 @@ mod tests {
             vec![
                 (
                     INT_FIELD_NAME.to_owned(),
-                    Box::new(MockValueAggregator::new()) as Box<dyn ValueAggregator>,
+                    Box::new(PassThroughAggregator {}) as Box<dyn ValueAggregator>,
                 ),
                 (
                     FLOAT_FIELD_NAME.to_owned(),
-                    Box::new(MockValueAggregator::new()) as Box<dyn ValueAggregator>,
+                    Box::new(PassThroughAggregator {}) as Box<dyn ValueAggregator>,
                 ),
             ],
             vec![
@@ -657,7 +675,7 @@ mod tests {
         ));
 
         let (message, errors) =
-            builder.build(&Arc::new(NodeEvaluationContext::new(None))).unwrap_sync();
+            builder.build(&Arc::new(NodeEvaluationContext::new(None))).now_or_never().unwrap();
 
         assert!(errors.is_empty());
         assert_that!(
@@ -668,19 +686,51 @@ mod tests {
 
     #[test]
     fn reset_ok() {
-        let aggregator = MockValueAggregator::new();
+        let mut aggregator = MockValueAggregator::new();
+        aggregator.expect_reset().returning(|| ()).times(1);
         let builder = Arc::new(MessageBuilderImpl::new(
             String::default(),
             TestMessage::descriptor(),
-            vec![(
-                INT_FIELD_NAME.to_owned(),
-                Box::new(aggregator.clone()) as Box<dyn ValueAggregator>,
-            )],
+            vec![(INT_FIELD_NAME.to_owned(), Box::new(aggregator) as Box<dyn ValueAggregator>)],
             vec![],
         ));
 
         builder.reset();
+    }
 
-        assert_eq!(aggregator.get_num_reset_calls(), 1);
+    #[test]
+    fn test_build_default_populates_correct_values() {
+        let mut aggregator_1 = MockValueAggregator::new();
+        aggregator_1.expect_default_value().returning(|| NodeValue::Int32(0)).once();
+        let mut aggregator_2 = MockValueAggregator::new();
+        aggregator_2.expect_default_value().returning(|| NodeValue::None).once();
+        let mut aggregator_3 = MockValueAggregator::new();
+        aggregator_3.expect_default_value().returning(|| NodeValue::Float(42.5)).once();
+
+        let builder = MessageBuilderImpl::new(
+            String::default(),
+            TestMessage::descriptor(),
+            vec![
+                (INT_FIELD_NAME.to_owned(), Box::new(aggregator_1) as Box<dyn ValueAggregator>),
+                (
+                    OPTIONAL_INT64_FIELD_NAME.to_owned(),
+                    Box::new(aggregator_2) as Box<dyn ValueAggregator>,
+                ),
+                (FLOAT_FIELD_NAME.to_owned(), Box::new(aggregator_3) as Box<dyn ValueAggregator>),
+            ],
+            vec![],
+        );
+
+        let default_message = builder.build_default();
+
+        // The optional_int64_field remains unset.
+        let mut expected_message = TestMessage::new();
+        expected_message.int_field = 0;
+        expected_message.float_field = 42.5;
+
+        assert_that!(
+            default_message.to_protobuf().unwrap(),
+            msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE)
+        );
     }
 }

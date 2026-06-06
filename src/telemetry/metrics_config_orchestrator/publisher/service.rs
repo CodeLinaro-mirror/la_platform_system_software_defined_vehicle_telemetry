@@ -1,17 +1,32 @@
-// Copyright 2024 Google LLC
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 
 use async_trait::async_trait;
-use futures::{future::BoxFuture, FutureExt};
+use futures::future;
+use futures::{FutureExt, future::BoxFuture};
 use log::{info, warn};
 use parking_lot::Mutex;
-use protobuf::{well_known_types::any::Any, MessageDyn};
+use protobuf::{MessageDyn, well_known_types::any::Any};
+use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::dynamic_message::DynamicMessage;
 use sdv_telemetry_service_publisher_accessor::{
-    AvailabilityCallbackRegistration, ServicePublisherAccessorError, SubSamplingInterval,
+    AvailabilityCallbackRegistration, MessageId, ServicePublisherAccessorError, SubSamplingInterval,
 };
-use sdv_telemetry_utils::{
-    collection_extension::HashMapExtension, operation_result::OperationResult,
-};
+use sdv_telemetry_utils::collection_extension::HashMapExtension;
+use sdv_telemetry_utils::countdown_latch::{Level, MultiLevelCountdownLatch};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use std::{collections::HashMap, mem};
@@ -21,7 +36,7 @@ use tokio::sync::{Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-use super::{base::BasePublisher, CallbackFn, Publisher};
+use super::{CallbackFn, Publisher, base::BasePublisher};
 use crate::metrics_config_orchestrator::async_event_processor::{
     AsyncEventHandler, AsyncEventProcessor,
 };
@@ -31,6 +46,7 @@ use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynami
 use crate::metrics_config_orchestrator::service_adapter::{
     GetMessageProviderOutcome, ServiceAdapter, ServiceMessageProvider, ServiceSubscription,
 };
+use crate::metrics_config_uuid::MetricsConfigUuid;
 use crate::status_reporter::StatusReporter;
 
 use google_sdv_telemetry::aidl::google::sdv::telemetry::status::{
@@ -38,8 +54,10 @@ use google_sdv_telemetry::aidl::google::sdv::telemetry::status::{
     StatusDetails::StatusDetails,
 };
 
-const RETRY_INTERVAL: Duration = Duration::from_secs(5 * 60);
+const RETRY_INTERVAL: Duration = Duration::from_secs(30);
 
+#[derive(Debug, strum_macros::Display)]
+#[strum(serialize_all = "title_case")]
 pub(crate) enum ConnectionType {
     Subscription,
     Getter,
@@ -56,9 +74,12 @@ pub(crate) struct ServicePublisher {
     state: AsyncMutex<ServicePublisherState>,
     status_reporter: Arc<dyn StatusReporter>,
     sub_sampling_interval: SubSamplingInterval,
+    subscription_waiter: MultiLevelCountdownLatch,
     activation_retry_interval: Duration,
 }
 
+#[derive(strum_macros::Display)]
+#[strum(serialize_all = "title_case")]
 enum ServicePublisherState {
     /// The publisher is not subscribed to the underlying data source
     /// and doesn't provide the latest message.
@@ -137,7 +158,7 @@ impl Publisher for ServicePublisher {
         self.base.get_name()
     }
 
-    fn get_metrics_config_uuid(&self) -> &str {
+    fn get_metrics_config_uuid(&self) -> &MetricsConfigUuid {
         self.base.get_metrics_config_uuid()
     }
 
@@ -150,10 +171,10 @@ impl Publisher for ServicePublisher {
 
     fn get_latest_message(
         self: Arc<Self>,
-    ) -> OperationResult<'static, Option<Arc<dyn DynamicMessage>>, ServicePublisherAccessorError>
+    ) -> BoxFuture<'static, Result<Option<Arc<dyn DynamicMessage>>, ServicePublisherAccessorError>>
     {
         if let Some(message) = self.base.get_latest_message() {
-            return Ok(Some(message)).into();
+            return future::ready(Ok(Some(message))).boxed();
         }
 
         async move {
@@ -172,7 +193,10 @@ impl Publisher for ServicePublisher {
             }))
         }
         .boxed()
-        .into()
+    }
+
+    fn as_aggregation_publisher(&self) -> Option<&super::aggregation::AggregationPublisher> {
+        None
     }
 
     async fn activate(self: Arc<Self>) {
@@ -288,6 +312,24 @@ impl Publisher for ServicePublisher {
     }
 }
 
+impl DumpStateReporter for ServicePublisher {
+    fn dump(
+        &self,
+        writer: &mut dyn std::io::Write,
+        _args: &[&std::ffi::CStr],
+    ) -> Result<(), std::io::Error> {
+        let name = self.base.get_name();
+        let status = self.state.blocking_lock();
+        let connection_type = &self.connection_type;
+        let service_name = &self.service_name;
+        writeln!(
+            writer,
+            "[{status}] Service publisher: '{name}', type: '{connection_type}', from: '{service_name}'",
+        )?;
+        Ok(())
+    }
+}
+
 impl ServicePublisher {
     #[expect(clippy::too_many_arguments)]
     pub(crate) fn new(
@@ -295,7 +337,7 @@ impl ServicePublisher {
         configuration: Option<Any>,
         connection_type: ConnectionType,
         fetch_last_message: bool,
-        metrics_config_uuid: String,
+        metrics_config_uuid: MetricsConfigUuid,
         service_name: String,
         sub_sampling_interval: SubSamplingInterval,
 
@@ -303,6 +345,7 @@ impl ServicePublisher {
         node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
         service_adapter: Arc<dyn ServiceAdapter + Send + Sync>,
         status_reporter: Arc<dyn StatusReporter>,
+        subscription_waiter: MultiLevelCountdownLatch,
     ) -> Self {
         Self {
             base: BasePublisher::new(name, metrics_config_uuid),
@@ -315,6 +358,7 @@ impl ServicePublisher {
             state: ServicePublisherState::Inactive.into(),
             status_reporter,
             sub_sampling_interval,
+            subscription_waiter,
             activation_retry_interval: RETRY_INTERVAL,
         }
     }
@@ -338,13 +382,13 @@ impl ServicePublisher {
         };
 
         // Set the new state and release the mutex.
-        *state_lock = new_state;
+        Self::transition_state(&mut state_lock, new_state);
     }
 
     fn subscribe_to_availability_notifications(
         self: &Arc<Self>,
         from_pending_activation_state: bool,
-    ) -> BoxFuture<Option<ServicePublisherState>> {
+    ) -> BoxFuture<'_, Option<ServicePublisherState>> {
         async move {
             info!(
                 "Publisher {} activation wasn't able to discover the service. \
@@ -417,7 +461,7 @@ impl ServicePublisher {
             format!("Metrics config {metrics_config_uuid} service publisher {publisher_name} {message}: {err}"),
             StatusDetails::ServicePublisherErrorDetails(
                 ServicePublisherErrorDetails {
-                    metricsConfigUUID: metrics_config_uuid,
+                    metricsConfigUUID: metrics_config_uuid.to_string(),
                     publisherName: publisher_name,
             }));
     }
@@ -451,43 +495,60 @@ impl ServicePublisher {
     }
 
     /// Moves callbacks from a pending state callback map if the new state supports
-    /// subscriptions or it is another allowed pending state.
-    fn maybe_swap_callback_map(
-        state: &mut ServicePublisherState,
-        new_state: &mut ServicePublisherState,
+    /// subscriptions or it is another allowed pending state, and performs the state transition.
+    fn transition_state(
+        state_lock: &mut AsyncMutexGuard<'_, ServicePublisherState>,
+        mut new_state: ServicePublisherState,
     ) {
-        match (state, new_state) {
-            (
-                ServicePublisherState::PendingActivation { .. },
-                ServicePublisherState::ActivationNotPossible
-                | ServicePublisherState::ActiveGetter { .. },
+        match (&mut **state_lock, &mut new_state) {
+            // Unexpected state changes producing panic:
+            // 1. State change to Inactive can only happen on publisher deactivation, which is not
+            //   handled using this method,
+            // 2. ActivationNotPossible is a terminal state, i.e. nothing is supposed to change it,
+            // 3. ActiveGetter is a terminal state, i.e. nothing is supposed to change it,
+            // 4. PendingService is a state in which an availability notification is being awaited.
+            //   ActivationNotPossible, on the other hand, is a state which can only ever take place
+            //   if the attempt to start awaiting for availability notifications has failed.
+            // 5. ActiveSubscribed can't be changed to ActiveGetter
+            (state, new_state @ ServicePublisherState::Inactive)
+            | (state @ ServicePublisherState::ActivationNotPossible, new_state)
+            | (state @ ServicePublisherState::ActiveGetter { .. }, new_state)
+            | (
+                state @ ServicePublisherState::PendingService { .. },
+                new_state @ ServicePublisherState::ActivationNotPossible,
             )
             | (
-                ServicePublisherState::PendingService { .. },
-                ServicePublisherState::ActiveGetter { .. },
-            ) => {}
-            (
-                ServicePublisherState::PendingActivation {
-                    callback_map: pending_callback_map, ..
-                },
-                ServicePublisherState::PendingService { callback_map, .. },
-            )
-            | (
-                ServicePublisherState::PendingActivation {
-                    callback_map: pending_callback_map, ..
-                },
-                ServicePublisherState::ActiveSubscribed { callback_map, .. },
-            )
-            | (
-                ServicePublisherState::PendingService {
-                    callback_map: pending_callback_map, ..
-                },
-                ServicePublisherState::ActiveSubscribed { callback_map, .. },
-            ) => mem::swap(callback_map, pending_callback_map),
-            (state, new_state) => {
+                state @ ServicePublisherState::ActiveSubscribed { .. },
+                new_state @ ServicePublisherState::ActiveGetter { .. },
+            ) => {
                 panic!("Unexpected state change from {state:?} to {new_state:?}")
             }
+
+            // Allowed state changes which do not require moving callback maps.
+            (ServicePublisherState::Inactive, _)
+            | (_, ServicePublisherState::ActivationNotPossible)
+            | (_, ServicePublisherState::ActiveGetter { .. }) => {}
+
+            // State changes which require moving callback maps.
+            // Note that ActiveSubscribed state can change to any of the three, including new
+            // ActiveSubscribed, if the subscription gets cancelled.
+            (
+                ServicePublisherState::PendingActivation { callback_map, .. }
+                | ServicePublisherState::PendingService { callback_map, .. }
+                | ServicePublisherState::ActiveSubscribed { callback_map, .. },
+                ServicePublisherState::PendingActivation {
+                    callback_map: pending_callback_map, ..
+                }
+                | ServicePublisherState::PendingService {
+                    callback_map: pending_callback_map, ..
+                }
+                | ServicePublisherState::ActiveSubscribed {
+                    callback_map: pending_callback_map, ..
+                },
+            ) => mem::swap(callback_map, pending_callback_map),
         }
+
+        let _ = mem::replace(&mut **state_lock, new_state);
     }
 
     /// Retries publisher activation.
@@ -520,10 +581,9 @@ impl ServicePublisher {
             }
             // Previous activation attempt failed, current retry was scheduled by a timer
             ServicePublisherState::PendingActivation { .. } => match self.try_activate().await {
-                Ok(Some(mut new_state)) => {
+                Ok(Some(new_state)) => {
                     // Service became available. Assign new state
-                    Self::maybe_swap_callback_map(&mut state_lock, &mut new_state);
-                    *state_lock = new_state;
+                    Self::transition_state(&mut state_lock, new_state);
                 }
                 Ok(None) => {
                     // Current activation retry didn't fail, but service is unavailable.
@@ -531,9 +591,8 @@ impl ServicePublisher {
                     warn_service_unavailable(&state_lock);
 
                     let maybe_new_state = self.subscribe_to_availability_notifications(true).await;
-                    if let Some(mut new_state) = maybe_new_state {
-                        Self::maybe_swap_callback_map(&mut state_lock, &mut new_state);
-                        *state_lock = new_state;
+                    if let Some(new_state) = maybe_new_state {
+                        Self::transition_state(&mut state_lock, new_state);
                     }
                 }
                 Err(err) => report_activation_error(err, &state_lock),
@@ -542,15 +601,14 @@ impl ServicePublisher {
             // Retrying due to receiving service availability notification
             ServicePublisherState::PendingService { availability_registration, .. } => {
                 match self.try_activate().await {
-                    Ok(Some(mut new_state)) => {
+                    Ok(Some(new_state)) => {
                         // Service became available.
                         // Assign new state and unsubscribe from availability notifications
                         let registration = availability_registration.lock().take().expect(
                             "Registration should be Some when activation retry is requested",
                         );
                         registration.unregister().await;
-                        Self::maybe_swap_callback_map(&mut state_lock, &mut new_state);
-                        *state_lock = new_state;
+                        Self::transition_state(&mut state_lock, new_state);
                     }
                     Ok(None) => {
                         // Service is not available despite receiving availability notification.
@@ -593,9 +651,9 @@ impl ServicePublisher {
                         self.configuration.as_ref(),
                         self.fetch_last_message,
                         &self.sub_sampling_interval,
-                        Box::new(move |msg| {
+                        Box::new(move |msg, id| {
                             sender
-                                .send(Arc::clone(msg))
+                                .send((Arc::clone(msg), id))
                                 .expect("Callback should only receive messages when subscribed")
                         }),
                         Box::new(move || {
@@ -610,12 +668,15 @@ impl ServicePublisher {
                 }
 
                 #[async_trait]
-                impl AsyncEventHandler<Arc<dyn MessageDyn>> for ServicePublisherHandler {
-                    async fn handle(&mut self, message: Arc<dyn MessageDyn>) {
+                impl AsyncEventHandler<(Arc<dyn MessageDyn>, Option<MessageId>)> for ServicePublisherHandler {
+                    async fn handle(
+                        &mut self,
+                        (message, message_id): (Arc<dyn MessageDyn>, Option<MessageId>),
+                    ) {
                         let Some(service_publisher) = self.service_publisher.upgrade() else {
                             return;
                         };
-                        service_publisher.on_new_message(message).await;
+                        service_publisher.on_new_message(message, message_id).await;
                     }
                 }
 
@@ -635,7 +696,7 @@ impl ServicePublisher {
         Ok(new_state)
     }
 
-    async fn on_new_message(&self, message: Arc<dyn MessageDyn>) {
+    async fn on_new_message(&self, message: Arc<dyn MessageDyn>, message_id: Option<MessageId>) {
         let message = Arc::new(ProtobufDynamicMessage::new(message));
 
         // Create context outside of the lock, so that the date/time is set as fast as possible,
@@ -645,6 +706,9 @@ impl ServicePublisher {
             Arc::<ProtobufDynamicMessage>::clone(&message),
         ));
 
+        // Wait until all message receivers are subscribed, so that the message is not lost.
+        self.subscription_waiter.wait(Level(1)).await;
+
         // Lock state mutex and hold it to make sure the publisher is not deactivated.
         let mut state_lock = self.state.lock().await;
 
@@ -653,6 +717,14 @@ impl ServicePublisher {
         };
 
         self.base.set_new_message(message, &context, callback_map);
+
+        if let Some(id) = message_id {
+            tracing::event!(
+                tracing::Level::INFO,
+                "Message processed by Service Publisher, message_id = {}",
+                id
+            );
+        }
     }
 
     fn on_subscription_cancelled(self: &Arc<Self>) {
@@ -681,20 +753,24 @@ mod tests {
     };
     use googletest::assert_that;
     use googletest::matchers::pat;
+    use protobuf::Message;
     use protobuf::reflect::ReflectEqMode;
     use protobuf::well_known_types::{empty::Empty, wrappers::Int32Value};
-    use protobuf::Message;
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
+    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::{msg_dyn_eq, oneshot_callback};
     use std::sync::Arc;
+    use std::sync::LazyLock;
 
+    use crate::StatusReporterImpl;
     use crate::metrics_config_orchestrator::node_evaluation_context_factory::NodeEvaluationContextFactoryImpl;
     use crate::metrics_config_orchestrator::service_adapter::mock::{
         MockServiceAdapter, MockServiceMessageProvider,
     };
-    use crate::StatusReporterImpl;
 
-    const CONFIG_UUID: &str = "01bf0754-df95-46bb-bb35-522b6af66600";
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
+
     const DATA_TRIGGER_NAME: &str = "datatrigger";
     const ERROR_MESSAGE: &str = "Error 42";
     const PUBLISHER_NAME: &str = "publisher";
@@ -705,12 +781,13 @@ mod tests {
         configuration: Option<Any>,
         connection_type: ConnectionType,
         fetch_last_message: bool,
-        metrics_config_uuid: String,
+        metrics_config_uuid: MetricsConfigUuid,
         service_name: String,
         sub_sampling_interval: SubSamplingInterval,
         node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
         service_adapter: Arc<dyn ServiceAdapter + Send + Sync>,
         status_reporter: Arc<dyn StatusReporter>,
+        subscription_waiter: MultiLevelCountdownLatch,
         activation_retry_interval: Option<Duration>,
     }
 
@@ -721,7 +798,7 @@ mod tests {
                 configuration: None,
                 connection_type: ConnectionType::Getter,
                 fetch_last_message: false,
-                metrics_config_uuid: CONFIG_UUID.to_owned(),
+                metrics_config_uuid: *CONFIG_UUID,
                 service_name: SERVICE_NAME.to_owned(),
                 sub_sampling_interval: SubSamplingInterval::ZERO,
                 node_evaluation_context_factory: Arc::new(NodeEvaluationContextFactoryImpl::new(
@@ -731,6 +808,7 @@ mod tests {
                 status_reporter: Arc::new(StatusReporterImpl::new(|err| {
                     panic!("Unexpected error: {err:?}")
                 })),
+                subscription_waiter: MultiLevelCountdownLatch::builder().build(),
                 activation_retry_interval: None,
             }
         }
@@ -767,6 +845,7 @@ mod tests {
                 self.node_evaluation_context_factory,
                 self.service_adapter,
                 self.status_reporter,
+                self.subscription_waiter,
             );
             if let Some(interval) = self.activation_retry_interval {
                 publisher.activation_retry_interval = interval;
@@ -1144,8 +1223,9 @@ mod tests {
 
         // Wait for error status to be delivered
         let status = rx.await;
-        assert!(
-            matches!(&status, TelemetryServiceStatus {
+        assert_matches!(
+            &status,
+            TelemetryServiceStatus {
                 id: 0,
                 code: StatusCodes::METRICS_CONFIG_RUNTIME_SERVICE_METADATA_PARSING_ERROR,
                 message,
@@ -1153,8 +1233,10 @@ mod tests {
                     ServicePublisherErrorDetails { metricsConfigUUID, publisherName }
                 ),
             }
-            if message.contains("failed to retry activation") && message.contains(ERROR_MESSAGE) && metricsConfigUUID == CONFIG_UUID && publisherName == PUBLISHER_NAME),
-            "Unexpected status: {status:?}"
+            if message.contains("failed to retry activation")
+                && message.contains(ERROR_MESSAGE)
+                && *metricsConfigUUID == CONFIG_UUID.to_string()
+                && publisherName == PUBLISHER_NAME
         );
     }
 
@@ -1300,6 +1382,98 @@ mod tests {
 
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
+    async fn activate_subscription_on_cancelled_preserves_subscriptions() {
+        let service_adapter = Arc::new(MockServiceAdapter::new());
+        service_adapter.set_next_subscribe_successful();
+        let publisher = ServicePublisherBuilder::new(Arc::clone(&service_adapter))
+            .with_connection_type(ConnectionType::Subscription)
+            .build_and_activate()
+            .await;
+
+        publisher.subscribe(DATA_TRIGGER_NAME, create_empty_fn_box()).await;
+
+        assert_matches!(
+            *publisher.state.lock().await,
+            ServicePublisherState::ActiveSubscribed { ref callback_map, .. }
+            if callback_map.contains_key(DATA_TRIGGER_NAME)
+        );
+
+        let rx = service_adapter.set_next_subscribe_successful();
+        service_adapter.notify_cancelled();
+        rx.await.unwrap();
+
+        assert_matches!(
+            *publisher.state.lock().await,
+            ServicePublisherState::ActiveSubscribed { ref callback_map, .. }
+            if callback_map.contains_key(DATA_TRIGGER_NAME)
+        );
+        assert_eq!(service_adapter.get_num_get_message_provider_calls(), 0);
+        assert_eq!(service_adapter.get_num_subscribe_calls(), 2);
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn activate_pending_activation_to_pending_service_preserves_subscriptions() {
+        let service_adapter = Arc::new(
+            MockServiceAdapter::new()
+                .with_next_error(anyhow!(ERROR_MESSAGE))
+                .with_availability_callback(),
+        );
+        let publisher = ServicePublisherBuilder::new(Arc::clone(&service_adapter))
+            .with_connection_type(ConnectionType::Subscription)
+            .with_status_reporter(Arc::new(StatusReporterImpl::new(|_| {})))
+            .with_activation_retry_interval(Duration::from_millis(3))
+            .build_and_activate()
+            .await;
+
+        publisher.subscribe(DATA_TRIGGER_NAME, create_empty_fn_box()).await;
+
+        assert_matches!(
+            *publisher.state.lock().await,
+            ServicePublisherState::PendingActivation { ref callback_map, .. }
+            if callback_map.contains_key(DATA_TRIGGER_NAME)
+        );
+
+        // Wait for retry to trigger transition to PendingService
+        tokio::time::sleep(Duration::from_millis(150)).await;
+
+        assert_matches!(
+            *publisher.state.lock().await,
+            ServicePublisherState::PendingService { ref callback_map, .. }
+            if callback_map.contains_key(DATA_TRIGGER_NAME)
+        );
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn activate_pending_service_to_active_subscribed_preserves_subscriptions() {
+        let service_adapter = Arc::new(MockServiceAdapter::new().with_availability_callback());
+        let publisher = ServicePublisherBuilder::new(Arc::clone(&service_adapter))
+            .with_connection_type(ConnectionType::Subscription)
+            .build_and_activate()
+            .await;
+
+        publisher.subscribe(DATA_TRIGGER_NAME, create_empty_fn_box()).await;
+
+        assert_matches!(
+            *publisher.state.lock().await,
+            ServicePublisherState::PendingService { ref callback_map, .. }
+            if callback_map.contains_key(DATA_TRIGGER_NAME)
+        );
+
+        let rx = service_adapter.set_next_subscribe_successful();
+        service_adapter.call_availability_callback();
+        rx.await.unwrap();
+
+        assert_matches!(
+            *publisher.state.lock().await,
+            ServicePublisherState::ActiveSubscribed { ref callback_map, .. }
+            if callback_map.contains_key(DATA_TRIGGER_NAME)
+        );
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
     async fn activate_subscription_on_cancelled_reports_errors() {
         let service_adapter = Arc::new(MockServiceAdapter::new());
         service_adapter.set_next_subscribe_successful();
@@ -1316,8 +1490,9 @@ mod tests {
 
         // Wait for error status to be delivered.
         let status = rx.await;
-        assert!(
-            matches!(&status, TelemetryServiceStatus {
+        assert_matches!(
+            &status,
+            TelemetryServiceStatus {
                 id: 0,
                 code: StatusCodes::METRICS_CONFIG_RUNTIME_SERVICE_METADATA_PARSING_ERROR,
                 message,
@@ -1325,8 +1500,9 @@ mod tests {
                     ServicePublisherErrorDetails { metricsConfigUUID, publisherName }
                 ),
             }
-            if message.contains(ERROR_MESSAGE) && metricsConfigUUID == CONFIG_UUID && publisherName == PUBLISHER_NAME),
-            "Unexpected status: {status:?}"
+            if message.contains(ERROR_MESSAGE)
+                && *metricsConfigUUID == CONFIG_UUID.to_string()
+                && publisherName == PUBLISHER_NAME
         );
     }
 
@@ -1555,8 +1731,14 @@ mod tests {
         service_adapter.publish_new_message(&msg).await;
 
         let received_message = rx.await.to_protobuf().unwrap();
-        let latest_message =
-            publisher.get_latest_message().unwrap_sync().unwrap().unwrap().to_protobuf().unwrap();
+        let latest_message = publisher
+            .get_latest_message()
+            .now_or_never()
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .to_protobuf()
+            .unwrap();
         assert!(
             Arc::ptr_eq(&received_message, &msg),
             "Expected {received_message:?} to equal {msg:?}"
@@ -1599,8 +1781,14 @@ mod tests {
         service_adapter.publish_new_message(&msg).await;
 
         let received_message = rx.await.to_protobuf().unwrap();
-        let latest_message =
-            publisher.get_latest_message().unwrap_sync().unwrap().unwrap().to_protobuf().unwrap();
+        let latest_message = publisher
+            .get_latest_message()
+            .now_or_never()
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .to_protobuf()
+            .unwrap();
         assert!(
             Arc::ptr_eq(&received_message, &msg),
             "Expected {received_message:?} to equal {msg:?}"
@@ -1621,7 +1809,6 @@ mod tests {
 
         let latest_message = Arc::clone(&publisher)
             .get_latest_message()
-            .unwrap_async()
             .await
             .unwrap()
             .unwrap()
@@ -1641,7 +1828,7 @@ mod tests {
         service_adapter.set_next_message_provider(message_provider);
         let publisher = ServicePublisherBuilder::new(service_adapter).build_and_activate().await;
 
-        let err = publisher.get_latest_message().unwrap_async().await.unwrap_err();
+        let err = publisher.get_latest_message().await.unwrap_err();
 
         assert!(err.to_string().contains(ERROR_STRING), "Unexpected error: {err:?}");
     }
@@ -1654,8 +1841,7 @@ mod tests {
             .with_connection_type(ConnectionType::Subscription)
             .build();
 
-        let latest_message =
-            Arc::clone(&publisher).get_latest_message().unwrap_async().await.unwrap();
+        let latest_message = Arc::clone(&publisher).get_latest_message().await.unwrap();
 
         assert!(latest_message.is_none());
     }
@@ -1670,8 +1856,7 @@ mod tests {
             .build_and_activate()
             .await;
 
-        let latest_message =
-            Arc::clone(&publisher).get_latest_message().unwrap_async().await.unwrap();
+        let latest_message = Arc::clone(&publisher).get_latest_message().await.unwrap();
 
         assert!(latest_message.is_none());
     }
@@ -1685,8 +1870,7 @@ mod tests {
             .build_and_activate()
             .await;
 
-        let latest_message =
-            Arc::clone(&publisher).get_latest_message().unwrap_async().await.unwrap();
+        let latest_message = Arc::clone(&publisher).get_latest_message().await.unwrap();
 
         assert!(latest_message.is_none());
     }
@@ -1702,8 +1886,7 @@ mod tests {
             .build_and_activate()
             .await;
 
-        let latest_message =
-            Arc::clone(&publisher).get_latest_message().unwrap_async().await.unwrap();
+        let latest_message = Arc::clone(&publisher).get_latest_message().await.unwrap();
 
         assert!(latest_message.is_none());
     }
@@ -1719,8 +1902,7 @@ mod tests {
             .build_and_activate()
             .await;
 
-        let latest_message =
-            Arc::clone(&publisher).get_latest_message().unwrap_async().await.unwrap();
+        let latest_message = Arc::clone(&publisher).get_latest_message().await.unwrap();
 
         assert!(latest_message.is_none());
     }
@@ -1769,10 +1951,9 @@ mod tests {
         publisher.subscribe(DATA_TRIGGER_NAME, create_empty_fn_box()).await;
         publisher.unsubscribe(DATA_TRIGGER_NAME).await;
 
-        assert_that!(
+        assert_matches!(
             *publisher.state.lock().await,
-            pat!(ServicePublisherState::PendingActivation { callback_map, .. }
-                if callback_map.is_empty())
+            ServicePublisherState::PendingActivation { ref callback_map, .. } if callback_map.is_empty()
         );
     }
 
@@ -1788,10 +1969,9 @@ mod tests {
         publisher.subscribe(DATA_TRIGGER_NAME, create_empty_fn_box()).await;
         publisher.unsubscribe(DATA_TRIGGER_NAME).await;
 
-        assert_that!(
+        assert_matches!(
             *publisher.state.lock().await,
-            pat!(ServicePublisherState::PendingService { callback_map, .. }
-                if callback_map.is_empty())
+            ServicePublisherState::PendingService { ref callback_map, .. } if callback_map.is_empty()
         );
     }
 

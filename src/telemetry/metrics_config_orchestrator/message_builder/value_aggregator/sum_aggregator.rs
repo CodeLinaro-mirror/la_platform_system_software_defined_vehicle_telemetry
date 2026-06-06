@@ -1,4 +1,16 @@
-// Copyright 2024 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 use sdv_telemetry_expr::node_value::NodeValue;
 use sdv_telemetry_proto_rust::expression::combination_node::{ArithmeticOperator, Operator};
@@ -24,7 +36,7 @@ impl ValueAggregator for SumAggregator {
     fn compute(&mut self, node_value: Option<NodeValue>) -> Result<NodeValue, AggregationError> {
         let node_value = node_value.expect("Aggregator should be provided with a value");
         if node_value.is_none() {
-            return Ok(NodeValue::None);
+            return Ok(self.current_sum.clone());
         }
 
         self.current_sum =
@@ -37,6 +49,10 @@ impl ValueAggregator for SumAggregator {
 
     fn reset(&mut self) {
         self.current_sum = DEFAULT_SUM_VALUE;
+    }
+
+    fn default_value(&self) -> NodeValue {
+        DEFAULT_SUM_VALUE
     }
 }
 
@@ -76,8 +92,12 @@ mod tests {
     fn compute_with_none_value_ok() {
         let mut aggregator = SumAggregator::new();
         let res = aggregator.compute(Some(NodeValue::None)).unwrap();
+        assert_eq!(res, NodeValue::Int32(0));
 
-        assert_eq!(res, NodeValue::None);
+        aggregator.compute(Some(2.into())).unwrap();
+        aggregator.compute(Some(3.into())).unwrap();
+        let res = aggregator.compute(Some(NodeValue::None)).unwrap();
+        assert_eq!(res, NodeValue::Int64(5));
     }
 
     #[test]
@@ -102,5 +122,11 @@ mod tests {
         aggregator.reset();
 
         assert_eq!(aggregator.current_sum, DEFAULT_SUM_VALUE);
+    }
+
+    #[test]
+    fn default_value_zero() {
+        let default_value = SumAggregator::new().default_value();
+        assert_eq!(default_value, NodeValue::Int32(0));
     }
 }

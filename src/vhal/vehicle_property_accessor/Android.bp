@@ -1,0 +1,141 @@
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+rust_defaults {
+    name: "libsdv_telemetry_vehicle_property_accessor_defaults",
+    defaults: ["sdv_telemetry@rust_defaults"],
+    srcs: ["lib.rs"],
+    rustlibs: [
+        // keep-sorted start
+        "libanyhow",
+        "libcxx",
+        "libfutures",
+        "liblog_rust",
+        "libmockall",
+        "libparking_lot",
+        "libprotobuf",
+        "libsdv_telemetry_service_publisher_accessor",
+        "libtokio",
+        "libtokio_util",
+        "libvehicle_hal_property_protos",
+        // keep-sorted end
+    ],
+    proc_macros: [
+        "libasync_trait",
+    ],
+    static_libs: [
+        // keep-sorted start
+        "libsdv_telemetry_vhal_client_wrapper",
+        // keep-sorted end
+    ],
+    shared_libs: [
+        // keep-sorted start
+        "libbase",
+        "liblog",
+        // keep-sorted end
+    ],
+}
+
+rust_library {
+    name: "libsdv_telemetry_vehicle_property_accessor",
+    crate_name: "sdv_telemetry_vehicle_property_accessor",
+    defaults: ["libsdv_telemetry_vehicle_property_accessor_defaults"],
+    shared_libs: [
+        // keep-sorted start
+        "libvhalclient",
+        // keep-sorted end
+    ],
+    apex_available: [
+        "//apex_available:platform",
+        "//apex_available:anyapex",
+    ],
+    system_ext_specific: true,
+    min_sdk_version: "35",
+    visibility: [
+        "//system/software_defined_vehicle/telemetry/src/telemetry_service_agent:__subpackages__",
+    ],
+}
+
+rust_test {
+    name: "sdv_ivi_telemetry_unit_vehicle_property_accessor_test",
+    crate_name: "sdv_telemetry_vehicle_property_accessor_unit_tests",
+    defaults: ["libsdv_telemetry_vehicle_property_accessor_defaults"],
+    rustlibs: [
+        // keep-sorted start
+        "libgoogletest_rust",
+        "libsdv_telemetry_test_utils",
+        // keep-sorted end
+    ],
+    static_libs: [
+        // keep-sorted start
+        "VehicleHalUtils",
+        "android-automotive-large-parcelable-lib",
+        "android.hardware.automotive.vehicle-V4-ndk",
+        "android.hardware.automotive.vehicle@2.0",
+        "libvhalclient",
+        // keep-sorted end
+    ],
+    shared_libs: [
+        // keep-sorted start
+        "libbinder_ndk",
+        "libcutils",
+        "libhidlbase",
+        "libutils",
+        // keep-sorted end
+    ],
+    test_suites: [
+        "device-tests",
+        "automotive-tests",
+    ],
+    test_options: {
+        unit_test: true,
+    },
+}
+
+rust_ffi {
+    name: "libsdv_telemetry_cxx_vhal_client_wrapper_bridge",
+    crate_name: "sdv_telemetry_cxx_vhal_client_wrapper_bridge",
+    srcs: ["cxx_bridge.rs"],
+    defaults: ["sdv_telemetry@rust_defaults"],
+    rustlibs: [
+        // keep-sorted start
+        "libcxx",
+        // keep-sorted end
+    ],
+    apex_available: [
+        "//apex_available:platform",
+        "//apex_available:anyapex",
+    ],
+    system_ext_specific: true,
+    min_sdk_version: "35",
+    visibility: ["//system/software_defined_vehicle/telemetry:__subpackages__"],
+}
+
+genrule {
+    name: "libsdv_telemetry_cxx_vhal_client_wrapper_bridge_code",
+    tools: ["cxxbridge"],
+    cmd: "$(location cxxbridge) $(in) > $(out)",
+    srcs: ["cxx_bridge.rs"],
+    out: ["vehicle_property_accessor/vhal_cxx_bridge.rs.cc"],
+    visibility: ["//system/software_defined_vehicle/telemetry:__subpackages__"],
+}
+
+genrule {
+    name: "libsdv_telemetry_cxx_vhal_client_wrapper_bridge_header",
+    tools: ["cxxbridge"],
+    cmd: "$(location cxxbridge) $(in) --header > $(out)",
+    srcs: ["cxx_bridge.rs"],
+    out: ["vehicle_property_accessor/vhal_cxx_bridge.rs.h"],
+    visibility: ["//system/software_defined_vehicle/telemetry:__subpackages__"],
+}

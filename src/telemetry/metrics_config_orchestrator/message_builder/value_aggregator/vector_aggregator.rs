@@ -1,4 +1,16 @@
-// Copyright 2024 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 use sdv_telemetry_expr::node_value::NodeValue;
 
@@ -25,7 +37,7 @@ impl ValueAggregator for VectorAggregator {
     fn compute(&mut self, node_value: Option<NodeValue>) -> Result<NodeValue, AggregationError> {
         let node_value = node_value.expect("Aggregator should be provided with a value");
         if node_value.is_none() {
-            return Ok(NodeValue::None);
+            return Ok(self.current_vec.clone().unwrap_or(NodeValue::None));
         }
 
         if let Some(existing_vec) = &mut self.current_vec {
@@ -42,6 +54,10 @@ impl ValueAggregator for VectorAggregator {
     fn reset(&mut self) {
         self.current_vec = None;
     }
+
+    fn default_value(&self) -> NodeValue {
+        NodeValue::None
+    }
 }
 
 #[cfg(test)]
@@ -50,6 +66,7 @@ mod tests {
 
     use sdv_telemetry_expr::dynamic_message::DynamicMessage;
     use sdv_telemetry_test_utils::TEST_MESSAGE;
+    use sdv_telemetry_test_utils::assert_matches;
     use std::sync::Arc;
 
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
@@ -183,6 +200,11 @@ mod tests {
         let res = aggregator.compute(Some(NodeValue::None)).unwrap();
 
         assert_eq!(res, NodeValue::None);
+
+        aggregator.compute(Some(1.into())).unwrap();
+        aggregator.compute(Some(2.into())).unwrap();
+        let res = aggregator.compute(Some(NodeValue::None)).unwrap();
+        assert_eq!(res, NodeValue::Int32List(vec![1, 2]));
     }
 
     #[test]
@@ -190,10 +212,7 @@ mod tests {
         let mut aggregator = VectorAggregator::new(None);
         let err = aggregator.compute(Some(NodeValue::BoolList(vec![true, false]))).unwrap_err();
 
-        assert!(
-            matches!(&err, AggregationError::VectorInitializationError { .. }),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, AggregationError::VectorInitializationError { .. });
     }
 
     #[test]
@@ -211,5 +230,11 @@ mod tests {
         aggregator.reset();
 
         assert_eq!(aggregator.current_vec, None);
+    }
+
+    #[test]
+    fn default_value_none() {
+        let default_value = VectorAggregator::new(None).default_value();
+        assert_eq!(default_value, NodeValue::None);
     }
 }

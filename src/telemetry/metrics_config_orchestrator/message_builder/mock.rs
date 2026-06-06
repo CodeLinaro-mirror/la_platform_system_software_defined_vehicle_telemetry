@@ -1,13 +1,27 @@
-// Copyright 2023 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 use super::*;
 
+use futures::FutureExt;
+use futures::future;
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
 use sdv_telemetry_test_proto::test_message::TestMessage;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
 
@@ -18,13 +32,14 @@ pub(crate) struct MockMessageBuilder {
         Option<BoxFuture<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)>>,
     >,
     num_build_calls: AtomicU32,
+    num_build_default_calls: AtomicU32,
     num_reset_calls: AtomicU32,
     result_callback: Mutex<
         Option<
             Box<
                 dyn Fn(
                         &Arc<NodeEvaluationContext>,
-                    ) -> ValueHolder<
+                    ) -> BoxFuture<
                         'static,
                         (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>),
                     > + Send
@@ -38,26 +53,35 @@ impl MessageBuilder for MockMessageBuilder {
     fn build(
         self: Arc<Self>,
         context: &Arc<NodeEvaluationContext>,
-    ) -> ValueHolder<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)> {
+    ) -> BoxFuture<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)> {
         self.num_build_calls.fetch_add(1, Ordering::AcqRel);
 
         if let Some(error) = self.next_error.lock().take() {
-            return (None, vec![error]).into();
+            return future::ready((None, vec![error])).boxed();
         }
 
-        if let Some(async_result) = self.next_async_result.lock().take() {
-            async_result.into()
-        } else if let Some(result_callback) = self.result_callback.lock().as_ref() {
-            result_callback(context)
-        } else {
-            ValueHolder::Synchronous((
-                Some(Box::new(ProtobufDynamicMessage::new(Arc::new(TestMessage {
-                    int_field: 1,
-                    ..Default::default()
-                })))),
-                vec![],
-            ))
+        match self.next_async_result.lock().take() {
+            Some(async_result) => async_result,
+            _ => {
+                if let Some(result_callback) = self.result_callback.lock().as_ref() {
+                    result_callback(context)
+                } else {
+                    future::ready((
+                        Some(Box::new(ProtobufDynamicMessage::new(Arc::new(TestMessage {
+                            int_field: 1,
+                            ..Default::default()
+                        }))) as Box<dyn DynamicMessage>),
+                        vec![],
+                    ))
+                    .boxed()
+                }
+            }
         }
+    }
+
+    fn build_default(&self) -> Box<dyn DynamicMessage> {
+        self.num_build_default_calls.fetch_add(1, Ordering::AcqRel);
+        Box::new(ProtobufDynamicMessage::new(Arc::new(TestMessage { ..Default::default() })))
     }
 
     fn reset(&self) {
@@ -71,6 +95,7 @@ impl MockMessageBuilder {
             next_error: None.into(),
             next_async_result: None.into(),
             num_build_calls: 0.into(),
+            num_build_default_calls: 0.into(),
             num_reset_calls: 0.into(),
             result_callback: None.into(),
         }
@@ -82,6 +107,10 @@ impl MockMessageBuilder {
 
     pub(crate) fn get_num_build_calls(&self) -> u32 {
         self.num_build_calls.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn get_num_build_default_calls(&self) -> u32 {
+        self.num_build_default_calls.load(Ordering::Acquire)
     }
 
     pub(crate) fn set_next_error(&self, error: MessageBuilderError) {
@@ -98,12 +127,13 @@ impl MockMessageBuilder {
     pub(crate) fn set_result_callback(
         &self,
         callback: impl Fn(
-                &Arc<NodeEvaluationContext>,
-            )
-                -> ValueHolder<'static, (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>)>
-            + Send
-            + Sync
-            + 'static,
+            &Arc<NodeEvaluationContext>,
+        ) -> BoxFuture<
+            'static,
+            (Option<Box<dyn DynamicMessage>>, Vec<MessageBuilderError>),
+        > + Send
+        + Sync
+        + 'static,
     ) {
         self.result_callback.lock().replace(Box::new(callback));
     }

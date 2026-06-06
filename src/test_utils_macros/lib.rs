@@ -1,4 +1,16 @@
-// Copyright 2024 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 //! Proc macros for unit tests.
 
@@ -9,7 +21,7 @@ mod timeout;
 
 use syn::parse_macro_input;
 
-use parameterized_test::{parameterized_test_impl, MacroInput as ParameterizedTestMacroInput};
+use parameterized_test::{MacroInput as ParameterizedTestMacroInput, parameterized_test_impl};
 use timeout::timeout_impl;
 
 /// Fail the test after the specified timeout in `ms`, or the default timeout of 1 second if no
@@ -30,6 +42,7 @@ pub fn timeout(
     timeout_impl(attr.into(), item.into()).unwrap_or_else(|err| err.to_compile_error()).into()
 }
 
+#[allow(clippy::test_attr_in_doctest)]
 /// Macro for generating parameterized tests. Arguments:
 /// - Test attributes and a common test name prefix for all generated tests.
 /// - A closure that takes a number of arguments, and provides the actual test body. If the

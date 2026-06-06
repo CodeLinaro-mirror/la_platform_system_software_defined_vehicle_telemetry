@@ -1,15 +1,28 @@
-// Copyright 2023 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 use anyhow::anyhow;
-use protobuf::{reflect::FileDescriptor, well_known_types::any::Any, EnumOrUnknown};
+use protobuf::{EnumOrUnknown, well_known_types::any::Any};
 use sdv_telemetry_expr::node::Node;
 use sdv_telemetry_proto_rust::metrics_configuration::{
-    publisher::Publisher_type as PublisherTypeProto,
-    service_publisher::ConnectionType as ConnectionTypeProto,
-    AggregationPublisher as AggregationPublisherProto, Publisher as PublisherProto,
-    ServicePublisher as ServicePublisherProto,
+    Aggregator as AggregationPublisherProto, DataSource as ServicePublisherProto,
+    Source as PublisherProto, data_source::ConnectionType as ConnectionTypeProto,
+    source::Source_type as SourceTypeProto,
 };
 use sdv_telemetry_service_publisher_accessor::SubSamplingInterval;
+use sdv_telemetry_utils::countdown_latch::MultiLevelCountdownLatch;
+use sdv_telemetry_utils::descriptor_utils::FileDescriptorsAndWkts;
 use sdv_telemetry_utils::duration_utils::try_into_duration;
 use std::{collections::HashMap, fmt::Debug, sync::Arc};
 
@@ -20,9 +33,10 @@ use crate::metrics_config_orchestrator::message_builder_factory::{
 use crate::metrics_config_orchestrator::publisher::aggregation::AggregationPublisher;
 use crate::metrics_config_orchestrator::publisher::service::{ConnectionType, ServicePublisher};
 use crate::metrics_config_orchestrator::{
-    message_builder::MessageBuilder, node_evaluation_context_factory::NodeEvaluationContextFactory,
-    service_adapter::ServiceAdapter, NodeValueType, Publisher, Trigger,
+    NodeValueType, Publisher, Trigger, message_builder::MessageBuilder,
+    node_evaluation_context_factory::NodeEvaluationContextFactory, service_adapter::ServiceAdapter,
 };
+use crate::metrics_config_uuid::MetricsConfigUuid;
 use crate::status_reporter::StatusReporter;
 
 #[cfg_attr(test, sdv_telemetry_utils::with_super_trait(downcast_rs::Downcast))]
@@ -30,8 +44,9 @@ pub(crate) trait PublisherFactory: Send + Sync {
     /// Returns a new publisher encapsulated object based on the protobuf message.
     fn create(
         &self,
-        metrics_config_uuid: String,
+        metrics_config_uuid: MetricsConfigUuid,
         publisher_proto: &PublisherProto,
+        subscription_waiter: MultiLevelCountdownLatch,
         context: &PublisherFactoryCreateContext,
     ) -> Result<Arc<dyn Publisher>, PublisherFactoryError>;
 
@@ -48,14 +63,14 @@ pub(crate) trait PublisherFactory: Send + Sync {
 downcast_rs::impl_downcast!(PublisherFactory);
 
 pub(crate) struct PublisherFactoryCreateContext<'a> {
-    pub file_descriptors: &'a [FileDescriptor],
+    pub file_descriptors: &'a FileDescriptorsAndWkts,
     pub nodes: &'a [Arc<Node>],
     pub node_types: &'a [Option<NodeValueType>],
     pub triggers: &'a HashMap<String, Arc<dyn Trigger>>,
 }
 
 pub(crate) struct PublisherFactoryValidateContext<'a> {
-    pub file_descriptors: &'a [FileDescriptor],
+    pub file_descriptors: &'a FileDescriptorsAndWkts,
     pub node_types: &'a [Option<NodeValueType>],
 }
 
@@ -81,7 +96,7 @@ pub(crate) struct PublisherFactoryImpl {
         dyn Fn(
                 String,
                 Arc<dyn MessageBuilder>,
-                String,
+                MetricsConfigUuid,
                 bool,
                 Vec<Arc<dyn Trigger>>,
                 Arc<dyn StatusReporter>,
@@ -98,12 +113,13 @@ pub(crate) struct PublisherFactoryImpl {
                 bool,
                 Option<Any>,
                 ConnectionType,
-                String,
+                MetricsConfigUuid,
                 String,
                 SubSamplingInterval,
                 Arc<dyn NodeEvaluationContextFactory>,
                 Arc<dyn ServiceAdapter + Send + Sync>,
                 Arc<dyn StatusReporter>,
+                MultiLevelCountdownLatch,
             ) -> Box<dyn Publisher>
             + Send
             + Sync,
@@ -114,28 +130,30 @@ pub(crate) struct PublisherFactoryImpl {
 impl PublisherFactory for PublisherFactoryImpl {
     fn create(
         &self,
-        metrics_config_uuid: String,
+        metrics_config_uuid: MetricsConfigUuid,
         publisher_proto: &PublisherProto,
+        subscription_waiter: MultiLevelCountdownLatch,
         context: &PublisherFactoryCreateContext,
     ) -> Result<Arc<dyn Publisher>, PublisherFactoryError> {
         Self::verify_name_set(publisher_proto)?;
         let publisher_name = publisher_proto.name.clone();
-        match &publisher_proto.publisher_type {
-            Some(PublisherTypeProto::ServicePublisher(service_publisher)) => Ok((self
+        match &publisher_proto.source_type {
+            Some(SourceTypeProto::DataSource(service_publisher)) => Ok((self
                 .service_publisher_new_func)(
                 publisher_name,
                 service_publisher.fetch_last_message,
                 service_publisher.configuration.as_ref().cloned(),
                 Self::get_connection_type(service_publisher.connection_type)?,
                 metrics_config_uuid,
-                service_publisher.service_name.clone(),
+                service_publisher.source_identifier.clone(),
                 Self::get_sub_sampling_interval(service_publisher)?,
                 Arc::clone(&self.node_evaluation_context_factory),
                 Arc::clone(&self.service_adapter),
                 Arc::clone(&self.status_reporter),
+                subscription_waiter,
             )
             .into()),
-            Some(PublisherTypeProto::AggregationPublisher(aggregation_publisher_proto)) => Ok(self
+            Some(SourceTypeProto::Aggregator(aggregation_publisher_proto)) => Ok(self
                 .create_aggregation_publisher(
                     publisher_name,
                     metrics_config_uuid,
@@ -153,12 +171,12 @@ impl PublisherFactory for PublisherFactoryImpl {
         context: &PublisherFactoryValidateContext,
     ) -> Result<(), PublisherFactoryError> {
         Self::verify_name_set(publisher_proto)?;
-        match &publisher_proto.publisher_type {
-            Some(PublisherTypeProto::ServicePublisher(service_publisher)) => {
+        match &publisher_proto.source_type {
+            Some(SourceTypeProto::DataSource(service_publisher)) => {
                 Self::get_sub_sampling_interval(service_publisher)?;
                 Self::get_connection_type(service_publisher.connection_type)?;
             }
-            Some(PublisherTypeProto::AggregationPublisher(aggregation_publisher)) => {
+            Some(SourceTypeProto::Aggregator(aggregation_publisher)) => {
                 self.message_builder_factory.validate(
                     &aggregation_publisher.message_builder,
                     &MessageBuilderFactoryValidateContext {
@@ -211,7 +229,8 @@ impl PublisherFactoryImpl {
                  sub_sampling_interval,
                  node_evaluation_context_factory,
                  service_adapter,
-                 status_reporter| {
+                 status_reporter,
+                 subscription_waiter| {
                     Box::new(ServicePublisher::new(
                         name,
                         configuration,
@@ -223,6 +242,7 @@ impl PublisherFactoryImpl {
                         node_evaluation_context_factory,
                         service_adapter,
                         status_reporter,
+                        subscription_waiter,
                     ))
                 },
             ),
@@ -234,7 +254,7 @@ impl PublisherFactoryImpl {
     fn create_aggregation_publisher(
         &self,
         publisher_name: String,
-        metrics_config_uuid: String,
+        metrics_config_uuid: MetricsConfigUuid,
         aggregation_publisher_proto: &AggregationPublisherProto,
         context: &PublisherFactoryCreateContext,
     ) -> Result<Box<dyn Publisher>, PublisherFactoryError> {
@@ -254,7 +274,7 @@ impl PublisherFactoryImpl {
             .collect();
         let publisher = (self.aggregation_publisher_new_func)(
             publisher_name,
-            message_builder.into(),
+            message_builder,
             metrics_config_uuid,
             aggregation_publisher_proto.reset_on_get,
             triggers,
@@ -273,7 +293,7 @@ impl PublisherFactoryImpl {
         let connection_type = match connection_type_proto {
             ConnectionTypeProto::CONNECTION_TYPE_UNSPECIFIED
             | ConnectionTypeProto::SUBSCRIPTION => ConnectionType::Subscription,
-            ConnectionTypeProto::GETTER => ConnectionType::Getter,
+            ConnectionTypeProto::ON_DEMAND => ConnectionType::Getter,
         };
 
         Ok(connection_type)
@@ -308,29 +328,33 @@ mod tests {
     use async_trait::async_trait;
     use protobuf::well_known_types::duration::Duration as DurationProto;
     use protobuf::well_known_types::{any::Any, empty::Empty};
-    use protobuf::{Message, MessageDyn, MessageField};
+    use protobuf::{Message, MessageField};
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
-    use sdv_telemetry_proto_rust::metrics_configuration::Publisher as PublisherProto;
+    use sdv_telemetry_proto_rust::metrics_configuration::Source as PublisherProto;
     use sdv_telemetry_service_publisher_accessor::{
-        AvailabilityCallbackRegistration, ServicePublisherAccessorError,
+        AvailabilityCallbackRegistration, CancellationCallback, ServicePublisherAccessorError,
     };
+    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::parameterized_test;
     use sdv_telemetry_utils::collection_extension::VecExtension;
     use std::collections::HashMap;
+    use std::sync::LazyLock;
     use std::sync::OnceLock;
     use std::time::Duration;
 
+    use crate::StatusReporterImpl;
     use crate::metrics_config_orchestrator::service_adapter::{
-        GetMessageProviderOutcome, ServiceSubscription,
+        GetMessageProviderOutcome, NewMessageCallback, ServiceSubscription,
     };
     use crate::metrics_config_orchestrator::{
         message_builder_factory::mock::MockMessageBuilderFactory,
         node_evaluation_context_factory::NodeEvaluationContextFactoryImpl,
         publisher::mock::MockPublisher, trigger::mock::MockTrigger,
     };
-    use crate::StatusReporterImpl;
 
-    const CONFIG_UUID: &str = "01bf0754-df95-46bb-bb35-522b6af66600";
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
+
     const PUBLISHER_NAME: &str = "publisher";
     const SERVICE_NAME: &str = "service";
     const TRIGGER_NAME: &str = "trigger";
@@ -352,8 +376,8 @@ mod tests {
             _configuration: Option<&Any>,
             _fetch_last_message: bool,
             _sub_sampling_interval: &SubSamplingInterval,
-            _new_message_callback: Box<dyn for<'a> FnMut(&'a Arc<dyn MessageDyn>) + Send + Sync>,
-            _cancellation_callback: Box<dyn FnOnce() + Send + Sync>,
+            _new_message_callback: NewMessageCallback,
+            _cancellation_callback: CancellationCallback,
         ) -> Result<Option<ServiceSubscription>, ServicePublisherAccessorError> {
             unreachable!()
         }
@@ -407,38 +431,38 @@ mod tests {
 
     fn create_service_publisher_with_invalid_connection_type() -> PublisherProto {
         let mut publisher = create_publisher(PUBLISHER_NAME);
-        publisher.mut_service_publisher().connection_type = EnumOrUnknown::from_i32(-1);
+        publisher.mut_data_source().connection_type = EnumOrUnknown::from_i32(-1);
         publisher
     }
 
     fn create_service_publisher_with_unspecified_connection_type() -> PublisherProto {
         let mut publisher = create_publisher(PUBLISHER_NAME);
-        publisher.mut_service_publisher();
+        publisher.mut_data_source();
         publisher
     }
 
     fn create_service_publisher_with_negative_sub_sampling_interval() -> PublisherProto {
         let mut publisher = create_publisher(PUBLISHER_NAME);
-        publisher.mut_service_publisher().sub_sampling_interval =
+        publisher.mut_data_source().sub_sampling_interval =
             Some(DurationProto { seconds: -1, ..Default::default() }).into();
         publisher
     }
 
     fn create_service_publisher_with_too_big_sub_sampling_interval() -> PublisherProto {
         let mut publisher = create_publisher(PUBLISHER_NAME);
-        publisher.mut_service_publisher().sub_sampling_interval =
+        publisher.mut_data_source().sub_sampling_interval =
             Some(DurationProto { seconds: i64::MAX, ..Default::default() }).into();
         publisher
     }
 
     fn create_valid_service_publisher() -> PublisherProto {
         let mut publisher = create_publisher(PUBLISHER_NAME);
-        let service_publisher = publisher.mut_service_publisher();
+        let service_publisher = publisher.mut_data_source();
         service_publisher.configuration =
             MessageField::some(Any::pack(Empty::default_instance()).unwrap());
         service_publisher.connection_type = ConnectionTypeProto::SUBSCRIPTION.into();
         service_publisher.fetch_last_message = true;
-        SERVICE_NAME.clone_into(&mut service_publisher.service_name);
+        SERVICE_NAME.clone_into(&mut service_publisher.source_identifier);
         service_publisher.sub_sampling_interval =
             Some(DurationProto { seconds: 1, ..Default::default() }).into();
         publisher
@@ -446,11 +470,11 @@ mod tests {
 
     fn create_valid_aggregation_publisher() -> (PublisherProto, Arc<dyn Trigger>) {
         let mut publisher = create_publisher(PUBLISHER_NAME);
-        let aggregation_proto = publisher.mut_aggregation_publisher();
+        let aggregation_proto = publisher.mut_aggregator();
         aggregation_proto.trigger_names.push(TRIGGER_NAME.to_owned());
         aggregation_proto.reset_on_get = true;
 
-        let trigger = Arc::new(MockTrigger::new(TRIGGER_NAME.to_owned(), CONFIG_UUID.to_owned()));
+        let trigger = Arc::new(MockTrigger::new(TRIGGER_NAME.to_owned(), *CONFIG_UUID));
 
         (publisher, trigger)
     }
@@ -466,9 +490,11 @@ mod tests {
                       reset_on_get,
                       triggers,
                       _status_reporter| {
-                    assert!(data_holder_clone
-                        .set(AggregationPublisherData { reset_on_get, triggers })
-                        .is_ok());
+                    assert!(
+                        data_holder_clone
+                            .set(AggregationPublisherData { reset_on_get, triggers })
+                            .is_ok()
+                    );
                     Box::new(MockPublisher::new(name, metrics_config_uuid))
                 },
             );
@@ -488,16 +514,19 @@ mod tests {
                       sub_sampling_interval,
                       _node_evaluation_context_factory,
                       _service_adapter,
-                      _status_reporter| {
-                    assert!(data_holder_clone
-                        .set(ServicePublisherData {
-                            fetch_last_message,
-                            configuration,
-                            connection_type,
-                            service_name,
-                            sub_sampling_interval,
-                        })
-                        .is_ok());
+                      _status_reporter,
+                      _subscription_waiter| {
+                    assert!(
+                        data_holder_clone
+                            .set(ServicePublisherData {
+                                fetch_last_message,
+                                configuration,
+                                connection_type,
+                                service_name,
+                                sub_sampling_interval,
+                            })
+                            .is_ok()
+                    );
                     Box::new(MockPublisher::new(name, metrics_config_uuid))
                 },
             );
@@ -520,26 +549,27 @@ mod tests {
             publisher_proto: &PublisherProto,
             triggers: Option<Vec<Arc<dyn Trigger>>>,
         ) -> Result<Arc<dyn Publisher>, PublisherFactoryError> {
-            let file_descriptors = vec![];
+            let file_descriptors = FileDescriptorsAndWkts::try_from(vec![]).unwrap();
             let nodes = vec![];
             let node_types = vec![];
             let triggers = triggers.map_or(HashMap::new(), |triggers| {
                 triggers.into_hash_map(|trigger| trigger.get_name().to_owned())
             });
+            let subscription_waiter = MultiLevelCountdownLatch::builder().build();
             let context = PublisherFactoryCreateContext {
                 file_descriptors: &file_descriptors,
                 nodes: &nodes,
                 node_types: &node_types,
                 triggers: &triggers,
             };
-            self.create(CONFIG_UUID.to_owned(), publisher_proto, &context)
+            self.create(*CONFIG_UUID, publisher_proto, subscription_waiter, &context)
         }
 
         fn validate_using_default_context(
             &self,
             publisher_proto: &PublisherProto,
         ) -> Result<(), PublisherFactoryError> {
-            let file_descriptors = vec![];
+            let file_descriptors = FileDescriptorsAndWkts::try_from(vec![]).unwrap();
             let node_types = vec![];
             let context = PublisherFactoryValidateContext {
                 file_descriptors: &file_descriptors,
@@ -555,7 +585,7 @@ mod tests {
 
         let err = factory.create_using_default_context(&PublisherProto::default()).err().unwrap();
 
-        assert!(matches!(&err, PublisherFactoryError::NameNotSet), "Unexpected error: {err:?}");
+        assert_matches!(&err, PublisherFactoryError::NameNotSet);
     }
 
     #[test]
@@ -565,10 +595,7 @@ mod tests {
 
         let err = factory.create_using_default_context(&publisher).err().unwrap();
 
-        assert!(
-            matches!(&err, PublisherFactoryError::InvalidConnectionType { .. }),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, PublisherFactoryError::InvalidConnectionType { .. });
     }
 
     #[test]
@@ -579,7 +606,7 @@ mod tests {
 
         let _res = factory.create_using_default_context(&publisher).unwrap();
 
-        assert!(matches!(data_holder.get().unwrap().connection_type, ConnectionType::Subscription));
+        assert_matches!(data_holder.get().unwrap().connection_type, ConnectionType::Subscription);
     }
 
     parameterized_test!(
@@ -590,10 +617,7 @@ mod tests {
             let factory = create_default_factory();
             let err = factory.create_using_default_context(&publisher).err().unwrap();
 
-            assert!(
-                matches!(&err, PublisherFactoryError::InvalidSubSamplingInterval { .. }),
-                "Unexpected error: {err:?}"
-            );
+            assert_matches!(&err, PublisherFactoryError::InvalidSubSamplingInterval { .. });
         },
 
         negative_sub_sampling_interval_fails: (create_service_publisher_with_negative_sub_sampling_interval(),),
@@ -609,7 +633,7 @@ mod tests {
         let res = factory.create_using_default_context(&publisher).unwrap();
 
         assert_eq!(res.get_name(), PUBLISHER_NAME);
-        assert_eq!(res.get_metrics_config_uuid(), CONFIG_UUID);
+        assert_eq!(res.get_metrics_config_uuid(), &*CONFIG_UUID);
 
         let data_holder_value = data_holder.get().unwrap();
         let configuration_value =
@@ -619,7 +643,7 @@ mod tests {
             .unwrap()
             .expect("The value of Any should be an Empty");
         assert_eq!(&any_value, Empty::default_instance());
-        assert!(matches!(data_holder_value.connection_type, ConnectionType::Subscription));
+        assert_matches!(data_holder_value.connection_type, ConnectionType::Subscription);
         assert!(data_holder_value.fetch_last_message);
         assert_eq!(data_holder_value.service_name, SERVICE_NAME);
         assert_eq!(
@@ -637,7 +661,7 @@ mod tests {
 
         let err = factory.create_using_context_with(&publisher, Some(vec![trigger])).err().unwrap();
 
-        assert!(matches!(&err, PublisherFactoryError::InvalidProtoMessageBuilder { .. }));
+        assert_matches!(&err, PublisherFactoryError::InvalidProtoMessageBuilder { .. });
     }
 
     #[test]
@@ -651,7 +675,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(res.get_name(), PUBLISHER_NAME);
-        assert_eq!(res.get_metrics_config_uuid(), CONFIG_UUID);
+        assert_eq!(res.get_metrics_config_uuid(), &*CONFIG_UUID);
         let data_holder_value = data_holder.get().unwrap();
         assert!(data_holder_value.reset_on_get);
         assert_eq!(data_holder_value.triggers.len(), 1);
@@ -664,7 +688,7 @@ mod tests {
 
         let err = factory.validate_using_default_context(&PublisherProto::default()).unwrap_err();
 
-        assert!(matches!(&err, PublisherFactoryError::NameNotSet), "Unexpected error: {err:?}");
+        assert_matches!(&err, PublisherFactoryError::NameNotSet);
     }
 
     #[test]
@@ -674,10 +698,7 @@ mod tests {
 
         let err = factory.validate_using_default_context(&publisher).unwrap_err();
 
-        assert!(
-            matches!(&err, PublisherFactoryError::InvalidConnectionType { .. }),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, PublisherFactoryError::InvalidConnectionType { .. });
     }
 
     #[test]
@@ -696,10 +717,7 @@ mod tests {
             let factory = create_default_factory();
             let err = factory.validate_using_default_context(&publisher).unwrap_err();
 
-            assert!(
-                matches!(&err, PublisherFactoryError::InvalidSubSamplingInterval { .. }),
-                "Unexpected error: {err:?}"
-            );
+            assert_matches!(&err, PublisherFactoryError::InvalidSubSamplingInterval { .. });
         },
 
         negative_sub_sampling_interval_fails: (create_service_publisher_with_negative_sub_sampling_interval(),),
@@ -723,7 +741,7 @@ mod tests {
 
         let err = factory.validate_using_default_context(&publisher).unwrap_err();
 
-        assert!(matches!(&err, PublisherFactoryError::InvalidProtoMessageBuilder { .. }));
+        assert_matches!(&err, PublisherFactoryError::InvalidProtoMessageBuilder { .. });
     }
 
     #[test]

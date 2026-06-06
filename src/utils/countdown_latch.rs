@@ -1,4 +1,16 @@
-// Copyright 2025 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 //! Countdown Latch is a synchronization primitive that allows one or more tasks to wait until
 //! a set of operations being performed in other tasks completes.
@@ -41,20 +53,23 @@ impl MultiLevelCountdownLatch {
             self.notifiers.lock().await.get_mut(&level).and_then(|(count, notifier)| {
                 let do_notify = *count == 1;
                 *count = count.saturating_sub(1);
-                if do_notify {
-                    Some(notifier)
-                } else {
-                    None
-                }
+                if do_notify { Some(notifier) } else { None }
             })
         {
             notifier.notify_waiters();
         }
     }
 
+    /// Waits until the count for all levels below the given reaches zero.
+    pub async fn wait(&self, level: Level) {
+        for l in (0..level.0).map(Level) {
+            self.wait_on_level(l).await;
+        }
+    }
+
     /// Waits until the count for the given level reaches zero. If the level hasn't been
     /// initialized or the count is already zero, returns immediately.
-    pub async fn wait(&self, level: Level) {
+    async fn wait_on_level(&self, level: Level) {
         if let Some(notifier) = {
             let notifiers_guard = self.notifiers.lock().await;
             match notifiers_guard.get(&level) {
@@ -101,15 +116,20 @@ impl MultiLevelCountdownLatchBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use googletest::assert_that;
+    use googletest::matchers::err;
+    use googletest::matchers::ok;
+    use googletest::matchers::pat;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::time::{timeout, Duration};
+    use tokio::time::error::Elapsed;
+    use tokio::time::{Duration, timeout};
 
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn test_init_and_wait_zero() {
         let latch = MultiLevelCountdownLatch::builder().with_level(Level(1), 0).build();
         // Should return immediately since count is zero
-        latch.wait(Level(1)).await;
+        latch.wait_on_level(Level(1)).await;
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -117,7 +137,7 @@ mod tests {
     async fn test_wait_uninitialized_ok() {
         let latch = MultiLevelCountdownLatch::builder().build();
         // Should return immediately
-        latch.wait(Level(123)).await;
+        latch.wait_on_level(Level(123)).await;
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -135,7 +155,7 @@ mod tests {
 
         let latch_clone = latch.clone();
         let waiter = tokio::spawn(async move {
-            latch_clone.wait(Level(1)).await;
+            latch_clone.wait_on_level(Level(1)).await;
         });
 
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -144,7 +164,7 @@ mod tests {
         latch.count_down(Level(1)).await;
 
         // Waiter should complete after countdown reaches 0
-        assert!(waiter.await.is_ok());
+        assert_that!(waiter.await, ok(()));
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -155,14 +175,14 @@ mod tests {
         let waiter1 = {
             let latch = latch.clone();
             tokio::spawn(async move {
-                latch.wait(Level(42)).await;
+                latch.wait_on_level(Level(42)).await;
             })
         };
 
         let waiter2 = {
             let latch = latch.clone();
             tokio::spawn(async move {
-                latch.wait(Level(42)).await;
+                latch.wait_on_level(Level(42)).await;
             })
         };
 
@@ -180,7 +200,7 @@ mod tests {
 
         latch.count_down(Level(5)).await;
         // Should return immediately since count is already zero
-        latch.wait(Level(5)).await;
+        latch.wait_on_level(Level(5)).await;
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -192,7 +212,7 @@ mod tests {
             .build();
 
         latch.count_down(Level(1)).await;
-        latch.wait(Level(1)).await;
+        latch.wait_on_level(Level(1)).await;
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -209,7 +229,7 @@ mod tests {
         let waiter1 = {
             let latch = latch.clone();
             tokio::spawn(async move {
-                latch.wait(Level(1)).await;
+                latch.wait_on_level(Level(1)).await;
             })
         };
 
@@ -217,7 +237,7 @@ mod tests {
         let waiter2 = {
             let latch = latch.clone();
             tokio::spawn(async move {
-                latch.wait(Level(2)).await;
+                latch.wait_on_level(Level(2)).await;
             })
         };
 
@@ -227,9 +247,9 @@ mod tests {
         latch.count_down(Level(1)).await;
 
         // Assert waiter1 completes
-        assert!(waiter1.await.is_ok());
+        assert_that!(waiter1.await, ok(()));
         // Assert waiter2 does NOT complete
-        assert!(timeout(Duration::from_millis(50), waiter2).await.is_err());
+        assert_that!(timeout(Duration::from_millis(50), waiter2).await, err(pat!(Elapsed { .. })));
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -242,7 +262,7 @@ mod tests {
         latch.count_down(Level(1)).await;
         latch.count_down(Level(1)).await;
         latch.count_down(Level(1)).await;
-        latch.wait(Level(1)).await;
+        latch.wait_on_level(Level(1)).await;
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -257,10 +277,10 @@ mod tests {
 
         // Now, spawn a waiter. It should not block.
         let late_waiter = tokio::spawn(async move {
-            latch.wait(Level(1)).await;
+            latch.wait_on_level(Level(1)).await;
         });
 
-        assert!(timeout(Duration::from_secs(1), late_waiter).await.is_ok());
+        assert_that!(timeout(Duration::from_millis(50), late_waiter).await, ok(ok(())));
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -276,7 +296,7 @@ mod tests {
             let latch = latch.clone();
             let completion_count = Arc::clone(&completion_count);
             async move {
-                latch.wait(Level(1)).await;
+                latch.wait_on_level(Level(1)).await;
                 completion_count.fetch_add(1, Ordering::AcqRel);
             }
         });
@@ -292,7 +312,7 @@ mod tests {
         }
 
         // The waiter should complete within a reasonable time
-        assert!(waiter.await.is_ok());
+        assert_that!(waiter.await, ok(()));
         // Check that the waiter task actually ran to completion
         assert_eq!(completion_count.load(Ordering::Acquire), 1);
     }
@@ -315,7 +335,7 @@ mod tests {
             let latch = latch.clone();
             async move {
                 // 1. Wait for the signal that Phase 1 is complete.
-                latch.wait(Level(1)).await;
+                latch.wait_on_level(Level(1)).await;
                 // 2. Do "work" and then signal that Phase 2 is complete.
                 latch.count_down(Level(2)).await;
             }
@@ -326,7 +346,7 @@ mod tests {
             let latch = latch.clone();
             async move {
                 // 1. Wait for the initial signal (Phase 0).
-                latch.wait(Level(0)).await;
+                latch.wait_on_level(Level(0)).await;
                 // 2. Do "work" and then signal that Phase 1 is complete.
                 latch.count_down(Level(1)).await;
             }
@@ -335,6 +355,97 @@ mod tests {
         // Kick off the entire chain by counting down the first level.
         latch.count_down(Level(0)).await;
 
-        assert!(phase_2_handle.await.is_ok());
+        assert_that!(phase_2_handle.await, ok(()));
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn test_wait_on_level_0_returns_immediately() {
+        let latch = MultiLevelCountdownLatch::builder().with_level(Level(0), 1).build();
+        // wait(Level(0)) should not wait for anything, as it waits for levels *below* 0.
+        latch.wait(Level(0)).await;
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn test_wait_waits_for_all_lower_levels() {
+        let latch = MultiLevelCountdownLatch::builder()
+            .with_level(Level(0), 1)
+            .with_level(Level(1), 2)
+            .with_level(Level(2), 1)
+            .build();
+
+        let latch_clone = latch.clone();
+        let waiter = tokio::spawn(async move {
+            latch_clone.wait(Level(2)).await;
+        });
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(!waiter.is_finished(), "Waiter should be blocked on Level(0)");
+
+        // Countdown level 1 first (out of order)
+        latch.count_down(Level(1)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(!waiter.is_finished(), "Waiter should still be blocked on Level(0)");
+
+        // Countdown level 0
+        latch.count_down(Level(0)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(!waiter.is_finished(), "Waiter should still be blocked on Level(1)");
+
+        // Countdown level 1 again to bring its count to zero
+        latch.count_down(Level(1)).await;
+
+        // Waiter should complete now
+        assert_that!(waiter.await, ok(()));
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn test_wait_with_uninitialized_and_zero_count_levels() {
+        let latch = MultiLevelCountdownLatch::builder()
+            // Level 0 is not initialized
+            .with_level(Level(1), 0) // Already at zero
+            .with_level(Level(2), 1)
+            .build();
+
+        let latch_clone = latch.clone();
+        let waiter = tokio::spawn(async move {
+            // Should wait for Level(2), but not block on Level(0) or Level(1)
+            latch_clone.wait(Level(3)).await;
+        });
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(!waiter.is_finished(), "Waiter should be blocked on Level(2)");
+
+        latch.count_down(Level(2)).await;
+
+        // Waiter should complete now
+        assert_that!(waiter.await, ok(()));
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn test_wait_considers_uninitialized_intermediate_levels() {
+        let latch = MultiLevelCountdownLatch::builder()
+            .with_level(Level(0), 1)
+            .with_level(Level(2), 1)
+            .build();
+
+        let latch_clone = latch.clone();
+        let waiter = tokio::spawn(async move {
+            // wait(Level(2)) should wait for levels 0 and 1.
+            // Since level 1 is uninitialized, it should only block on level 0.
+            latch_clone.wait(Level(2)).await;
+        });
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(!waiter.is_finished(), "Waiter should be blocked on Level(0)");
+
+        // Countdown level 0
+        latch.count_down(Level(0)).await;
+
+        // Waiter should complete now
+        assert_that!(waiter.await, ok(()));
     }
 }

@@ -1,4 +1,16 @@
-// Copyright 2024 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 use sdv_telemetry_expr::node_value::NodeValue;
 
@@ -17,13 +29,20 @@ impl CountAggregator {
 }
 
 impl ValueAggregator for CountAggregator {
-    fn compute(&mut self, _node_value: Option<NodeValue>) -> Result<NodeValue, AggregationError> {
+    fn compute(&mut self, node_value: Option<NodeValue>) -> Result<NodeValue, AggregationError> {
+        if node_value.is_some() {
+            panic!("Aggregator should be provided with no value")
+        }
         self.count += 1;
         Ok(NodeValue::Int32(self.count))
     }
 
     fn reset(&mut self) {
         self.count = 0;
+    }
+
+    fn default_value(&self) -> NodeValue {
+        NodeValue::Int32(0)
     }
 }
 
@@ -46,6 +65,13 @@ mod tests {
     }
 
     #[test]
+    #[should_panic]
+    fn compute_with_node_value_panics() {
+        let mut aggregator = CountAggregator::new();
+        aggregator.compute(Some(NodeValue::Bool(true))).unwrap();
+    }
+
+    #[test]
     fn reset_ok() {
         let mut aggregator = CountAggregator::new();
         aggregator.compute(None).unwrap();
@@ -53,5 +79,11 @@ mod tests {
         aggregator.reset();
 
         assert_eq!(aggregator.count, 0);
+    }
+
+    #[test]
+    fn default_value_zero() {
+        let default_value = CountAggregator::new().default_value();
+        assert_eq!(default_value, NodeValue::Int32(0));
     }
 }

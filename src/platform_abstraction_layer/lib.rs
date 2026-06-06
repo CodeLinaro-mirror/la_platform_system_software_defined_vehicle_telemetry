@@ -1,4 +1,16 @@
-// Copyright 2025 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 //! Defines the `PlatformAbstractionLayer` trait. If the "test_utils" feature is enabled, then it
 //! also defines a mock implementation and a stub factory for testing.
@@ -9,9 +21,9 @@ use sdv_telemetry_time_wrapper::Microseconds;
 use std::fmt::Debug;
 
 #[cfg(feature = "test_utils")]
-pub use stub::new_stub_pal;
-#[cfg(feature = "test_utils")]
 pub use MockPlatformAbstractionLayer as MockPal;
+#[cfg(feature = "test_utils")]
+pub use stub::new_stub_pal;
 
 /// Objects implementing `PlatformAbstractionLayer` provide platform-specific functionality to
 /// abstract the difference between different platforms (i.e., Core vs. IVI).

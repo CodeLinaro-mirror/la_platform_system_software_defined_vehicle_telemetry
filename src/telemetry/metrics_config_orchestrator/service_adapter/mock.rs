@@ -1,11 +1,24 @@
-// Copyright 2023 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 use super::*;
 
 use parking_lot::Mutex;
+use sdv_telemetry_service_publisher_accessor::CancellationCallback;
 use std::future;
 use std::sync::atomic::{AtomicU32, Ordering};
-use tokio::sync::{oneshot, Notify};
+use tokio::sync::{Notify, oneshot};
 
 pub(crate) struct MockServiceAdapter {
     // Block subscribe call to keep publisher in the Subscribing state.
@@ -19,7 +32,7 @@ pub(crate) struct MockServiceAdapter {
     // Notify that's triggered when unsubscribe is blocked.
     pub(crate) notify_unsubscribing: Arc<Notify>,
     availability_callback: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
-    cancellation_callback: Mutex<Option<Box<dyn FnOnce() + Send + Sync>>>,
+    cancellation_callback: Mutex<Option<CancellationCallback>>,
     message_provider_returned_sender: Mutex<mpsc::UnboundedSender<()>>,
     message_provider_returned_receiver: AsyncMutex<mpsc::UnboundedReceiver<()>>,
     next_error: Mutex<Option<anyhow::Error>>,
@@ -31,8 +44,7 @@ pub(crate) struct MockServiceAdapter {
     num_unsubscribe_calls: AtomicU32,
     num_register_availability_callback_calls: AtomicU32,
     num_unregister_availability_callback_calls: Arc<AtomicU32>,
-    new_message_callback:
-        AsyncMutex<Option<Box<dyn for<'a> FnMut(&'a Arc<dyn MessageDyn>) + Send + Sync>>>,
+    new_message_callback: AsyncMutex<Option<NewMessageCallback>>,
     return_availability_callback_registration: bool,
     successful_subscribe_sender: Mutex<Option<oneshot::Sender<()>>>,
 }
@@ -67,10 +79,11 @@ impl ServiceAdapter for MockServiceAdapter {
             return Ok(GetMessageProviderOutcome::GetNotSupported);
         }
 
-        if let Some(message_provider) = self.next_message_provider.lock().take() {
-            Ok(GetMessageProviderOutcome::Success(Box::new(message_provider)))
-        } else {
-            Ok(GetMessageProviderOutcome::NotRegistered)
+        match self.next_message_provider.lock().take() {
+            Some(message_provider) => {
+                Ok(GetMessageProviderOutcome::Success(Box::new(message_provider)))
+            }
+            _ => Ok(GetMessageProviderOutcome::NotRegistered),
         }
     }
 
@@ -80,8 +93,8 @@ impl ServiceAdapter for MockServiceAdapter {
         configuration: Option<&Any>,
         _fetch_last_message: bool,
         _sub_sampling_interval: &SubSamplingInterval,
-        new_message_callback: Box<dyn for<'a> FnMut(&'a Arc<dyn MessageDyn>) + Send + Sync>,
-        cancellation_callback: Box<dyn FnOnce() + Send + Sync>,
+        new_message_callback: NewMessageCallback,
+        cancellation_callback: CancellationCallback,
     ) -> Result<Option<ServiceSubscription>, ServicePublisherAccessorError> {
         self.num_subscribe_calls.fetch_add(1, Ordering::AcqRel);
 
@@ -108,6 +121,7 @@ impl ServiceAdapter for MockServiceAdapter {
                     service_name: String::default(),
                     subscription_id: SequenceNumberType::MAX,
                     sub_sampling_interval: SubSamplingInterval::MAX,
+                    fetch_last_message_outcome: FetchLastMessageOutcome::NotSupported,
                 },
             }))
         } else {
@@ -218,7 +232,7 @@ impl MockServiceAdapter {
     }
 
     pub(crate) async fn publish_new_message(&self, message: &Arc<dyn MessageDyn>) {
-        self.new_message_callback.lock().await.as_mut().unwrap()(message);
+        self.new_message_callback.lock().await.as_mut().unwrap()(message, None);
     }
 
     pub(crate) fn with_availability_callback(mut self) -> Self {
@@ -255,12 +269,15 @@ impl ServiceMessageProvider for MockServiceMessageProvider {
         &self,
         _configuration: Option<&Any>,
     ) -> Result<Option<Box<dyn MessageDyn>>, ServicePublisherAccessorError> {
-        if let Some(err) = self.next_error.lock().take() {
-            Err(ServicePublisherAccessorError::MessageParsingFailed(err))
-        } else if let Some(message_provider) = &self.message_provider {
-            Ok(Some(message_provider()))
-        } else {
-            Ok(None)
+        match self.next_error.lock().take() {
+            Some(err) => Err(ServicePublisherAccessorError::MessageParsingFailed(err)),
+            _ => {
+                if let Some(message_provider) = &self.message_provider {
+                    Ok(Some(message_provider()))
+                } else {
+                    Ok(None)
+                }
+            }
         }
     }
 }

@@ -1,11 +1,23 @@
-// Copyright 2024 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 use proc_macro2::TokenStream;
-use quote::{quote_spanned, ToTokens};
+use quote::{ToTokens, quote_spanned};
 use std::time::Duration;
 use syn::spanned::Spanned;
 use syn::visit_mut::{self, VisitMut};
-use syn::{parse2, Attribute, Expr, ItemFn, LitInt};
+use syn::{Attribute, Expr, ItemFn, LitInt, parse2};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -70,7 +82,7 @@ impl WrapAwaitWithTimeoutVisitor {
 
 impl VisitMut for WrapAwaitWithTimeoutVisitor {
     fn visit_expr_mut(&mut self, node: &mut Expr) {
-        if let Expr::Await(ref mut expr) = node {
+        if let Expr::Await(expr) = node {
             // First, visit whatever is being `await`ed.
             visit_mut::visit_expr_mut(self, &mut expr.base);
             // Then, apply the timeout.
@@ -84,6 +96,9 @@ impl VisitMut for WrapAwaitWithTimeoutVisitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use googletest::assert_that;
+    use googletest::matchers::anything;
+    use googletest::matchers::err;
 
     use quote::quote;
 
@@ -103,7 +118,7 @@ mod tests {
             ),
         );
 
-        assert!(result.is_err());
+        assert_that!(result, err(anything()));
     }
 
     #[test]

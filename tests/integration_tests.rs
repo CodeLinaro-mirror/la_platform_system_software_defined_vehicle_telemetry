@@ -1,47 +1,63 @@
-// Copyright 2023 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 #![cfg(test)]
 
-use anyhow::anyhow;
+use futures::{Stream, StreamExt, future, stream};
+use googletest::matchers::{eq, ok, pat, result_of};
+use googletest::verify_that;
 use log::{debug, info};
 use protobuf::reflect::{FileDescriptor, ReflectValueRef};
 use protobuf::well_known_types::{empty::Empty, wrappers::Int32Value};
-use protobuf::{text_format::parse_from_str, Message, MessageDyn, MessageFull};
+use protobuf::{EnumOrUnknown, Message, MessageDyn, MessageFull};
+use sdv_comms::ContextRef;
 use sdv_comms::id::ServiceFqin;
 use sdv_comms::sd::UnitType;
-use sdv_comms::ContextRef;
-use sdv_mw_rs_com_sdv_telemetry_sample_tire_sensors_reader::{publisher, TireSensorsReader};
+use sdv_mw_rs_com_sdv_telemetry_sample_tire_sensors_reader::{TireSensorsReader, publisher};
 use sdv_mw_rs_sdv_comms::SdvComms;
 use sdv_proto_reflection_rs::message_metadata::MessageMetadata;
+use sdv_status_rs::SdvResult;
+use sdv_telemetry_comms_stack_wrapper::data_tunnel_publisher::DataTunnelPublisher;
 use sdv_telemetry_comms_utils::wait_for_sdv_agents_and_create_context;
-use sdv_telemetry_dt_wrapper::data_tunnel_publisher::DataTunnelPublisher;
 use sdv_telemetry_proto_rust::expression::{
-    combination_node::ArithmeticOperator, combination_node::Operator,
-    constant_leaf_node::Node_value, node::Node_type, CombinationNode, ConstantLeafNode, Node,
+    CombinationNode, ConstantLeafNode, Node, combination_node::ArithmeticOperator,
+    combination_node::Operator, constant_leaf_node::Node_value, node::Node_type,
 };
 use sdv_telemetry_proto_rust::metrics_configuration::{
-    conditional_trigger::Condition_type, metrics_report::ReportReason, publisher::Publisher_type,
-    trigger::Trigger_type, AggregationPublisher, ConditionalTrigger, MetricsConfig,
-    MetricsReportConfig, PeriodicTrigger, ProtoMessageBuilder, Publisher, Trigger,
+    Aggregator as AggregationPublisher, ConditionalTrigger, DataTrigger, MetricsConfig,
+    MetricsReportConfig, PeriodicTrigger, ProtoMessageBuilder, Source as Publisher, Trigger,
+    conditional_trigger::Condition_type, metrics_report::ReportReason, source::Source_type,
+    trigger::Trigger_type,
 };
 use sdv_telemetry_rust_wrapper::{
     ConditionalTriggerErrorDetails, StatusDetails, TelemetryServiceHolder,
 };
-use sdv_telemetry_sample_middleware_proto::tire::TirePressure;
-use sdv_telemetry_sample_utils::metrics_config_reader_utils;
+use sdv_telemetry_sample_middleware_proto::tire::{
+    GetTireStatusRequest, GetTireStatusResponse, Location as TireLocation, TirePressure,
+};
 use sdv_telemetry_test_proto::test_message;
 use sdv_telemetry_test_proto::test_message::TestMessage;
+use sdv_telemetry_test_utils::assert_matches;
+use sdv_telemetry_test_utils::match_unwrap;
 use sdv_telemetry_test_utils::unique_dt_topic_name;
 use sdv_telemetry_utils::logging::{init_logger_for_samples_or_tests, validated_log_tag};
-use std::ffi::OsStr;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::{Arc, Once};
 use std::time::Duration;
-use tokio::sync::{mpsc, OnceCell};
+use tokio::sync::{OnceCell, mpsc};
 
-const CONFIG_PATH: &str = "tests/config.textproto";
 const LOG_TAG: &str = validated_log_tag("TelemetryIntegrTests");
 const VSOMEIP_SERVER_BINARY: &str = "/vendor/bin/sdv_vsomeip_group_tester";
 const VSOMEIP_CONFIG_FILE: &str = "/vendor/etc/vsomeip/group_tester.json";
@@ -103,11 +119,11 @@ async fn telemetry_service_simple_config_end_to_end_test() {
         .await
         .unwrap();
 
-    let serialized_config = metrics_config_reader_utils::read(Path::new(CONFIG_PATH)).unwrap();
-    let config = MetricsConfig::parse_from_bytes(&serialized_config).unwrap();
+    let serialized_config = include_bytes!(concat!(env!("OUT_DIR"), "/simple_config.binpb"));
+    let config = MetricsConfig::parse_from_bytes(serialized_config).unwrap();
 
     info!("Adding config");
-    service.add_metrics_config(&serialized_config).await.unwrap();
+    service.add_metrics_config(serialized_config).await.unwrap();
 
     info!("Activating config");
     service.activate_metrics_config(&config.uuid).await.unwrap();
@@ -129,6 +145,266 @@ async fn telemetry_service_simple_config_end_to_end_test() {
 
     let ready_reports_info = service.get_ready_reports_info().await.unwrap();
     assert!(ready_reports_info.is_empty());
+
+    info!("Removing metrics config");
+    service.remove_metrics_config(&config.uuid).await.unwrap();
+
+    info!("Finishing service");
+    service.finish().unwrap();
+
+    info!("Successfully finished service");
+}
+
+/// The test verifies the ability of Metrics Report Generators, Aggregation Publishers and
+/// Conditional Triggers subscribed to Start Trigger to act when it fires, i.e. they are able to
+/// generate the report, perform the aggregation or evaluate the underlying condition,
+/// corresponingly.
+#[sdv_telemetry_test_utils::timeout(30_000)]
+#[tokio::test]
+async fn telemetry_service_act_on_start_trigger_test() {
+    setup_once();
+
+    info!("Connecting to service");
+    let service = TelemetryServiceHolder::get().unwrap();
+
+    info!("Initializing service");
+    let (report_ready_tx, mut report_ready_rx) = mpsc::unbounded_channel();
+    service
+        .init(
+            move |status| {
+                info!("Received status message {:?}: {}", status.code, status.message);
+            },
+            move |report_info| {
+                report_ready_tx.send(report_info).unwrap();
+            },
+        )
+        .await
+        .unwrap();
+
+    let config = MetricsConfig {
+        uuid: "9036ea58-6c8c-4b8a-a380-724fd95949f3".to_owned(),
+
+        triggers: vec![
+            Trigger {
+                name: "start_trigger".to_owned(),
+                trigger_type: Some(Trigger_type::PeriodicTrigger(PeriodicTrigger {
+                    interval: Some(Duration::from_millis(10).into()).into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            Trigger {
+                name: "data_trigger".to_owned(),
+                trigger_type: Some(Trigger_type::DataTrigger(DataTrigger {
+                    source_name: "aggregation_publisher".to_owned(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            Trigger {
+                name: "conditional_trigger".to_owned(),
+                trigger_type: Some(Trigger_type::ConditionalTrigger(ConditionalTrigger {
+                    trigger_names: vec!["start_trigger".to_owned()],
+                    selector_node_index: Some(0),
+                    condition_type: Some(Condition_type::IsTrue(Default::default())),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            Trigger {
+                name: "finish_trigger".to_owned(),
+                trigger_type: Some(Trigger_type::PeriodicTrigger(PeriodicTrigger {
+                    interval: Some(Duration::from_millis(15).into()).into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+        ],
+
+        sources: vec![Publisher {
+            name: "aggregation_publisher".to_owned(),
+            source_type: Some(Source_type::Aggregator(AggregationPublisher {
+                trigger_names: vec!["start_trigger".to_owned()],
+                message_builder: Some(ProtoMessageBuilder {
+                    message_type: Empty::descriptor().full_name().to_owned(),
+                    ..Default::default()
+                })
+                .into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        }],
+
+        expression_nodes: vec![Node {
+            node_type: Some(Node_type::ConstantLeafNode(ConstantLeafNode {
+                node_value: Some(Node_value::BoolValue(true)),
+                ..Default::default()
+            })),
+            ..Default::default()
+        }],
+
+        start_trigger_name: "start_trigger".to_owned(),
+        deactivate_trigger_name: "finish_trigger".to_owned(),
+        metrics_report_configs: vec![MetricsReportConfig {
+            name: "metrics_report_config".to_owned(),
+            trigger_names: vec![
+                "start_trigger".to_owned(),
+                "data_trigger".to_owned(),
+                "conditional_trigger".to_owned(),
+            ],
+            message_builder: Some(ProtoMessageBuilder {
+                message_type: Empty::descriptor().full_name().to_owned(),
+                ..Default::default()
+            })
+            .into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+
+    let serialized_config = config.write_to_bytes().unwrap();
+
+    info!("Adding config");
+    service.add_metrics_config(&serialized_config).await.unwrap();
+
+    info!("Activating config");
+    service.activate_metrics_config(&config.uuid).await.unwrap();
+
+    // There should be 3 Metrics Reports generated:
+    // * A report generated directly on firing event of Start Trigger. This verifies that
+    //   Metrics Report Generators are able to act immediately after subscribing to Start Triggers.
+    // * A report generated on Aggregation Publisher performing the aggregation. This verifies
+    //   that Aggregation Publishers are able to act immediately after subscribing to Start Trigger.
+    // * A report generated on Conditional Trigger evaluating to `true`. This verifies
+    //   that Conditional Triggers are able to act immediately after subscribing to Start Trigger.
+    info!("Waiting for metrics report ready notifications");
+    for _ in 0..3 {
+        let report_info = report_ready_rx.recv().await.unwrap();
+
+        info!("Report ready notification received, report UUID: {}", report_info.report_uuid);
+        let metrics_report = service.get_metrics_report(&report_info.report_uuid).await.unwrap();
+        assert_eq!(metrics_report.metrics_config_uuid, config.uuid);
+    }
+
+    // Wait a bit to ensure no more reports are generated.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(report_ready_rx.try_recv().is_err(), "Expected no more reports to be generated");
+
+    info!("Removing metrics config");
+    service.remove_metrics_config(&config.uuid).await.unwrap();
+
+    info!("Finishing service");
+    service.finish().unwrap();
+
+    info!("Successfully finished service");
+}
+
+/// The test verifies a scenario when start trigger fire event causes end trigger to fire too.
+#[sdv_telemetry_test_utils::timeout(30_000)]
+#[tokio::test]
+async fn telemetry_service_start_trigger_makes_stop_trigger_fire_test() {
+    setup_once();
+
+    info!("Connecting to service");
+    let service = TelemetryServiceHolder::get().unwrap();
+
+    info!("Initializing service");
+    let (report_ready_tx, mut report_ready_rx) = mpsc::unbounded_channel();
+    service
+        .init(
+            move |status| {
+                info!("Received status message {:?}: {}", status.code, status.message);
+            },
+            move |report_info| {
+                report_ready_tx.send(report_info).unwrap();
+            },
+        )
+        .await
+        .unwrap();
+
+    let config = MetricsConfig {
+        uuid: "63ccedff-d0c2-4790-b214-e53a662e2f17".to_owned(),
+
+        triggers: vec![
+            Trigger {
+                name: "start_trigger".to_owned(),
+                trigger_type: Some(Trigger_type::PeriodicTrigger(PeriodicTrigger {
+                    interval: Some(Duration::from_millis(10).into()).into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            Trigger {
+                name: "stop_trigger".to_owned(),
+                trigger_type: Some(Trigger_type::DataTrigger(DataTrigger {
+                    source_name: "aggregation_publisher".to_owned(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            Trigger {
+                name: "deactivate_trigger".to_owned(),
+                trigger_type: Some(Trigger_type::PeriodicTrigger(PeriodicTrigger {
+                    interval: Some(Duration::from_millis(15).into()).into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+        ],
+
+        sources: vec![Publisher {
+            name: "aggregation_publisher".to_owned(),
+            source_type: Some(Source_type::Aggregator(AggregationPublisher {
+                trigger_names: vec!["start_trigger".to_owned()],
+                message_builder: Some(ProtoMessageBuilder {
+                    message_type: Empty::descriptor().full_name().to_owned(),
+                    ..Default::default()
+                })
+                .into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        }],
+
+        start_trigger_name: "start_trigger".to_owned(),
+        stop_trigger_name: "stop_trigger".to_owned(),
+        deactivate_trigger_name: "deactivate_trigger".to_owned(),
+        metrics_report_configs: vec![MetricsReportConfig {
+            name: "metrics_report_config".to_owned(),
+            report_incomplete: true,
+            message_builder: Some(ProtoMessageBuilder {
+                message_type: Empty::descriptor().full_name().to_owned(),
+                ..Default::default()
+            })
+            .into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+
+    let serialized_config = config.write_to_bytes().unwrap();
+
+    info!("Adding config");
+    service.add_metrics_config(&serialized_config).await.unwrap();
+
+    info!("Activating config");
+    service.activate_metrics_config(&config.uuid).await.unwrap();
+
+    // Wait until the report on Stop Trigger is generated
+    info!("Waiting for metrics report ready notifications");
+    let report_info = report_ready_rx.recv().await.unwrap();
+
+    info!("Report ready notification received, report UUID: {}", report_info.report_uuid);
+    // With such a Metrics Configuration, reports can only be generated by `report_incomplete` flag.
+    // Current report is generated because Stop Trigger fired, while Deactivate Trigger will fire only
+    // when the config is already inactive, so no report should be present for Deactivate Trigger.
+    let metrics_report = service.get_metrics_report(&report_info.report_uuid).await.unwrap();
+    assert_eq!(metrics_report.metrics_config_uuid, config.uuid);
+    assert_eq!(metrics_report.report_reason, ReportReason::INCOMPLETE_STOPPED.into());
+
+    // Wait a bit to ensure no more reports are generated.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(report_ready_rx.try_recv().is_err(), "Expected no more reports to be generated");
 
     info!("Removing metrics config");
     service.remove_metrics_config(&config.uuid).await.unwrap();
@@ -168,13 +444,11 @@ async fn telemetry_service_same_trigger_config() {
         .await
         .unwrap();
 
-    let serialized_config =
-        metrics_config_reader_utils::read(Path::new("tests/same_trigger_config.textproto"))
-            .unwrap();
-    let config = MetricsConfig::parse_from_bytes(&serialized_config).unwrap();
+    let serialized_config = include_bytes!(concat!(env!("OUT_DIR"), "/same_trigger_config.binpb"));
+    let config = MetricsConfig::parse_from_bytes(serialized_config).unwrap();
 
     info!("Adding config");
-    service.add_metrics_config(&serialized_config).await.unwrap();
+    service.add_metrics_config(serialized_config).await.unwrap();
 
     info!("Activating config");
     service.activate_metrics_config(&config.uuid).await.unwrap();
@@ -266,7 +540,7 @@ async fn telemetry_service_status_reporting_test() {
             },
         ],
 
-        finish_trigger_name: "finish_trigger".to_owned(),
+        deactivate_trigger_name: "finish_trigger".to_owned(),
         metrics_report_configs: vec![MetricsReportConfig {
             name: "some_metrics_report_config".to_owned(),
             trigger_names: vec!["conditional_trigger".to_owned()],
@@ -309,14 +583,13 @@ async fn telemetry_service_status_reporting_test() {
     info!("Awaiting error status");
     let status = status_receiver.recv().await.unwrap();
 
-    assert!(
-        matches!(
-            &status.details,
-            Some(StatusDetails::ConditionalTriggerErrorDetails(ConditionalTriggerErrorDetails {
-                metrics_config_uuid, trigger_name,
-            }))
-            if metrics_config_uuid == &config.uuid && trigger_name == &config.triggers[2].name),
-        "Unexpected status: {status:?}",
+    assert_matches!(
+        &status.details,
+        Some(StatusDetails::ConditionalTriggerErrorDetails(ConditionalTriggerErrorDetails {
+            metrics_config_uuid,
+            trigger_name,
+        }))
+        if metrics_config_uuid == &config.uuid && trigger_name == &config.triggers[2].name
     );
 
     info!("Removing metrics config");
@@ -337,8 +610,8 @@ async fn telemetry_service_status_reporting_test() {
 /// The test is not perfect, and failures usually only show up when running it multiple times.
 #[sdv_telemetry_test_utils::timeout(30_000)]
 #[tokio::test]
-async fn telemetry_service_no_aggregation_publisher_race_condition_during_metrics_config_deactivation(
-) {
+async fn telemetry_service_no_aggregation_publisher_race_condition_during_metrics_config_deactivation()
+ {
     setup_once();
 
     const NUM_PUBLISHERS: usize = 500;
@@ -365,10 +638,10 @@ async fn telemetry_service_no_aggregation_publisher_race_condition_during_metric
             },
         ],
 
-        publishers: (0..NUM_PUBLISHERS)
+        sources: (0..NUM_PUBLISHERS)
             .map(|i| Publisher {
                 name: format!("publisher_{i}"),
-                publisher_type: Some(Publisher_type::AggregationPublisher(AggregationPublisher {
+                source_type: Some(Source_type::Aggregator(AggregationPublisher {
                     trigger_names: vec!["periodic_trigger".to_owned()],
                     message_builder: Some(ProtoMessageBuilder {
                         message_type: Empty::descriptor().full_name().to_owned(),
@@ -381,7 +654,7 @@ async fn telemetry_service_no_aggregation_publisher_race_condition_during_metric
             })
             .collect::<Vec<_>>(),
 
-        finish_trigger_name: "finish_trigger".to_owned(),
+        deactivate_trigger_name: "finish_trigger".to_owned(),
         metrics_report_configs: vec![MetricsReportConfig {
             name: "some_metrics_report_config".to_owned(),
             report_incomplete: true,
@@ -406,8 +679,8 @@ async fn telemetry_service_no_aggregation_publisher_race_condition_during_metric
 /// The test is not perfect, and failures usually only show up when running it multiple times.
 #[sdv_telemetry_test_utils::timeout(30_000)]
 #[tokio::test]
-async fn telemetry_service_no_conditional_trigger_race_condition_during_metrics_config_deactivation(
-) {
+async fn telemetry_service_no_conditional_trigger_race_condition_during_metrics_config_deactivation()
+ {
     setup_once();
 
     const NUM_ENTITIES: usize = 500;
@@ -446,10 +719,10 @@ async fn telemetry_service_no_conditional_trigger_race_condition_during_metrics_
         }))
         .collect::<Vec<_>>(),
 
-        publishers: (0..NUM_ENTITIES)
+        sources: (0..NUM_ENTITIES)
             .map(|i| Publisher {
                 name: format!("publisher_{i}"),
-                publisher_type: Some(Publisher_type::AggregationPublisher(AggregationPublisher {
+                source_type: Some(Source_type::Aggregator(AggregationPublisher {
                     trigger_names: vec![format!("conditional_trigger_{i}")],
                     message_builder: Some(ProtoMessageBuilder {
                         message_type: Empty::descriptor().full_name().to_owned(),
@@ -470,7 +743,7 @@ async fn telemetry_service_no_conditional_trigger_race_condition_during_metrics_
             ..Default::default()
         }],
 
-        finish_trigger_name: "finish_trigger".to_owned(),
+        deactivate_trigger_name: "finish_trigger".to_owned(),
         metrics_report_configs: vec![MetricsReportConfig {
             name: "some_metrics_report_config".to_owned(),
             report_incomplete: true,
@@ -549,10 +822,7 @@ fn get_int_field_value(message: &dyn MessageDyn, name: &str) -> i32 {
     let field_descriptor = message.descriptor_dyn().field_by_name(name).unwrap();
     field_descriptor
         .get_singular(message)
-        .map(|value| match value {
-            ReflectValueRef::I32(value) => value,
-            value => panic!("Unexpected value: {value:?}"),
-        })
+        .map(|value| match_unwrap!(value, ReflectValueRef::I32(value) => value))
         .unwrap()
 }
 
@@ -561,10 +831,7 @@ fn get_int_vector_field_value(message: &dyn MessageDyn, name: &str) -> Vec<i32> 
     field_descriptor
         .get_repeated(message)
         .into_iter()
-        .map(|value| match value {
-            ReflectValueRef::I32(value) => value,
-            value => panic!("Unexpected value: {value:?}"),
-        })
+        .map(|value| match_unwrap!(value, ReflectValueRef::I32(value) => value))
         .collect()
 }
 
@@ -592,12 +859,11 @@ async fn run_vector_aggregation_test(publisher: DataTunnelPublisher, service_nam
         .unwrap();
 
     info!("Adding metrics config");
-    let config =
-        metrics_config_reader_utils::read(Path::new("tests/aggregation_config.textproto")).unwrap();
-    let mut config = MetricsConfig::parse_from_bytes(&config).unwrap();
-    assert!(config.publishers[0].has_service_publisher());
-    assert_eq!(config.publishers[0].service_publisher().service_name, "<placeholder>");
-    config.publishers[0].mut_service_publisher().service_name = service_name;
+    let config = include_bytes!(concat!(env!("OUT_DIR"), "/aggregation_config.binpb"));
+    let mut config = MetricsConfig::parse_from_bytes(config).unwrap();
+    assert!(config.sources[0].has_data_source());
+    assert_eq!(config.sources[0].data_source().source_identifier, "<placeholder>");
+    config.sources[0].mut_data_source().source_identifier = service_name;
     let serialized_config = config.write_to_bytes().unwrap();
 
     let config_uuid = service.add_metrics_config(&serialized_config).await.unwrap();
@@ -711,10 +977,9 @@ async fn telemetry_service_someip() {
         .await
         .unwrap();
 
-    let serialized_config =
-        metrics_config_reader_utils::read(Path::new("tests/someip.textproto")).unwrap();
-    let config = MetricsConfig::parse_from_bytes(&serialized_config).unwrap();
-    service.add_metrics_config(&serialized_config).await.unwrap();
+    let serialized_config = include_bytes!(concat!(env!("OUT_DIR"), "/someip_config.binpb"));
+    let config = MetricsConfig::parse_from_bytes(serialized_config).unwrap();
+    service.add_metrics_config(serialized_config).await.unwrap();
     service.activate_metrics_config(&config.uuid).await.unwrap();
 
     let mut server =
@@ -735,15 +1000,92 @@ async fn telemetry_service_someip() {
     assert_eq!(metrics_report.report_data.unpack::<Int32Value>().unwrap().unwrap().value, 42);
 }
 
+// The mock! macro does not support specifying `#[expect(non_snake_case)]` on a per-method basis.
+// Hence, we wrap the `mock!` macro into a submodule and disable the lint for the entire submodule.
+#[expect(non_snake_case)]
+mod mock {
+    use super::*;
+
+    use mockall::mock;
+
+    mock! {
+        pub(super) TireStatusRpcServer {}
+
+        #[async_trait::async_trait]
+        impl com_sdv_telemetry_sample_tire_status_rpc::Interface for TireStatusRpcServer {
+            async fn CreateSubscription(
+                &self,
+                caller_id: ServiceFqin,
+                request: &GetTireStatusRequest,
+            ) -> SdvResult<Pin<Box<dyn Stream<Item = SdvResult<GetTireStatusResponse>> + Send>>>;
+
+            async fn GetLatestMessage(
+                &self,
+                caller_id: ServiceFqin,
+                request: &GetTireStatusRequest,
+            ) -> SdvResult<GetTireStatusResponse>;
+        }
+    }
+}
+
+use mock::MockTireStatusRpcServer;
+
 #[sdv_telemetry_test_utils::timeout(30_000)]
 #[tokio::test]
 async fn telemetry_service_middleware() {
     setup_once();
 
+    fn make_rpc_arg_matcher(
+        tire_location: TireLocation,
+    ) -> impl Fn(&ServiceFqin, &GetTireStatusRequest) -> bool {
+        move |_caller_id: &ServiceFqin, request: &GetTireStatusRequest| {
+            verify_that!(
+                request,
+                pat!(GetTireStatusRequest {
+                    tire: result_of!(
+                        |tire: &EnumOrUnknown<TireLocation>| tire.enum_value(),
+                        ok(eq(tire_location))
+                    ),
+                    ..
+                })
+            )
+            .is_ok()
+        }
+    }
+
+    let mut rpc_server = MockTireStatusRpcServer::new();
+    for (pressure, tire_location) in [(4, TireLocation::FRONT_LEFT), (5, TireLocation::FRONT_RIGHT)]
+    {
+        rpc_server
+            .expect_GetLatestMessage()
+            .once()
+            .withf(make_rpc_arg_matcher(tire_location))
+            .returning(move |_, _| Ok(GetTireStatusResponse { pressure, ..Default::default() }));
+    }
+    for (pressure, tire_location) in [(6, TireLocation::REAR_LEFT), (7, TireLocation::REAR_RIGHT)] {
+        rpc_server
+            .expect_CreateSubscription()
+            .once()
+            .withf(make_rpc_arg_matcher(tire_location))
+            .returning(move |_, _| {
+                Ok(stream::once(future::ready(Ok(GetTireStatusResponse {
+                    pressure,
+                    ..Default::default()
+                })))
+                .chain(stream::pending())
+                .boxed())
+            });
+    }
+    let rpc_server = Arc::new(rpc_server);
+
     let ctx = make_context().await;
 
-    let mut publisher_service =
-        TireSensorsReader::new(Arc::new(SdvComms { context: ctx })).await.unwrap();
+    let mut publisher_service = TireSensorsReader::new(
+        Arc::new(SdvComms { context: ctx }),
+        (rpc_server as Arc<dyn com_sdv_telemetry_sample_tire_status_rpc::Interface>,),
+    )
+    .await
+    .unwrap();
 
     let tire_pressure_publishers = publisher::Variant::<TirePressure>::ALL_VARIANTS
         .iter()
@@ -766,11 +1108,9 @@ async fn telemetry_service_middleware() {
         .unwrap();
 
     info!("Adding metrics config");
-    let config =
-        metrics_config_reader_utils::read(Path::new("tests/middleware_config.textproto")).unwrap();
-    let config = MetricsConfig::parse_from_bytes(&config).unwrap();
-    let serialized_config = config.write_to_bytes().unwrap();
-    let config_uuid = service.add_metrics_config(&serialized_config).await.unwrap();
+    let serialized_config = include_bytes!(concat!(env!("OUT_DIR"), "/middleware_config.binpb"));
+    let config = MetricsConfig::parse_from_bytes(serialized_config).unwrap();
+    let config_uuid = service.add_metrics_config(serialized_config).await.unwrap();
 
     info!("Activating metrics config");
     service.activate_metrics_config(&config_uuid).await.unwrap();
@@ -808,79 +1148,15 @@ async fn telemetry_service_middleware() {
 
     let report_data = metrics_report.report_data.unpack_dyn(&report_descriptor).unwrap().unwrap();
     let result = [
-        get_int_field_value(&*report_data, "front_left"),
-        get_int_field_value(&*report_data, "front_right"),
-        get_int_field_value(&*report_data, "rear_left"),
-        get_int_field_value(&*report_data, "rear_right"),
+        get_int_field_value(&*report_data, "dt_front_left"),
+        get_int_field_value(&*report_data, "dt_front_right"),
+        get_int_field_value(&*report_data, "dt_rear_left"),
+        get_int_field_value(&*report_data, "dt_rear_right"),
+        get_int_field_value(&*report_data, "rpc_front_left"),
+        get_int_field_value(&*report_data, "rpc_front_right"),
+        get_int_field_value(&*report_data, "rpc_rear_left"),
+        get_int_field_value(&*report_data, "rpc_rear_right"),
     ];
 
-    assert_eq!(result, [0, 1, 2, 3]);
-}
-
-fn read_files_recursively(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let mut result = vec![];
-    if dir.is_dir() {
-        for entry in fs::read_dir(dir)? {
-            let entry = entry?;
-            let path = entry.path();
-            if path.is_dir() {
-                result.append(&mut read_files_recursively(&path)?);
-            } else {
-                result.push(entry.path());
-            }
-        }
-    }
-    Ok(result)
-}
-
-#[test]
-fn check_textprotos_are_valid() -> anyhow::Result<()> {
-    setup_once();
-
-    let paths = read_files_recursively(Path::new("."))?
-        .into_iter()
-        .filter(|path| path.extension() == Some(OsStr::new("textproto")))
-        .collect::<Vec<_>>();
-
-    let mut expected_paths = paths
-        .iter()
-        .map(|path| path.to_str().ok_or(anyhow!("Invalid path")))
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    expected_paths.sort();
-
-    // This assert is here to verify that the test is actually doing something.
-    // Add new `.textproto` files to the assert below if it fails.
-    assert_eq!(
-        expected_paths,
-        vec![
-            "./samples/sample_protos/average_speed.textproto",
-            "./samples/sample_protos/average_speed_vector.textproto",
-            "./samples/sample_protos/config_without_service_publishers.textproto",
-            "./samples/sample_protos/configurable_publisher.textproto",
-            "./samples/sample_protos/configurable_publisher_getter.textproto",
-            "./samples/sample_protos/crash_reports.textproto",
-            "./samples/sample_protos/data_tunnel_publisher.textproto",
-            "./samples/sample_protos/data_tunnel_publisher_aggregation.textproto",
-            "./samples/sample_protos/error_publisher.textproto",
-            "./samples/sample_protos/frequent_reports.textproto",
-            "./samples/sample_protos/journey_summary.textproto",
-            "./samples/sample_protos/processing_frequent_data.textproto",
-            "./samples/sample_protos/sdv_configurable_publisher.textproto",
-            "./samples/sample_protos/sudden_tire_pressure_drop.textproto",
-            "./tests/aggregation_config.textproto",
-            "./tests/config.textproto",
-            "./tests/cross_partition_test_config.textproto",
-            "./tests/middleware_config.textproto",
-            "./tests/same_trigger_config.textproto",
-            "./tests/someip.textproto",
-        ]
-    );
-
-    for path in paths {
-        eprintln!("Attempting to parse: {}", path.display());
-        let textproto = fs::read_to_string(path)?;
-        let _proto = parse_from_str::<MetricsConfig>(&textproto)?;
-    }
-
-    Ok(())
+    assert_eq!(result, [0, 1, 2, 3, 4, 5, 6, 7]);
 }

@@ -1,23 +1,41 @@
-// Copyright 2023 Google LLC
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 
 use async_trait::async_trait;
+use futures::FutureExt;
+use futures::future;
+use futures::future::BoxFuture;
 use parking_lot::Mutex;
+use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::dynamic_message::DynamicMessage;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
 use sdv_telemetry_service_publisher_accessor::ServicePublisherAccessorError;
-use sdv_telemetry_utils::operation_result::OperationResult;
 use std::{collections::HashSet, sync::Arc};
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::Publisher;
 use crate::metrics_config_orchestrator::publisher::CallbackFn;
+use crate::metrics_config_uuid::MetricsConfigUuid;
 
 pub(crate) struct MockPublisher {
     pub expected_trigger_names: HashSet<String>,
     pub latest_message: Option<Arc<dyn DynamicMessage>>,
 
     name: String,
-    metrics_config_uuid: String,
+    metrics_config_uuid: MetricsConfigUuid,
     activate_callback: Option<Box<dyn Fn(&str) + Send + Sync>>,
     deactivate_callback: Option<Box<dyn Fn(&str) + Send + Sync>>,
     latest_message_error: Mutex<Option<ServicePublisherAccessorError>>,
@@ -31,7 +49,7 @@ impl Publisher for MockPublisher {
         &self.name
     }
 
-    fn get_metrics_config_uuid(&self) -> &str {
+    fn get_metrics_config_uuid(&self) -> &MetricsConfigUuid {
         &self.metrics_config_uuid
     }
 
@@ -41,13 +59,17 @@ impl Publisher for MockPublisher {
 
     fn get_latest_message(
         self: Arc<Self>,
-    ) -> OperationResult<'static, Option<Arc<dyn DynamicMessage>>, ServicePublisherAccessorError>
+    ) -> BoxFuture<'static, Result<Option<Arc<dyn DynamicMessage>>, ServicePublisherAccessorError>>
     {
         if let Some(err) = self.latest_message_error.lock().take() {
-            return Err(err).into();
+            return future::ready(Err(err)).boxed();
         }
 
-        Ok(self.latest_message.clone()).into()
+        future::ready(Ok(self.latest_message.clone())).boxed()
+    }
+
+    fn as_aggregation_publisher(&self) -> Option<&super::aggregation::AggregationPublisher> {
+        None
     }
 
     async fn activate(self: Arc<Self>) {
@@ -76,8 +98,19 @@ impl Publisher for MockPublisher {
     }
 }
 
+impl DumpStateReporter for MockPublisher {
+    fn dump(
+        &self,
+        writer: &mut dyn std::io::Write,
+        _args: &[&std::ffi::CStr],
+    ) -> Result<(), std::io::Error> {
+        writeln!(writer, "MockPublisher")?;
+        Ok(())
+    }
+}
+
 impl MockPublisher {
-    pub(crate) fn new(name: String, metrics_config_uuid: String) -> Self {
+    pub(crate) fn new(name: String, metrics_config_uuid: MetricsConfigUuid) -> Self {
         Self {
             expected_trigger_names: HashSet::new(),
             latest_message: None,

@@ -1,11 +1,24 @@
-// Copyright 2024 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
-use lazy_static::lazy_static;
-use protobuf::reflect::FileDescriptor;
+use parking_lot::Mutex;
 use sdv_telemetry_expr::{node::Node, node_value::NodeValue, node_value_type::NodeValueType};
 use sdv_telemetry_proto_rust::metrics_configuration::ProtoMessageBuilder;
 use sdv_telemetry_test_proto::test_message;
+use sdv_telemetry_utils::descriptor_utils::FileDescriptorsAndWkts;
 use std::sync::Arc;
+use std::sync::LazyLock;
 
 use super::{
     MessageBuilder, MessageBuilderFactory, MessageBuilderFactoryCreateContext,
@@ -13,27 +26,28 @@ use super::{
 };
 use crate::metrics_config_orchestrator::message_builder::mock::MockMessageBuilder;
 
-lazy_static! {
-    static ref FILE_DESCRIPTORS: Vec<FileDescriptor> =
-        vec![test_message::file_descriptor().clone()];
-    static ref NODES: Vec<Arc<Node>> = {
-        let node = Arc::new(Node::ConstantLeaf { value: NodeValue::None });
-        vec![node; 3]
-    };
-    static ref NODE_TYPES: Vec<Option<NodeValueType>> = {
-        let node_type = Some(NodeValueType::Int);
-        vec![node_type; 3]
-    };
-}
+static FILE_DESCRIPTORS: LazyLock<FileDescriptorsAndWkts> = LazyLock::new(|| {
+    FileDescriptorsAndWkts::try_from(vec![test_message::file_descriptor().proto().to_owned()])
+        .unwrap()
+});
+static NODES: LazyLock<Vec<Arc<Node>>> = LazyLock::new(|| {
+    let node = Arc::new(Node::ConstantLeaf { value: NodeValue::None });
+    vec![node; 3]
+});
+static NODE_TYPES: LazyLock<Vec<Option<NodeValueType>>> = LazyLock::new(|| {
+    let node_type = Some(NodeValueType::Int);
+    vec![node_type; 3]
+});
 
 pub(crate) struct MockMessageBuilderFactory {
     fail_validate: bool,
     fail_create: bool,
+    next_builder: Mutex<Option<Arc<MockMessageBuilder>>>,
 }
 
 impl MockMessageBuilderFactory {
     pub(crate) fn new() -> Self {
-        Self { fail_validate: false, fail_create: false }
+        Self { fail_validate: false, fail_create: false, next_builder: Mutex::new(None) }
     }
 
     /// Intercepts the mock factory's validate() call and make it return an error.
@@ -44,6 +58,11 @@ impl MockMessageBuilderFactory {
     /// Intercepts the mock factory's create() call and make it return an error.
     pub(crate) fn fail_create(&mut self) {
         self.fail_create = true;
+    }
+
+    /// Sets the next builder to be returned by `create`.
+    pub(crate) fn set_next_builder(&self, builder: Arc<MockMessageBuilder>) {
+        self.next_builder.lock().replace(builder);
     }
 }
 
@@ -66,18 +85,21 @@ impl MessageBuilderFactory for MockMessageBuilderFactory {
         _owner_name: String,
         _proto_message_builder: &ProtoMessageBuilder,
         _context: &MessageBuilderFactoryCreateContext,
-    ) -> Result<Box<dyn MessageBuilder>, MessageBuilderFactoryError> {
+    ) -> Result<Arc<dyn MessageBuilder>, MessageBuilderFactoryError> {
         if self.fail_create {
             return Err(MessageBuilderFactoryError::MessageNotFound {
                 message_type: "Simulated failure".to_string(),
             });
         }
-        Ok(Box::new(MockMessageBuilder::new()))
+        if let Some(builder) = self.next_builder.lock().take() {
+            return Ok(builder);
+        }
+        Ok(Arc::new(MockMessageBuilder::new()))
     }
 }
 
 /// Return the file descriptor for `src/test_utils/test_message.proto` for tests.
-pub(crate) fn get_test_file_descriptors<'a>() -> &'a [FileDescriptor] {
+pub(crate) fn get_test_file_descriptors() -> &'static FileDescriptorsAndWkts {
     &FILE_DESCRIPTORS
 }
 

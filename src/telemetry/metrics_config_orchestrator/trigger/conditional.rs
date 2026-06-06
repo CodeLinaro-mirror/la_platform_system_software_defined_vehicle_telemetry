@@ -1,32 +1,47 @@
-// Copyright 2024 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 use async_trait::async_trait;
+use futures::future::BoxFuture;
 use log::error;
+use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::{
     node::Node, node_error::NodeEvaluationError, node_evaluation_context::NodeEvaluationContext,
     node_value::NodeValue,
 };
 use sdv_telemetry_utils::countdown_latch::{Level, MultiLevelCountdownLatch};
-use sdv_telemetry_utils::operation_result::OperationResult;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
+use tokio::sync::Mutex as AsyncMutex;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
-use super::base::{BaseTrigger, TriggerState};
+use super::base::BaseTrigger;
 use super::{Trigger, TriggerCallbackFn, TriggerSubscriber};
 use crate::metrics_config_orchestrator::async_event_processor::{
     AsyncEventHandler, AsyncEventProcessor,
 };
 use crate::metrics_config_orchestrator::subscription_manager::{Activatable, ActivationId};
 use crate::metrics_config_orchestrator::trigger::condition_checker::{
-    ConditionChecker, ConstantConditionChecker, EdgeConditionChecker,
+    ConditionChecker, ConstantConditionChecker, EdgeConditionChecker, EvaluatedFirstValuePolicy,
     PreviousValueRelationalConditionChecker,
 };
 use crate::metrics_config_orchestrator::{
     error_status_codes::ErrorStatusCodes,
     node_evaluation_context_factory::NodeEvaluationContextFactory,
 };
+use crate::metrics_config_uuid::MetricsConfigUuid;
 use crate::status_reporter::StatusReporter;
 
 use google_sdv_telemetry::aidl::google::sdv::telemetry::status::{
@@ -41,25 +56,55 @@ pub(crate) struct EdgeOptions {
     pub(crate) require_exact: bool,
 }
 
+// Represents how the very first value should be handled for condition checkers which compare two
+// subsequent values.
+pub(crate) enum FirstValuePolicy {
+    Skip,
+    FireTrigger,
+    CompareTo { node: Arc<Node> },
+}
+
+#[derive(strum_macros::Display)]
+#[strum(serialize_all = "title_case")]
 #[cfg_attr(test, derive(Debug, Eq, PartialEq))]
 pub(crate) enum ConditionType {
     /// Compares values using the LT relational operator.
-    RisingEdge(EdgeOptions),
+    RisingEdge {
+        rising_options: EdgeOptions,
+        first_value_policy: FirstValuePolicy,
+    },
     /// Compares values using the GT relational operator.
-    FallingEdge(EdgeOptions),
+    FallingEdge {
+        falling_options: EdgeOptions,
+        first_value_policy: FirstValuePolicy,
+    },
     /// Compares values using the LT and GT relational operators.
     BothEdges {
         rising_options: EdgeOptions,
         falling_options: EdgeOptions,
+        first_value_policy: FirstValuePolicy,
     },
     /// Compares values using the NOT_EQ relational operator.
-    AllChanges,
+    AllChanges {
+        first_value_policy: FirstValuePolicy,
+    },
     IsTrue,
     IsFalse,
 }
 
+#[derive(strum_macros::Display)]
+#[strum(serialize_all = "title_case")]
+pub(super) enum ConditionalTriggerState {
+    Inactive,
+    Active {
+        // Processor of incoming events.
+        _event_processor: AsyncEventProcessor,
+    },
+}
+
 pub(crate) struct ConditionalTrigger {
     base: BaseTrigger,
+    state: AsyncMutex<ConditionalTriggerState>,
     condition_type: ConditionType,
     node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
     selector_expression: Arc<Node>,
@@ -74,7 +119,7 @@ impl Trigger for ConditionalTrigger {
         self.base.get_name()
     }
 
-    fn get_metrics_config_uuid(&self) -> &str {
+    fn get_metrics_config_uuid(&self) -> &MetricsConfigUuid {
         self.base.get_metrics_config_uuid()
     }
 
@@ -89,15 +134,44 @@ impl Trigger for ConditionalTrigger {
     async fn unsubscribe(&self, subscriber: &TriggerSubscriber) {
         self.base.subscription_manager.unsubscribe(subscriber).await;
     }
+
+    async fn fire_manually(&self, context: Arc<NodeEvaluationContext>) {
+        let maybe_activation_id = self.base.subscription_manager.get_current_activation_id().await;
+        if let Some(activation_id) = maybe_activation_id {
+            self.base.fire_trigger(activation_id, context).await;
+        }
+    }
+}
+
+impl DumpStateReporter for ConditionalTrigger {
+    fn dump(
+        &self,
+        writer: &mut dyn std::io::Write,
+        _args: &[&std::ffi::CStr],
+    ) -> Result<(), std::io::Error> {
+        write!(
+            writer,
+            "[{}] '{}', conditional trigger of type {}, based on [{}] triggers",
+            self.state.blocking_lock(),
+            self.get_name(),
+            self.condition_type,
+            self.triggers
+                .iter()
+                .map(|t| format!("'{}'", t.get_name()))
+                .collect::<Vec<_>>()
+                .join(", "),
+        )?;
+        Ok(())
+    }
 }
 
 #[async_trait]
 impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for ConditionalTrigger {
     async fn activate(self: Arc<Self>, activation_id: ActivationId) {
         // Lock state mutex and hold it until the state transition is complete.
-        let mut state_lock = self.base.state.lock().await;
+        let mut state_lock = self.state.lock().await;
         assert!(
-            matches!(*state_lock, TriggerState::Inactive),
+            matches!(*state_lock, ConditionalTriggerState::Inactive),
             "Unable to activate trigger {}: it's in {} state",
             self.get_name(),
             state_lock
@@ -119,7 +193,7 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for ConditionalT
                         // triggers do not wait until aggregation publishers with the same parent
                         // trigger perform their aggregations.
                         // As we don't want to potentially block the execution by waiting for
-                        // countdown_latch.wait(compute_order - 1), conditional trigger computation
+                        // countdown_latch.wait(compute_order), conditional trigger computation
                         // should be refactored to be performed in a separate task, but still
                         // considering that AsyncEventProcessor is specifically used to avoid random
                         // order of tokio tasks execution
@@ -134,10 +208,12 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for ConditionalT
         }
 
         let condition_checker = match &self.condition_type {
-            ConditionType::RisingEdge(rising_options) => {
+            ConditionType::RisingEdge { rising_options, first_value_policy } => {
                 let weak_conditional_trigger = Arc::downgrade(&self);
+                let evaluated_policy = self.evaluate_first_value_policy(first_value_policy).await;
                 Box::new(EdgeConditionChecker::new_rising_edge(
                     rising_options.clone(),
+                    evaluated_policy,
                     move |context| {
                         let Some(conditional_trigger) = weak_conditional_trigger.upgrade() else {
                             return;
@@ -149,10 +225,12 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for ConditionalT
                     Arc::clone(&self.node_evaluation_context_factory),
                 )) as Box<dyn ConditionChecker>
             }
-            ConditionType::FallingEdge(falling_options) => {
+            ConditionType::FallingEdge { falling_options, first_value_policy } => {
                 let weak_conditional_trigger = Arc::downgrade(&self);
+                let evaluated_policy = self.evaluate_first_value_policy(first_value_policy).await;
                 Box::new(EdgeConditionChecker::new_falling_edge(
                     falling_options.clone(),
+                    evaluated_policy,
                     move |context| {
                         let Some(conditional_trigger) = weak_conditional_trigger.upgrade() else {
                             return;
@@ -164,11 +242,13 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for ConditionalT
                     Arc::clone(&self.node_evaluation_context_factory),
                 )) as Box<dyn ConditionChecker>
             }
-            ConditionType::BothEdges { rising_options, falling_options } => {
+            ConditionType::BothEdges { rising_options, falling_options, first_value_policy } => {
                 let weak_conditional_trigger = Arc::downgrade(&self);
+                let evaluated_policy = self.evaluate_first_value_policy(first_value_policy).await;
                 Box::new(EdgeConditionChecker::new_both_edges(
                     rising_options.clone(),
                     falling_options.clone(),
+                    evaluated_policy,
                     move |context| {
                         let Some(conditional_trigger) = weak_conditional_trigger.upgrade() else {
                             return;
@@ -180,8 +260,9 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for ConditionalT
                     Arc::clone(&self.node_evaluation_context_factory),
                 )) as Box<dyn ConditionChecker>
             }
-            ConditionType::AllChanges => {
-                Box::new(PreviousValueRelationalConditionChecker::new_all_changes())
+            ConditionType::AllChanges { first_value_policy } => {
+                let policy = self.evaluate_first_value_policy(first_value_policy).await;
+                Box::new(PreviousValueRelationalConditionChecker::new_all_changes(policy))
                     as Box<dyn ConditionChecker>
             }
             ConditionType::IsTrue => Box::new(ConstantConditionChecker::new_is_true_or_non_zero())
@@ -199,7 +280,7 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for ConditionalT
         #[async_trait]
         impl
             AsyncEventHandler<(
-                OperationResult<'static, NodeValue, NodeEvaluationError>,
+                BoxFuture<'static, Result<NodeValue, NodeEvaluationError>>,
                 Arc<NodeEvaluationContext>,
                 Level,
                 MultiLevelCountdownLatch,
@@ -208,7 +289,7 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for ConditionalT
             async fn handle(
                 &mut self,
                 (evaluation_result, context, compute_order, countdown_latch): (
-                    OperationResult<'static, NodeValue, NodeEvaluationError>,
+                    BoxFuture<'static, Result<NodeValue, NodeEvaluationError>>,
                     Arc<NodeEvaluationContext>,
                     Level,
                     MultiLevelCountdownLatch,
@@ -238,14 +319,14 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for ConditionalT
         );
 
         // Set the new state and release the mutex.
-        *state_lock = TriggerState::Active { _event_processor: event_processor };
+        *state_lock = ConditionalTriggerState::Active { _event_processor: event_processor };
     }
 
     async fn deactivate(&self) {
         // Lock state mutex and hold it until the state transition is complete.
-        let mut state_lock = self.base.state.lock().await;
+        let mut state_lock = self.state.lock().await;
         assert!(
-            matches!(*state_lock, TriggerState::Active { .. }),
+            matches!(*state_lock, ConditionalTriggerState::Active { .. }),
             "Unable to deactivate trigger {}: it's in {} state",
             self.get_name(),
             state_lock
@@ -256,7 +337,7 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for ConditionalT
         }
 
         // Set the new state and release the mutex.
-        *state_lock = TriggerState::Inactive;
+        *state_lock = ConditionalTriggerState::Inactive;
     }
 }
 
@@ -264,7 +345,7 @@ impl ConditionalTrigger {
     pub(crate) fn new(
         name: String,
         condition_type: ConditionType,
-        metrics_config_uuid: String,
+        metrics_config_uuid: MetricsConfigUuid,
         selector_expression: Arc<Node>,
         triggers: Vec<Arc<dyn Trigger>>,
 
@@ -278,6 +359,7 @@ impl ConditionalTrigger {
                 metrics_config_uuid,
                 Weak::clone(me) as Weak<dyn Activatable<_, _>>,
             ),
+            state: ConditionalTriggerState::Inactive.into(),
             condition_type,
             node_evaluation_context_factory,
             selector_expression,
@@ -292,11 +374,11 @@ impl ConditionalTrigger {
     async fn on_new_message(
         &self,
         activation_id: ActivationId,
-        evaluation_result: OperationResult<'static, NodeValue, NodeEvaluationError>,
+        evaluation_result: BoxFuture<'static, Result<NodeValue, NodeEvaluationError>>,
         context: Arc<NodeEvaluationContext>,
         condition_checker: &mut dyn ConditionChecker,
     ) {
-        let node_value = match evaluation_result.into_future().await {
+        let node_value = match evaluation_result.await {
             Ok(node_value) => node_value,
             Err(err) => {
                 let trigger_name = self.get_name().to_owned();
@@ -304,7 +386,7 @@ impl ConditionalTrigger {
                 self.status_reporter.report(err.get_status_code(),
                     format!("Metrics config {metrics_config_uuid} conditional trigger '{trigger_name}' failed to evaluate condition: {err}"),
                     StatusDetails::ConditionalTriggerErrorDetails(ConditionalTriggerErrorDetails {
-                        metricsConfigUUID: metrics_config_uuid,
+                        metricsConfigUUID: metrics_config_uuid.to_string(),
                         triggerName: trigger_name,
                     }));
                 return;
@@ -323,6 +405,40 @@ impl ConditionalTrigger {
             self.base.fire_trigger(activation_id, context).await;
         }
     }
+
+    async fn evaluate_first_value_policy(
+        &self,
+        policy: &FirstValuePolicy,
+    ) -> EvaluatedFirstValuePolicy {
+        match policy {
+            FirstValuePolicy::Skip => EvaluatedFirstValuePolicy::Skip,
+            FirstValuePolicy::FireTrigger => EvaluatedFirstValuePolicy::FireTrigger,
+            FirstValuePolicy::CompareTo { node } => {
+                match node.evaluate(self.node_evaluation_context_factory.create().into()).await {
+                    Ok(NodeValue::None) => EvaluatedFirstValuePolicy::Skip,
+                    Ok(value) => EvaluatedFirstValuePolicy::CompareTo { value },
+                    Err(err) => {
+                        let trigger_name = self.get_name().to_owned();
+                        let metrics_config_uuid = self.get_metrics_config_uuid().to_owned();
+                        self.status_reporter.report(
+                            err.get_status_code(),
+                            format!(
+                                "Metrics config {metrics_config_uuid} conditional trigger '{trigger_name}' \
+                                failed to evaluate initial expression: {err}"
+                            ),
+                            StatusDetails::ConditionalTriggerErrorDetails(
+                                ConditionalTriggerErrorDetails {
+                                    metricsConfigUUID: metrics_config_uuid.to_string(),
+                                    triggerName: trigger_name,
+                                },
+                            ),
+                        );
+                        EvaluatedFirstValuePolicy::Skip
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -335,50 +451,76 @@ mod tests {
         TelemetryServiceStatus::TelemetryServiceStatus,
         TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes,
     };
-    use googletest::matchers::{eq, none, result_of_ref, some};
+    use googletest::matchers::{contains_substring, eq, none, pat, result_of_ref, some};
     use googletest::{assert_that, expect_that};
-    use lazy_static::lazy_static;
+    use protobuf::MessageDyn;
     use protobuf::reflect::ReflectEqMode;
     use protobuf::well_known_types::wrappers::{BoolValue, Int32Value};
-    use protobuf::MessageDyn;
     use sdv_telemetry_expr::{
         dynamic_message::DynamicMessage, mock::MockMessageProvider, node::Node,
         node_error::MessageProviderError,
     };
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
+    use sdv_telemetry_proto_rust::expression::{
+        combination_node::Operator as OperatorProto, combination_node::RelationalOperator,
+    };
     use sdv_telemetry_service_publisher_accessor::ServicePublisherAccessorError;
     use sdv_telemetry_test_utils::oneshot_callback;
     use sdv_telemetry_test_utils::{msg_dyn_eq, parameterized_test};
     use sdv_telemetry_utils::conversions::u32_into_usize;
     use std::collections::HashMap;
     use std::future;
+    use std::sync::LazyLock;
+    use tokio::time::{Duration, timeout};
 
+    use crate::StatusReporterImpl;
     use crate::metrics_config_orchestrator::node_evaluation_context_factory::NodeEvaluationContextFactoryImpl;
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
     use crate::metrics_config_orchestrator::trigger::mock::{
         MockCallbackListener, MockSubscriptionManager, MockTrigger,
     };
-    use crate::StatusReporterImpl;
 
-    const CONFIG_UUID: &str = "01bf0754-df95-46bb-bb35-522b6af66600";
     const TRIGGER_NAME: &str = "trigger";
     const PARENT_TRIGGER_NAME: &str = "parent_trigger";
     const PUBLISHER_NAME: &str = "publisher";
     const ACTIVATION_ID: ActivationId = ActivationId::new(3);
     const ERROR_MESSAGE: &str = "Error 42";
 
-    lazy_static! {
-        static ref FALSE_MSG: Arc<dyn MessageDyn> =
-            Arc::new(BoolValue { value: false, ..Default::default() });
-        static ref TRUE_MSG: Arc<dyn MessageDyn> =
-            Arc::new(BoolValue { value: true, ..Default::default() });
-        static ref INT_0_MSG: Arc<dyn MessageDyn> =
-            Arc::new(Int32Value { value: 0, ..Default::default() });
-        static ref INT_1_MSG: Arc<dyn MessageDyn> =
-            Arc::new(Int32Value { value: 1, ..Default::default() });
-        static ref INT_2_MSG: Arc<dyn MessageDyn> =
-            Arc::new(Int32Value { value: 2, ..Default::default() });
+    static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
+        LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
+    static FALSE_MSG: LazyLock<Arc<dyn MessageDyn>> =
+        LazyLock::new(|| Arc::new(BoolValue { value: false, ..Default::default() }));
+    static TRUE_MSG: LazyLock<Arc<dyn MessageDyn>> =
+        LazyLock::new(|| Arc::new(BoolValue { value: true, ..Default::default() }));
+    static INT_0_MSG: LazyLock<Arc<dyn MessageDyn>> =
+        LazyLock::new(|| Arc::new(Int32Value { value: 0, ..Default::default() }));
+    static INT_1_MSG: LazyLock<Arc<dyn MessageDyn>> =
+        LazyLock::new(|| Arc::new(Int32Value { value: 1, ..Default::default() }));
+    static INT_2_MSG: LazyLock<Arc<dyn MessageDyn>> =
+        LazyLock::new(|| Arc::new(Int32Value { value: 2, ..Default::default() }));
+
+    impl std::fmt::Debug for FirstValuePolicy {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Self::Skip => write!(f, "Skip"),
+                Self::FireTrigger => write!(f, "FireTrigger"),
+                Self::CompareTo { node: _ } => write!(f, "CompareTo"),
+            }
+        }
     }
+
+    impl PartialEq for FirstValuePolicy {
+        fn eq(&self, other: &Self) -> bool {
+            match (self, other) {
+                (Self::Skip, Self::Skip) => true,
+                (Self::FireTrigger, Self::FireTrigger) => true,
+                (Self::CompareTo { node: n1 }, Self::CompareTo { node: n2 }) => Arc::ptr_eq(n1, n2),
+                _ => false,
+            }
+        }
+    }
+
+    impl Eq for FirstValuePolicy {}
 
     fn create_field_node(field_name: String, message_provider: Arc<MockMessageProvider>) -> Node {
         Node::FieldLeaf {
@@ -395,7 +537,7 @@ mod tests {
         let parent_trigger = parent_trigger.unwrap_or_else(|| {
             Arc::new(MockTrigger::new_for_subscriber(
                 PARENT_TRIGGER_NAME.to_owned(),
-                CONFIG_UUID.to_owned(),
+                *CONFIG_UUID,
                 TriggerSubscriber::ConditionalTrigger { name: TRIGGER_NAME.to_owned() },
             ))
         });
@@ -403,7 +545,7 @@ mod tests {
         let trigger = ConditionalTrigger::new(
             TRIGGER_NAME.to_owned(),
             condition_type,
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             Arc::new(create_field_node("value".to_owned(), Arc::clone(&message_provider))),
             vec![Arc::<MockTrigger>::clone(&parent_trigger)],
             Arc::new(NodeEvaluationContextFactoryImpl::new(new_stub_pal())),
@@ -469,19 +611,19 @@ mod tests {
     async fn activate_subscribes_to_parents() {
         let parent_trigger1 = Arc::new(MockTrigger::new_for_subscriber(
             PARENT_TRIGGER_NAME.to_owned(),
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::ConditionalTrigger { name: TRIGGER_NAME.to_owned() },
         ));
         let parent_trigger2 = Arc::new(MockTrigger::new_for_subscriber(
             PARENT_TRIGGER_NAME.to_owned(),
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::ConditionalTrigger { name: TRIGGER_NAME.to_owned() },
         ));
         let message_provider = Arc::new(MockMessageProvider::new());
         let trigger = ConditionalTrigger::new(
             TRIGGER_NAME.to_owned(),
-            ConditionType::AllChanges,
-            CONFIG_UUID.to_owned(),
+            ConditionType::AllChanges { first_value_policy: FirstValuePolicy::Skip },
+            *CONFIG_UUID,
             Arc::new(create_field_node("value".to_owned(), Arc::clone(&message_provider))),
             vec![
                 Arc::<MockTrigger>::clone(&parent_trigger1),
@@ -514,11 +656,13 @@ mod tests {
         })));
 
         // Set the first message and fire the first parent trigger.
-        message_provider.set_next_sync_result(Ok(Some(msg1)));
+        message_provider
+            .set_next_result(future::ready(Ok(Some(msg1 as Arc<dyn DynamicMessage>))).boxed());
         parent_trigger1.fire().await;
 
         // Set a different message and fire the second parent trigger.
-        message_provider.set_next_sync_result(Ok(Some(msg2)));
+        message_provider
+            .set_next_result(future::ready(Ok(Some(msg2 as Arc<dyn DynamicMessage>))).boxed());
         parent_trigger2.fire().await;
 
         // Wait for trigger to fire once.
@@ -530,10 +674,56 @@ mod tests {
 
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
+    async fn fire_manually_inactive_does_nothing() {
+        let (trigger, _, _, subscription_manager) =
+            create_valid_conditional_trigger_with_mock_subscription_manager(
+                ConditionType::IsTrue,
+                None,
+            );
+
+        let context = Arc::new(NodeEvaluationContext::new(None));
+        trigger.fire_manually(context).await;
+
+        assert_eq!(subscription_manager.get_notify_count(), 0);
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn fire_manually_notifies_subscriber() {
+        let (trigger, _message_provider, _parent_trigger, subscription_manager) =
+            create_valid_conditional_trigger_with_mock_subscription_manager(
+                ConditionType::IsTrue,
+                None,
+            );
+        let callback_listener = Arc::new(MockCallbackListener::new());
+
+        subscription_manager
+            .subscribe_for_test(
+                TriggerSubscriber::MetricsConfigStart,
+                callback_listener.create_callback(),
+            )
+            .await;
+
+        // Manually set activation_id to simulate an active state
+        subscription_manager.set_activation_id(ACTIVATION_ID).await;
+
+        let context = Arc::new(NodeEvaluationContext::new(None));
+        trigger.fire_manually(Arc::clone(&context)).await;
+
+        let (activation_id, received_context) = callback_listener.wait_for_callback_fired().await;
+
+        assert_eq!(activation_id, ACTIVATION_ID);
+        assert!(Arc::ptr_eq(&received_context, &context));
+        assert_eq!(callback_listener.get_fired_count(), 1);
+        assert_eq!(subscription_manager.get_notify_count(), 1);
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
     async fn shares_context_across_subscribers() {
         let parent_trigger = Arc::new(MockTrigger::new_for_subscriber(
             PARENT_TRIGGER_NAME.to_owned(),
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::ConditionalTrigger { name: TRIGGER_NAME.to_owned() },
         ));
         let parent_context = Arc::new(NodeEvaluationContext::new(None));
@@ -541,7 +731,7 @@ mod tests {
         let trigger = ConditionalTrigger::new(
             TRIGGER_NAME.to_owned(),
             ConditionType::IsTrue,
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             Arc::new(create_field_node("value".to_owned(), Arc::clone(&message_provider))),
             vec![Arc::<MockTrigger>::clone(&parent_trigger)],
             Arc::new(NodeEvaluationContextFactoryImpl::new(new_stub_pal())),
@@ -562,7 +752,8 @@ mod tests {
             value: 1,
             ..Default::default()
         })));
-        message_provider.set_next_sync_result(Ok(Some(msg)));
+        message_provider
+            .set_next_result(future::ready(Ok(Some(msg as Arc<dyn DynamicMessage>))).boxed());
         parent_trigger.fire_with_context(Arc::clone(&parent_context)).await;
 
         let child_context1 = callback_listener1.wait_for_callback_fired().await;
@@ -580,13 +771,15 @@ mod tests {
         #[tokio::test]
         activate,
 
-        |condition_type, messages: &[Option<&Arc<dyn MessageDyn>>], expected| async move {
+        |condition_type, messages: &[Option<&Arc<dyn MessageDyn>>], expected: &[&Arc<dyn MessageDyn>]| async move {
             let (_trigger, message_provider, parent_trigger, callback_listener) =
                 setup_active_conditional_trigger(condition_type).await;
 
             let mut ctx_to_msg_map = HashMap::new();
-            for msg in messages.iter() {
-                message_provider.set_next_sync_result(Ok(msg.map(|msg| Arc::new(ProtobufDynamicMessage::new(Arc::clone(msg))) as Arc<dyn DynamicMessage>)));
+            for msg in messages {
+                message_provider.set_next_result(future::ready(Ok(
+                    msg.map(|msg| Arc::new(ProtobufDynamicMessage::new(Arc::clone(msg))) as Arc<dyn DynamicMessage>)
+                )).boxed());
 
                 let context = NodeEvaluationContext::new(None);
                 if let Some(msg) = msg {
@@ -595,7 +788,7 @@ mod tests {
                 parent_trigger.fire_with_context(context.into()).await;
             }
 
-            for msg in expected.iter() {
+            for msg in expected {
                 expect_that!(
                     callback_listener.wait_for_callback_fired().await,
                     (
@@ -603,7 +796,7 @@ mod tests {
                         result_of_ref!(
                             |context: &Arc<NodeEvaluationContext>| ctx_to_msg_map
                                 .get(&context.root_id())
-                                .cloned(),
+                                .copied(),
                             some(msg_dyn_eq(msg.as_ref(), &ReflectEqMode::default()))
                         )
                     )
@@ -612,12 +805,34 @@ mod tests {
             expect_that!(u32_into_usize(callback_listener.get_fired_count()), eq(expected.len()));
         },
 
-        all_changes:      (ConditionType::AllChanges, &[Some(&*INT_1_MSG), /* change */ Some(&*INT_2_MSG), /* no change */ Some(&*INT_2_MSG)], &[&*INT_2_MSG],),
-        all_changes_none: (ConditionType::AllChanges, &[Some(&*INT_1_MSG), None, /* change */ Some(&*INT_2_MSG)], &[&*INT_2_MSG],),
+        all_changes:      (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_1_MSG), /* change */ Some(&*INT_2_MSG), /* no change */ Some(&*INT_2_MSG)], &[&*INT_2_MSG],),
+        all_changes_fire_initial: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&*INT_1_MSG), /* change */ Some(&*INT_2_MSG), /* no change */ Some(&*INT_2_MSG)], &[&*INT_1_MSG, &*INT_2_MSG],),
+        all_changes_none_first: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::Skip }, &[None], &[]),
+        all_changes_none_first_fire_initial: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::FireTrigger }, &[None], &[]),
+        all_changes_none_between_change: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_1_MSG), None, /* change */ Some(&*INT_2_MSG)], &[&*INT_2_MSG],),
+        all_changes_none_between_change_fire_initial: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&*INT_1_MSG), None, /* change */ Some(&*INT_2_MSG)], &[&*INT_1_MSG, &*INT_2_MSG],),
+        all_changes_none_between_no_change: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_1_MSG), None, /* no change */ Some(&*INT_1_MSG)], &[],),
+        all_changes_none_between_no_change_fire_initial: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&*INT_1_MSG), None, /* no change */ Some(&*INT_1_MSG)], &[&*INT_1_MSG],),
 
-        both_edges: (ConditionType::BothEdges { rising_options: EdgeOptions::default(), falling_options: EdgeOptions::default() }, &[Some(&*INT_2_MSG), /* falling */ Some(&*INT_1_MSG), /* rising */ Some(&*INT_2_MSG)], &[&*INT_1_MSG, &*INT_2_MSG],),
-        rising_edge: (ConditionType::RisingEdge(EdgeOptions::default()), &[Some(&*INT_2_MSG), /* falling */ Some(&*INT_1_MSG), /* rising */ Some(&*INT_2_MSG)], &[&*INT_2_MSG],),
-        falling_edge: (ConditionType::FallingEdge(EdgeOptions::default()), &[Some(&*INT_1_MSG), /* rising */ Some(&*INT_2_MSG), /* falling */ Some(&*INT_1_MSG)], &[&*INT_1_MSG],),
+        both_edges: (ConditionType::BothEdges { rising_options: EdgeOptions::default(), falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_2_MSG), /* falling */ Some(&*INT_1_MSG), /* rising */ Some(&*INT_2_MSG)], &[&*INT_1_MSG, &*INT_2_MSG],),
+
+        rising_edge: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_2_MSG), /* falling */ Some(&*INT_1_MSG), /* rising */ Some(&*INT_2_MSG)], &[&*INT_2_MSG],),
+        rising_edge_fire_initial: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&*INT_2_MSG), /* falling */ Some(&*INT_1_MSG), /* rising */ Some(&*INT_2_MSG)], &[&*INT_2_MSG, &*INT_2_MSG],),
+        rising_edge_none_first: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[None], &[]),
+        rising_edge_none_first_fire_initial: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[None], &[]),
+        rising_edge_none_between_edge: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_1_MSG), None, /* change */ Some(&*INT_2_MSG)], &[&*INT_2_MSG],),
+        rising_edge_none_between_edge_fire_initial: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&*INT_1_MSG), None, /* change */ Some(&*INT_2_MSG)], &[&*INT_1_MSG, &*INT_2_MSG],),
+        rising_edge_none_between_no_edge: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_2_MSG), None, /* no change */ Some(&*INT_1_MSG)], &[],),
+        rising_edge_none_between_no_edge_fire_initial: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&*INT_2_MSG), None, /* no change */ Some(&*INT_1_MSG)], &[&*INT_2_MSG],),
+
+        falling_edge: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_1_MSG), /* rising */ Some(&*INT_2_MSG), /* falling */ Some(&*INT_1_MSG)], &[&*INT_1_MSG],),
+        falling_edge_fire_initial: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&*INT_1_MSG), /* rising */ Some(&*INT_2_MSG), /* falling */ Some(&*INT_1_MSG)], &[&*INT_1_MSG, &*INT_1_MSG],),
+        falling_edge_none_first: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[None], &[]),
+        falling_edge_none_first_fire_initial: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[None], &[]),
+        falling_edge_none_between_edge: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_2_MSG), None, /* change */ Some(&*INT_1_MSG)], &[&*INT_1_MSG],),
+        falling_edge_none_between_edge_fire_initial: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&*INT_2_MSG), None, /* change */ Some(&*INT_1_MSG)], &[&*INT_2_MSG, &*INT_1_MSG],),
+        falling_edge_none_between_no_edge: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_1_MSG), None, /* no change */ Some(&*INT_2_MSG)], &[],),
+        falling_edge_none_between_no_edge_fire_initial: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&*INT_1_MSG), None, /* no change */ Some(&*INT_2_MSG)], &[&*INT_1_MSG],),
 
         is_true_bool_1:    (ConditionType::IsTrue, &[Some(&*TRUE_MSG)], &[&*TRUE_MSG],),
         is_true_bool_2:    (ConditionType::IsTrue, &[Some(&*FALSE_MSG), Some(&*TRUE_MSG), Some(&*FALSE_MSG), Some(&*TRUE_MSG)], &[&*TRUE_MSG, &*TRUE_MSG],),
@@ -632,6 +847,152 @@ mod tests {
         is_false_none:      (ConditionType::IsFalse, &[None, Some(&*FALSE_MSG), None, Some(&*INT_0_MSG)], &[&*FALSE_MSG, &*INT_0_MSG],),
     );
 
+    parameterized_test!(
+        #[googletest::test]
+        #[sdv_telemetry_test_utils::timeout]
+        #[tokio::test]
+        activate_evaluates_initial_expression,
+
+        |condition_type_factory: fn(&Arc<MockMessageProvider>) -> ConditionType,
+         initial_provider_setup: fn(&Arc<MockMessageProvider>),
+         message: &Arc<dyn MessageDyn>,
+         fired_count: u32| async move {
+            let initial_message_provider = Arc::new(MockMessageProvider::new());
+            initial_provider_setup(&initial_message_provider);
+
+            let condition_type = condition_type_factory(&initial_message_provider);
+
+            let (trigger, message_provider, parent_trigger, subscription_manager) =
+                create_valid_conditional_trigger_with_mock_subscription_manager(
+                    condition_type,
+                    None,
+                );
+
+            let callback_listener = Arc::new(MockCallbackListener::new());
+            subscription_manager
+                .subscribe_for_test(
+                    TriggerSubscriber::MetricsConfigStart,
+                    callback_listener.create_callback(),
+                )
+                .await;
+
+            Arc::clone(&trigger).activate(ACTIVATION_ID).await;
+
+            message_provider.set_next_result(future::ready(Ok(Some(
+                Arc::new(ProtobufDynamicMessage::new(Arc::clone(message))) as Arc<dyn DynamicMessage>
+            ))).boxed());
+            parent_trigger.fire().await;
+
+            let _ = timeout(Duration::from_millis(100), callback_listener.wait_for_callback_fired()).await;
+
+            assert_eq!(callback_listener.get_fired_count(), fired_count);
+        },
+
+        constant_leaf_node: (
+            |_| ConditionType::RisingEdge {
+                rising_options: EdgeOptions::default(),
+                first_value_policy: FirstValuePolicy::CompareTo {
+                    node: Arc::new(Node::ConstantLeaf { value: NodeValue::Int32(0) }),
+                }
+            },
+            |_| {},
+            // 0 -> 1, rising edge
+            &INT_1_MSG,
+            1,
+        ),
+        constant_leaf_node_no_edge: (
+            |_| ConditionType::RisingEdge {
+                rising_options: EdgeOptions::default(),
+                first_value_policy: FirstValuePolicy::CompareTo {
+                    node: Arc::new(Node::ConstantLeaf { value: NodeValue::Int32(2) }),
+                }
+            },
+            |_| {},
+            // 2 -> 1, no rising edge
+            &INT_1_MSG,
+            0,
+        ),
+        field_leaf_node: (
+            |message_provider| ConditionType::FallingEdge {
+                falling_options: EdgeOptions::default(),
+                first_value_policy: FirstValuePolicy::CompareTo {
+                    node: Arc::new(create_field_node("value".to_owned(), Arc::clone(message_provider))),
+                }
+            },
+            |message_provider| {
+                message_provider.set_next_result(future::ready(Ok(Some(
+                    Arc::new(ProtobufDynamicMessage::new(Arc::clone(&*INT_2_MSG))) as Arc<dyn DynamicMessage>
+                ))).boxed());
+            },
+            // 2 -> 1, falling edge
+            &INT_1_MSG,
+            1,
+        ),
+        field_leaf_node_no_edge: (
+            |message_provider| ConditionType::FallingEdge {
+                falling_options: EdgeOptions::default(),
+                first_value_policy: FirstValuePolicy::CompareTo {
+                    node: Arc::new(create_field_node("value".to_owned(), Arc::clone(message_provider))),
+                }
+            },
+            |message_provider| {
+                message_provider.set_next_result(future::ready(Ok(Some(
+                    Arc::new(ProtobufDynamicMessage::new(Arc::clone(&*INT_1_MSG))) as Arc<dyn DynamicMessage>
+                ))).boxed());
+            },
+            // 1 -> 1, no falling edge
+            &INT_1_MSG,
+            0,
+        ),
+        field_leaf_node_no_initial_message: (
+            |message_provider| ConditionType::FallingEdge {
+                falling_options: EdgeOptions::default(),
+                first_value_policy: FirstValuePolicy::CompareTo {
+                    node: Arc::new(create_field_node("value".to_owned(), Arc::clone(message_provider))),
+                }
+            },
+            // no initial message
+            |message_provider| {
+                message_provider.set_next_result(future::ready(Ok(None)).boxed());
+            },
+            // the FirstValuePolicy should fallback to Skip
+            &INT_1_MSG,
+            0,
+        ),
+        combination_node: (
+            |_| ConditionType::AllChanges {
+                // evaluates to true
+                first_value_policy: FirstValuePolicy::CompareTo {
+                    node: Arc::new(Node::Combination {
+                        operator: OperatorProto::RelationalOperator(RelationalOperator::EQ.into()),
+                        left: Some(Arc::new(Node::ConstantLeaf { value: NodeValue::Int32(5) })),
+                        right: Some(Arc::new(Node::ConstantLeaf { value: NodeValue::Int32(5) })),
+                    }),
+                },
+            },
+            |_| {},
+            // true -> false, a change
+            &FALSE_MSG,
+            1,
+        ),
+        combination_node_no_change: (
+            |_| ConditionType::AllChanges {
+                // evaluates to false
+                first_value_policy: FirstValuePolicy::CompareTo {
+                    node: Arc::new(Node::Combination {
+                        operator: OperatorProto::RelationalOperator(RelationalOperator::NOT_EQ.into()),
+                        left: Some(Arc::new(Node::ConstantLeaf { value: NodeValue::Int32(5) })),
+                        right: Some(Arc::new(Node::ConstantLeaf { value: NodeValue::Int32(5) })),
+                    }),
+                },
+            },
+            |_| {},
+            // false -> false, no change
+            &FALSE_MSG,
+            0,
+        ),
+    );
+
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn activate_handles_async_expression_result() {
@@ -639,7 +1000,7 @@ mod tests {
             setup_active_conditional_trigger(ConditionType::IsTrue).await;
 
         let msg = Arc::new(Int32Value { value: 1, ..Default::default() });
-        message_provider.set_next_async_result(
+        message_provider.set_next_result(
             future::ready(Ok(Some(
                 Arc::new(ProtobufDynamicMessage::new(msg)) as Arc<dyn DynamicMessage>
             )))
@@ -655,7 +1016,10 @@ mod tests {
     #[tokio::test]
     #[should_panic]
     async fn activate_active_panics() {
-        let (trigger, _, _, _) = setup_active_conditional_trigger(ConditionType::AllChanges).await;
+        let (trigger, _, _, _) = setup_active_conditional_trigger(ConditionType::AllChanges {
+            first_value_policy: FirstValuePolicy::Skip,
+        })
+        .await;
 
         // Activate the trigger again.
         trigger.activate(ActivationId::new(1)).await;
@@ -666,7 +1030,7 @@ mod tests {
     async fn deactivate_unsubscribes_from_parents() {
         let mut parent_trigger = MockTrigger::new_for_subscriber(
             PARENT_TRIGGER_NAME.to_owned(),
-            CONFIG_UUID.to_owned(),
+            *CONFIG_UUID,
             TriggerSubscriber::ConditionalTrigger { name: TRIGGER_NAME.to_owned() },
         );
         let callback_listener = Arc::new(MockCallbackListener::new());
@@ -674,7 +1038,7 @@ mod tests {
         parent_trigger
             .set_unsubscribe_callback(move |_| callback_listener_clone.on_callback_fired(()));
         let (trigger, _, _, _) = create_valid_conditional_trigger_with_mock_subscription_manager(
-            ConditionType::AllChanges,
+            ConditionType::AllChanges { first_value_policy: FirstValuePolicy::Skip },
             Some(Arc::new(parent_trigger)),
         );
 
@@ -693,7 +1057,7 @@ mod tests {
     #[should_panic]
     async fn deactivate_inactive_panics() {
         let (trigger, _, _, _) = create_valid_conditional_trigger_with_mock_subscription_manager(
-            ConditionType::AllChanges,
+            ConditionType::AllChanges { first_value_policy: FirstValuePolicy::Skip },
             None,
         );
 
@@ -704,8 +1068,10 @@ mod tests {
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn on_new_message_reports_error() {
-        let (trigger, message_provider, parent_trigger) =
-            create_valid_conditional_trigger(ConditionType::AllChanges, None);
+        let (trigger, message_provider, parent_trigger) = create_valid_conditional_trigger(
+            ConditionType::AllChanges { first_value_policy: FirstValuePolicy::Skip },
+            None,
+        );
 
         let (tx, rx) = oneshot_callback();
         let mut trigger = Arc::into_inner(trigger).unwrap();
@@ -714,25 +1080,84 @@ mod tests {
 
         Arc::clone(&trigger).activate(ACTIVATION_ID).await;
 
-        message_provider.set_next_sync_result(Err(MessageProviderError::MessageRetrievalError {
-            e: ServicePublisherAccessorError::MessageRetrievalFailed(anyhow!(ERROR_MESSAGE)),
-        }));
+        message_provider.set_next_result(
+            future::ready(Err(MessageProviderError::MessageRetrievalError {
+                e: ServicePublisherAccessorError::MessageRetrievalFailed(anyhow!(ERROR_MESSAGE)),
+            }))
+            .boxed(),
+        );
 
         parent_trigger.fire().await;
 
         // Wait for error status to be delivered
         let status = rx.await;
-        assert!(
-            matches!(&status, TelemetryServiceStatus {
-                id: 0,
-                code: StatusCodes::METRICS_CONFIG_RUNTIME_SERVICE_MESSAGE_RETRIEVAL_ERROR,
-                message,
-                details: StatusDetails::ConditionalTriggerErrorDetails(
-                    ConditionalTriggerErrorDetails { metricsConfigUUID, triggerName }
+        assert_that!(
+            status,
+            pat!(TelemetryServiceStatus {
+                id: eq(&0),
+                code: eq(&StatusCodes::METRICS_CONFIG_RUNTIME_SERVICE_MESSAGE_RETRIEVAL_ERROR),
+                message: all!(
+                    contains_substring("failed to evaluate condition"),
+                    contains_substring(ERROR_MESSAGE)
                 ),
-            }
-            if message.contains("failed to evaluate condition") && message.contains(ERROR_MESSAGE) && metricsConfigUUID == CONFIG_UUID && triggerName == TRIGGER_NAME),
-            "Unexpected status: {status:?}"
+                details: pat!(StatusDetails::ConditionalTriggerErrorDetails(pat!(
+                    ConditionalTriggerErrorDetails {
+                        metricsConfigUUID: eq(&CONFIG_UUID.to_string()),
+                        triggerName: eq(TRIGGER_NAME),
+                    }
+                ))),
+            })
+        );
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn initialize_node_fails_reports_error() {
+        let initial_node_message_provider = Arc::new(MockMessageProvider::new());
+        let (trigger, _, _) = create_valid_conditional_trigger(
+            ConditionType::AllChanges {
+                first_value_policy: FirstValuePolicy::CompareTo {
+                    node: Arc::new(create_field_node(
+                        "field".to_owned(),
+                        Arc::clone(&initial_node_message_provider),
+                    )),
+                },
+            },
+            None,
+        );
+
+        initial_node_message_provider.set_next_result(
+            future::ready(Err(MessageProviderError::MessageRetrievalError {
+                e: ServicePublisherAccessorError::MessageRetrievalFailed(anyhow!(ERROR_MESSAGE)),
+            }))
+            .boxed(),
+        );
+
+        let (tx, rx) = oneshot_callback();
+        let mut trigger = Arc::into_inner(trigger).unwrap();
+        trigger.status_reporter = Arc::new(StatusReporterImpl::new(tx));
+        let trigger = Arc::new(trigger);
+
+        Arc::clone(&trigger).activate(ACTIVATION_ID).await;
+
+        // Wait for error status to be delivered
+        let status = rx.await;
+        assert_that!(
+            status,
+            pat!(TelemetryServiceStatus {
+                id: eq(&0),
+                code: eq(&StatusCodes::METRICS_CONFIG_RUNTIME_SERVICE_MESSAGE_RETRIEVAL_ERROR),
+                message: all!(
+                    contains_substring("failed to evaluate initial expression"),
+                    contains_substring(ERROR_MESSAGE)
+                ),
+                details: pat!(StatusDetails::ConditionalTriggerErrorDetails(pat!(
+                    ConditionalTriggerErrorDetails {
+                        metricsConfigUUID: eq(&CONFIG_UUID.to_string()),
+                        triggerName: eq(TRIGGER_NAME),
+                    }
+                ))),
+            })
         );
     }
 }

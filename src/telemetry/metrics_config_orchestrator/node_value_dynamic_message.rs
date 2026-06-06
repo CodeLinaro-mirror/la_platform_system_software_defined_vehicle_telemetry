@@ -1,10 +1,22 @@
-// Copyright 2025 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 mod node_value_to_protobuf_reflection;
 
 use log::trace;
 use parking_lot::Mutex;
-use protobuf::{reflect::MessageDescriptor, MessageDyn};
+use protobuf::{MessageDyn, reflect::MessageDescriptor};
 use sdv_telemetry_expr::dynamic_message::ProtobufConversionError;
 use sdv_telemetry_expr::{
     dynamic_message::DynamicMessage, node_error::NodeEvaluationError, node_value::NodeValue,
@@ -118,30 +130,33 @@ impl NodeValueDynamicMessage {
 mod tests {
     use super::*;
 
-    use googletest::prelude::*;
-    use lazy_static::lazy_static;
-    use protobuf::well_known_types::any::Any;
+    use googletest::assert_that;
+    use googletest::matchers::eq;
+    use googletest::matchers::err;
+    use googletest::matchers::ok;
+    use googletest::matchers::pat;
     use protobuf::Enum;
-    use protobuf::{reflect::ReflectEqMode, MessageField, MessageFull};
+    use protobuf::well_known_types::any::Any;
+    use protobuf::{MessageField, MessageFull, reflect::ReflectEqMode};
     use sdv_telemetry_expr::node_value::NodeValue;
     use sdv_telemetry_test_proto::test_message::{TestEnum, TestMessage, TestNestedMessage};
     use sdv_telemetry_test_utils::msg_dyn_eq;
     use std::collections::HashMap;
     use std::sync::Arc;
+    use std::sync::LazyLock;
 
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
 
-    lazy_static! {
-        static ref REFLECT_EQ_MODE: ReflectEqMode = ReflectEqMode::default();
-        static ref TEST_NESTED_MESSAGE: TestNestedMessage = {
-            let mut msg = TestNestedMessage::new();
-            msg.bool_field = true;
-            msg.repeated_i32s = vec![1, 2];
-            msg
-        };
-        static ref TEST_NESTED_MESSAGE_DYN: Arc<dyn DynamicMessage> =
-            Arc::new(ProtobufDynamicMessage::new(Arc::new(TEST_NESTED_MESSAGE.clone())));
-    }
+    static REFLECT_EQ_MODE: LazyLock<ReflectEqMode> = LazyLock::new(ReflectEqMode::default);
+    static TEST_NESTED_MESSAGE: LazyLock<TestNestedMessage> = LazyLock::new(|| {
+        let mut msg = TestNestedMessage::new();
+        msg.bool_field = true;
+        msg.repeated_i32s = vec![1, 2];
+        msg
+    });
+    static TEST_NESTED_MESSAGE_DYN: LazyLock<Arc<dyn DynamicMessage>> = LazyLock::new(|| {
+        Arc::new(ProtobufDynamicMessage::new(Arc::new(TEST_NESTED_MESSAGE.clone())))
+    });
 
     // Field names from test_message.proto
     const INT_FIELD_NAME: &str = "int_field";
@@ -236,6 +251,7 @@ mod tests {
             err(pat!(NodeEvaluationError::FieldNotFound {
                 field_name: eq(NON_EXISTENT_FIELD),
                 message_name: eq(TestMessage::descriptor().name()),
+                ..
             }))
         );
     }
@@ -369,6 +385,7 @@ mod tests {
             err(pat!(ProtobufConversionError {
                 field_name: eq(INT_FIELD_NAME),
                 error: pat!(NodeEvaluationError::ValueToProtoConversionError { .. }),
+                ..
             }))
         );
     }
@@ -387,6 +404,7 @@ mod tests {
             err(pat!(ProtobufConversionError {
                 field_name: eq(REPEATED_BOOL_FIELD_NAME),
                 error: pat!(NodeEvaluationError::ValueToProtoConversionError { .. }),
+                ..
             }))
         );
     }

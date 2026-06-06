@@ -1,4 +1,16 @@
-// Copyright 2023 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 //! This module implements code extensions for HashMaps and Vector
 
@@ -38,7 +50,7 @@ pub trait HashMapExtension<K: Eq + Hash, V> {
     /// in the entry.
     /// If the map already had this key present, nothing is updated, and Err that contains the
     /// existing entry is returned.
-    fn try_insert_value(&mut self, key: K, value: V) -> Result<&mut V, OccupiedEntry<K, V>>;
+    fn try_insert_value(&mut self, key: K, value: V) -> Result<&mut V, OccupiedEntry<'_, K, V>>;
 }
 
 /// Additional Vec functions that are either not available in the standard library, or hidden
@@ -91,11 +103,7 @@ impl<K: Eq + Hash, V> HashMapExtension<K, V> for HashMap<K, V> {
         }
 
         // if every vertex appears in sorted list, sort is successful.
-        if sorted_order.len() >= self.len() {
-            Some(sorted_order)
-        } else {
-            None
-        }
+        if sorted_order.len() >= self.len() { Some(sorted_order) } else { None }
     }
 
     fn get_key_dependencies<'a, F: Fn(&V) -> &[K]>(
@@ -121,7 +129,7 @@ impl<K: Eq + Hash, V> HashMapExtension<K, V> for HashMap<K, V> {
         processed_keys
     }
 
-    fn try_insert_value(&mut self, key: K, value: V) -> Result<&mut V, OccupiedEntry<K, V>> {
+    fn try_insert_value(&mut self, key: K, value: V) -> Result<&mut V, OccupiedEntry<'_, K, V>> {
         match self.entry(key) {
             Entry::Occupied(o) => Err(o),
             Entry::Vacant(v) => Ok(v.insert(value)),

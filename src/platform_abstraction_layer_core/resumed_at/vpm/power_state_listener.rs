@@ -1,10 +1,22 @@
-// Copyright 2025 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
-use google_sdv_vpm_aidl::aidl::google::sdv::vpm::IPowerStateClientApi::IPowerStateClientApi;
-use google_sdv_vpm_aidl::aidl::google::sdv::vpm::IPowerStateReportListener::{
+use google_sdv_vpm::aidl::google::sdv::vpm::IPowerStateClientApi::IPowerStateClientApi;
+use google_sdv_vpm::aidl::google::sdv::vpm::IPowerStateReportListener::{
     BnPowerStateReportListener, IPowerStateReportListener, IPowerStateReportListenerAsyncServer,
 };
-use google_sdv_vpm_aidl::aidl::google::sdv::vpm::PowerStateReport::PowerStateReport;
+use google_sdv_vpm::aidl::google::sdv::vpm::PowerStateReport::PowerStateReport;
 
 use async_trait::async_trait;
 use binder_tokio::TokioRuntime;
@@ -14,8 +26,8 @@ use sdv_telemetry_time_wrapper::get_monotonic_time_since_boot;
 use std::sync::Arc;
 use tokio::sync::watch;
 
-use crate::resumed_at::log_error;
 use crate::ResumedAt;
+use crate::resumed_at::log_error;
 
 /// Subscribes to the VPM as a power state client. Whenever it receives a power state report about
 /// the VM having resumed, it sends the timestamp via the provided `resumed_at_tx` sender.
@@ -65,9 +77,9 @@ impl PowerStateListener {
     pub(super) fn blocking_subscribe(
         resumed_at_tx: watch::Sender<ResumedAt>,
         power_state_client_api_factory: impl Fn() -> binder::Strong<dyn IPowerStateClientApi>
-            + Send
-            + Sync
-            + 'static,
+        + Send
+        + Sync
+        + 'static,
     ) -> Arc<dyn BinderConnectionManager<dyn IPowerStateClientApi>> {
         let tokio_runtime_handle = tokio::runtime::Handle::current();
 

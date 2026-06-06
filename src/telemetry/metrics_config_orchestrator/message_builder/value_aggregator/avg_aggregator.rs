@@ -1,4 +1,16 @@
-// Copyright 2024 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 use sdv_telemetry_expr::node_value::NodeValue;
 
@@ -26,7 +38,7 @@ impl ValueAggregator for AvgAggregator {
     fn compute(&mut self, node_value: Option<NodeValue>) -> Result<NodeValue, AggregationError> {
         let node_value = node_value.expect("Aggregator should be provided with a value");
         if node_value.is_none() {
-            return Ok(NodeValue::None);
+            return Ok(if self.n == 0 { NodeValue::None } else { self.current_avg.clone() });
         }
         self.current_avg.update_running_average(self.n, &node_value)?;
         self.n += 1;
@@ -37,11 +49,17 @@ impl ValueAggregator for AvgAggregator {
         self.current_avg = DEFAULT_AVG_VALUE;
         self.n = 0;
     }
+
+    fn default_value(&self) -> NodeValue {
+        NodeValue::None
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use sdv_telemetry_test_utils::assert_matches;
 
     fn get_computed_values_from_aggregator<T>(node_outputs: &[T]) -> Vec<NodeValue>
     where
@@ -79,8 +97,14 @@ mod tests {
     fn compute_with_none_value_ok() {
         let mut aggregator = AvgAggregator::new();
         let res = aggregator.compute(Some(NodeValue::None)).unwrap();
-
         assert_eq!(res, NodeValue::None);
+
+        aggregator.compute(Some(4.into())).unwrap();
+        aggregator.compute(Some(6.into())).unwrap();
+
+        let res = aggregator.compute(Some(NodeValue::None)).unwrap();
+        assert_eq!(res, NodeValue::Double(5.0));
+        assert_eq!(aggregator.n, 2);
     }
 
     #[test]
@@ -88,10 +112,7 @@ mod tests {
         let mut aggregator = AvgAggregator::new();
         let err = aggregator.compute(Some(NodeValue::Bool(true))).unwrap_err();
 
-        assert!(
-            matches!(&err, AggregationError::NumericAggregationTypeMismatch { .. }),
-            "Unexpected error: {err:?}"
-        );
+        assert_matches!(&err, AggregationError::NumericAggregationTypeMismatch { .. });
     }
 
     #[test]
@@ -109,5 +130,11 @@ mod tests {
 
         assert_eq!(aggregator.current_avg, DEFAULT_AVG_VALUE);
         assert_eq!(aggregator.n, 0);
+    }
+
+    #[test]
+    fn default_value_none() {
+        let default_value = AvgAggregator::new().default_value();
+        assert_eq!(default_value, NodeValue::None);
     }
 }

@@ -1,21 +1,34 @@
-// Copyright 2023 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 //! Helper functions used for AST tree validation.
 
 use protobuf::reflect::{MessageDescriptor, RuntimeFieldType, RuntimeType};
 use sdv_telemetry_proto_rust::expression::{
+    ConstantLeafNode, FieldLeafNode, FunctionLeafNode,
     combination_node::Operator as OperatorProto,
     combination_node::{ArithmeticOperator, LogicalOperator, RelationalOperator},
     constant_leaf_node::Node_value as NodeValueProto,
     function_leaf_node::Function_type as FunctionLeafNodeTypeProto,
-    ConstantLeafNode, FieldLeafNode, FunctionLeafNode,
 };
+use std::fmt;
 
 use crate::{node_error::NodeEvaluationError, node_factory::DescriptorProvider};
 
 /// Used for compatibility type checking in expression nodes, such as
 /// operator-operand compatibility and protobuf field assignment compatibility.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum NodeValueType {
     Bool,
     Int,
@@ -27,6 +40,50 @@ pub enum NodeValueType {
     IntList,
     FloatList,
     MessageList { descriptor: Option<MessageDescriptor> },
+}
+
+impl fmt::Debug for NodeValueType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        struct DebugMessageDescriptor(MessageDescriptor);
+
+        impl fmt::Debug for DebugMessageDescriptor {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.debug_struct("MessageDescriptor")
+                    .field("full_name", &self.0.full_name())
+                    .field("proto", self.0.proto())
+                    .finish_non_exhaustive()
+            }
+        }
+
+        match self {
+            Self::Bool => write!(f, "Bool"),
+            Self::Int => write!(f, "Int"),
+            Self::Float => write!(f, "Float"),
+            Self::Message { descriptor } => f
+                .debug_struct("Message")
+                .field(
+                    "descriptor",
+                    &descriptor
+                        .as_ref()
+                        .map(|descriptor| DebugMessageDescriptor(descriptor.to_owned())),
+                )
+                .finish(),
+            Self::String => write!(f, "String"),
+            Self::ByteList => write!(f, "ByteList"),
+            Self::BoolList => write!(f, "BoolList"),
+            Self::IntList => write!(f, "IntList"),
+            Self::FloatList => write!(f, "FloatList"),
+            Self::MessageList { descriptor } => f
+                .debug_struct("MessageList")
+                .field(
+                    "descriptor",
+                    &descriptor
+                        .as_ref()
+                        .map(|descriptor| DebugMessageDescriptor(descriptor.to_owned())),
+                )
+                .finish(),
+        }
+    }
 }
 
 impl NodeValueType {
@@ -103,7 +160,7 @@ impl NodeValueTypeExtension for ConstantLeafNode {
                 _ => {
                     return Err(NodeEvaluationError::ConstantValueNotSupported {
                         node_value: node_value.clone(),
-                    })
+                    });
                 }
             },
             None => return Err(NodeEvaluationError::ConstantValueNotSet),
@@ -134,7 +191,7 @@ impl FieldLeafNodeExtension for FieldLeafNode {
         &self,
         descriptor_provider: &dyn DescriptorProvider,
     ) -> Result<Option<NodeValueType>, NodeEvaluationError> {
-        let maybe_descriptor = descriptor_provider.get_descriptor(&self.publisher_name)?;
+        let maybe_descriptor = descriptor_provider.get_descriptor(&self.source_name)?;
 
         if self.field_names.is_empty() {
             Ok(Some(NodeValueType::Message { descriptor: maybe_descriptor.cloned() }))
@@ -152,27 +209,31 @@ fn get_nested_field_type(
 ) -> Result<NodeValueType, NodeEvaluationError> {
     let field_name = &field_names[0];
     // look up field by name
-    if let Some(field_descriptor) = message_descriptor.field_by_name(field_name) {
-        if field_names.len() == 1 {
-            // final field in the chain, return its type
-            field_descriptor.runtime_field_type().get_node_value_type()
-        } else if let RuntimeFieldType::Singular(RuntimeType::Message(nested_msg_descriptor)) =
-            field_descriptor.runtime_field_type()
-        {
-            // intermediate field must be a singular Message field
-            get_nested_field_type(&nested_msg_descriptor, &field_names[1..])
-        } else {
-            // all other intermediate field type is wrong
-            Err(NodeEvaluationError::WrongNestedFieldType {
-                field_name: field_name.clone(),
-                e: "A non-terminal field must be a singular message".to_string(),
-            })
+    match message_descriptor.field_by_name(field_name) {
+        Some(field_descriptor) => {
+            if field_names.len() == 1 {
+                // final field in the chain, return its type
+                field_descriptor.runtime_field_type().get_node_value_type()
+            } else {
+                match field_descriptor.runtime_field_type() {
+                    RuntimeFieldType::Singular(RuntimeType::Message(nested_msg_descriptor)) => {
+                        // intermediate field must be a singular Message field
+                        get_nested_field_type(&nested_msg_descriptor, &field_names[1..])
+                    }
+                    _ => {
+                        // all other intermediate field type is wrong
+                        Err(NodeEvaluationError::WrongNestedFieldType {
+                            field_name: field_name.clone(),
+                            e: "A non-terminal field must be a singular message".to_string(),
+                        })
+                    }
+                }
+            }
         }
-    } else {
-        Err(NodeEvaluationError::FieldNotFound {
+        _ => Err(NodeEvaluationError::FieldNotFound {
             field_name: field_name.clone(),
             message_name: message_descriptor.full_name().to_string(),
-        })
+        }),
     }
 }
 
@@ -253,6 +314,8 @@ impl OperatorProtoExtension for OperatorProto {
                     | RelationalOperator::LT_OR_EQ => {
                         if (left.as_ref().is_none_or(|l| l.is_numeric()))
                             && get_right().is_none_or(|r| r.is_numeric())
+                            || (left.as_ref().is_none_or(|l| l.is_bool())
+                                && get_right().is_none_or(|r| r.is_bool()))
                         {
                             Ok(Some(NodeValueType::Bool))
                         } else {
@@ -441,7 +504,7 @@ mod tests {
     use googletest::assert_that;
     use googletest::matchers::{eq, err, none, ok, pat, some};
     use protobuf::{
-        well_known_types::wrappers::FloatValue, well_known_types::wrappers::Int32Value, MessageFull,
+        MessageFull, well_known_types::wrappers::FloatValue, well_known_types::wrappers::Int32Value,
     };
     use sdv_telemetry_proto_rust::expression::combination_node::RoundingOperator;
     use sdv_telemetry_test_utils::parameterized_test;
@@ -629,9 +692,11 @@ mod tests {
         all_eq_deprecated: (OperatorProto::RelationalOperator(RelationalOperator::ALL_EQ.into()), Some(NodeValueType::IntList), Some(NodeValueType::Int), err(pat!(NodeEvaluationError::DeprecatedOperator{..}))),
 
         gt_int_int: (OperatorProto::RelationalOperator(RelationalOperator::GT.into()), Some(NodeValueType::Int), Some(NodeValueType::Int), ok(some(eq(&NodeValueType::Bool)))),
+        gt_bool_bool: (OperatorProto::RelationalOperator(RelationalOperator::GT.into()), Some(NodeValueType::Bool), Some(NodeValueType::Bool), ok(some(eq(&NodeValueType::Bool)))),
         gt_or_eq_int_float: (OperatorProto::RelationalOperator(RelationalOperator::GT_OR_EQ.into()), Some(NodeValueType::Int), Some(NodeValueType::Float), ok(some(eq(&NodeValueType::Bool)))),
         lt_float_float: (OperatorProto::RelationalOperator(RelationalOperator::LT.into()), Some(NodeValueType::Float), Some(NodeValueType::Int), ok(some(eq(&NodeValueType::Bool)))),
         lt_or_eq_float_float: (OperatorProto::RelationalOperator(RelationalOperator::LT_OR_EQ.into()), Some(NodeValueType::Float), Some(NodeValueType::Float), ok(some(eq(&NodeValueType::Bool)))),
+        gt_or_eq_int_bool_err: (OperatorProto::RelationalOperator(RelationalOperator::GT_OR_EQ.into()), Some(NodeValueType::Int), Some(NodeValueType::Bool), err(pat!(NodeEvaluationError::ComparisonOperatorIncomptaibleOperands))),
         gt_int_string_err: (OperatorProto::RelationalOperator(RelationalOperator::GT.into()), Some(NodeValueType::Int), Some(NodeValueType::String), err(pat!(NodeEvaluationError::ComparisonOperatorIncomptaibleOperands))),
 
         contains_intlist_int: (OperatorProto::RelationalOperator(RelationalOperator::CONTAINS.into()), Some(NodeValueType::IntList), Some(NodeValueType::Int), ok(some(eq(&NodeValueType::Bool)))),

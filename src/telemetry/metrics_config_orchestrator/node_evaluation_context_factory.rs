@@ -1,4 +1,16 @@
-// Copyright 2025 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 use sdv_telemetry_expr::{
     dynamic_message::DynamicMessage, node_evaluation_context::NodeEvaluationContext,
@@ -50,18 +62,16 @@ mod tests {
 
     use googletest::expect_that;
     use googletest::matchers::eq;
-    use lazy_static::lazy_static;
     use protobuf::well_known_types::empty::Empty;
     use sdv_telemetry_platform_abstraction_layer::MockPal;
     use sdv_telemetry_time_wrapper::Microseconds;
+    use std::sync::LazyLock;
 
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
 
-    lazy_static! {
-        static ref PUBLISHER_NAME: String = "name".to_owned();
-        static ref PUBLISHER_MESSAGE: Arc<dyn DynamicMessage> =
-            Arc::new(ProtobufDynamicMessage::new(Arc::new(Empty::new())));
-    }
+    static PUBLISHER_NAME: LazyLock<String> = LazyLock::new(|| "name".to_owned());
+    static PUBLISHER_MESSAGE: LazyLock<Arc<dyn DynamicMessage>> =
+        LazyLock::new(|| Arc::new(ProtobufDynamicMessage::new(Arc::new(Empty::new()))));
 
     #[googletest::test]
     fn create_time_since_boot_and_time_since_resume_are_equal() {

@@ -1,12 +1,26 @@
-// Copyright 2024 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 package {
     default_team: "trendy_team_connectivity_telemetry",
-    default_applicable_licenses: ["sdv_license"],
+    default_applicable_licenses: ["Android-Apache-2.0"],
+    default_visibility: ["//visibility:private"],
 }
 
 rust_protobuf {
     name: "libsdv_telemetry_test_proto",
+    visibility: ["//system/software_defined_vehicle/telemetry:__subpackages__"],
     crate_name: "sdv_telemetry_test_proto",
     protos: ["test_message.proto"],
     proto_flags: [
@@ -19,12 +33,14 @@ rust_protobuf {
 
 rust_protobuf {
     name: "libsdv_telemetry_test_proto_bool_value",
+    visibility: ["//system/software_defined_vehicle/telemetry:__subpackages__"],
     crate_name: "sdv_telemetry_test_proto_bool_value",
     protos: [
         "test_bool_value_1.proto",
         "test_bool_value_2.proto",
     ],
     source_stem: "sdv_telemetry_test_proto_bool_value",
+    product_available: true,
     vendor_available: true,
 }
 
@@ -36,10 +52,11 @@ rust_defaults {
     ],
     rustlibs: [
         // keep-sorted start
+        "libdowncast_rs",
         "libgoogletest_rust",
-        "liblazy_static",
         "liblog_rust",
         "liblogger",
+        "libmatches",
         "libparking_lot",
         "libprotobuf",
         "librand",
@@ -58,6 +75,12 @@ rust_defaults {
 
 rust_library {
     name: "libsdv_telemetry_test_utils",
+    visibility: [
+        // keep-sorted start
+        "//system/software_defined_vehicle/samples/telemetry:__subpackages__",
+        "//system/software_defined_vehicle/telemetry:__subpackages__",
+        // keep-sorted end
+    ],
     defaults: ["libsdv_telemetry_test_utils_defaults"],
     crate_name: "sdv_telemetry_test_utils",
 }

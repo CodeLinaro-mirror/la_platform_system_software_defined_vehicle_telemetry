@@ -1,11 +1,24 @@
-// Copyright 2023 Google LLC
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 //! Telemetry publishing logic for data tunnels.
 
-use anyhow::{anyhow, Context};
+use anyhow::{Context, anyhow};
+use protobuf::CodedOutputStream;
+use sdv_comms::ContextRef;
 use sdv_comms::dt;
 use sdv_comms::sd::{PublisherUnitMetadata, UnitMetadata, UnitRegistrationArgs, UnitType};
-use sdv_comms::ContextRef;
 use sdv_telemetry_utils::conversions::u32_into_usize;
 
 /// Represents the data publisher side of a data tunnel.
@@ -61,7 +74,8 @@ impl DataTunnelPublisher {
             u32_into_usize(self.dt_publisher.get_publisher_unit_metadata().get_message_size());
         if message_bytes.len() != topic_message_size {
             return Err(anyhow!(
-                "Message size ({}) does not match configured message size for topic ({topic_message_size})", message_bytes.len()
+                "Message size ({}) does not match configured message size for topic ({topic_message_size})",
+                message_bytes.len()
             ));
         }
         self.dt_publisher
@@ -74,22 +88,42 @@ impl DataTunnelPublisher {
     ///
     /// # Arguments
     ///
-    /// * `message` - The protobuf message that should be written to the data tunnel. It's
-    ///   serialized form, including a varint to represent its length, must fit the
-    ///   topic's configured message size, otherwise an error is returned.
+    /// * `message` - The protobuf message that should be written to the data tunnel. Its serialized
+    ///   form, including a varint to represent its length, must fit the topic's configured message
+    ///   size, otherwise an error is returned.
     pub fn publish_length_delimited_proto<M: protobuf::Message>(
         &self,
         message: &M,
     ) -> anyhow::Result<()> {
+        self.publish_length_delimited_message(
+            &message.write_to_bytes().with_context(|| "Failed to serialize protobuf message.")?,
+        )
+    }
+
+    /// Publish an already serialized protobuf message to the data tunnel.
+    ///
+    /// # Arguments
+    ///
+    /// * `message` - The serialized protobuf message that should be written to the data tunnel. It,
+    ///   including a varint to represent its length, must fit the topic's configured message size,
+    ///   otherwise an error is returned.
+    pub fn publish_length_delimited_message(&self, message: &[u8]) -> anyhow::Result<()> {
         let max_message_size =
             u32_into_usize(self.dt_publisher.get_publisher_unit_metadata().get_message_size());
-
         let mut raw_message = Vec::<u8>::with_capacity(max_message_size);
-        // Prepend the message length to the serialized message, so that the reader knows how many
-        // bytes to read.
-        message
-            .write_length_delimited_to_vec(&mut raw_message)
-            .with_context(|| "Failed to serialize protobuf message.")?;
+
+        {
+            let mut os = CodedOutputStream::vec(&mut raw_message);
+            os.write_raw_varint32(
+                message
+                    .len()
+                    .try_into()
+                    .map_err(|_| anyhow!("Encoded message size {} is too large", message.len()))?,
+            )?;
+            os.write_raw_bytes(message)?;
+            os.flush()?;
+        }
+
         if raw_message.len() > max_message_size {
             return Err(anyhow!(
                 "Message is too long: {} bytes (max: {} bytes)",
@@ -110,12 +144,12 @@ mod tests {
     use sdv_status_rs::SdvStatusCode;
     use sdv_telemetry_test_proto::test_message::TestMessage;
 
-    use crate::test_utils::{discover_service, make_context, make_unique_unit_type, UNIT_NAME};
+    use crate::test_utils::{UNIT_NAME, discover_service, make_context, make_unique_unit_type};
 
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn register_topic_success() {
-        let ctx = make_context(0).await;
+        let ctx = make_context().await;
         let unit_type = make_unique_unit_type();
 
         let publisher =
@@ -134,7 +168,7 @@ mod tests {
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn publish_bytes_success() {
-        let ctx = make_context(0).await;
+        let ctx = make_context().await;
         let unit_type = make_unique_unit_type();
 
         let publisher =
@@ -163,7 +197,7 @@ mod tests {
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn publish_bytes_overflow() {
-        let ctx = make_context(0).await;
+        let ctx = make_context().await;
         let unit_type = make_unique_unit_type();
 
         let publisher =
@@ -203,7 +237,7 @@ mod tests {
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn publish_length_delimited_proto_success() {
-        let ctx = make_context(0).await;
+        let ctx = make_context().await;
         let unit_type = make_unique_unit_type();
 
         let publisher =
@@ -238,7 +272,7 @@ mod tests {
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn publish_length_delimited_proto_too_long_failure() {
-        let ctx = make_context(0).await;
+        let ctx = make_context().await;
         let unit_type = make_unique_unit_type();
 
         let publisher =
