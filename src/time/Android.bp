@@ -60,7 +60,6 @@ rust_test {
         // keep-sorted end
     ],
     auto_gen_config: true,
-    system_ext_specific: true,
 
     // Disable all lints because the generated code is not guaranteed to be
     // lint-free.
@@ -106,7 +105,6 @@ rust_test {
         // keep-sorted end
     ],
     auto_gen_config: true,
-    system_ext_specific: true,
     // Requires root so the test can create required directories in
     // /data/local/tests/
     require_root: true,
