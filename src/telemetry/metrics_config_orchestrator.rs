@@ -1142,6 +1142,7 @@ mod tests {
     use googletest::assert_that;
     use googletest::matchers::{eq, err, len, pat, unordered_elements_are};
     use parking_lot::Mutex;
+    use protobuf::EnumFull;
     use protobuf::descriptor::{
         DescriptorProto, FieldDescriptorProto, FileDescriptorProto, field_descriptor_proto,
     };
@@ -1167,6 +1168,8 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::LazyLock;
     use std::sync::atomic::{AtomicU32, Ordering};
+    use vehicle_hal_property_protos::VehiclePropValue::VehiclePropValue as VehiclePropValueProto;
+    use vehicle_hal_property_protos::VehiclePropertyStatus::VehiclePropertyStatus as VehiclePropertyStatusProto;
 
     use crate::StatusReporterImpl;
     use crate::metrics_config_orchestrator::MetricsConfigOrchestratorImpl;
@@ -1904,6 +1907,23 @@ mod tests {
         field_descriptor_proto.set_number(10);
         descriptor_proto.field.push(field_descriptor_proto);
 
+        let mut field_descriptor_proto = FieldDescriptorProto::new();
+        field_descriptor_proto.set_type(field_descriptor_proto::Type::TYPE_MESSAGE);
+        field_descriptor_proto
+            .set_type_name(".".to_owned() + VehiclePropValueProto::descriptor().full_name());
+        field_descriptor_proto.set_name("vehicle_prop_value".to_owned());
+        field_descriptor_proto.set_number(11);
+        descriptor_proto.field.push(field_descriptor_proto);
+
+        let mut field_descriptor_proto = FieldDescriptorProto::new();
+        field_descriptor_proto.set_type(field_descriptor_proto::Type::TYPE_ENUM);
+        field_descriptor_proto.set_type_name(
+            ".".to_owned() + VehiclePropertyStatusProto::enum_descriptor().full_name(),
+        );
+        field_descriptor_proto.set_name("vehicle_property_status".to_owned());
+        field_descriptor_proto.set_number(12);
+        descriptor_proto.field.push(field_descriptor_proto);
+
         let mut file_descriptor_proto = FileDescriptorProto::new();
         file_descriptor_proto
             .dependency
@@ -1935,6 +1955,12 @@ mod tests {
         file_descriptor_proto
             .dependency
             .push(well_known_types::wrappers::file_descriptor().name().to_owned());
+        file_descriptor_proto
+            .dependency
+            .push(VehiclePropValueProto::descriptor().file_descriptor().name().to_owned());
+        file_descriptor_proto.dependency.push(
+            vehicle_hal_property_protos::VehiclePropertyStatus::file_descriptor().name().to_owned(),
+        );
         file_descriptor_proto.set_name("well_known_type_message.proto".to_owned());
         file_descriptor_proto.message_type.push(descriptor_proto);
 
