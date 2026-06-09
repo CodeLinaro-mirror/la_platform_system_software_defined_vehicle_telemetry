@@ -93,8 +93,30 @@ use trigger_factory::{
     TriggerFactoryValidateContext,
 };
 
-const SOURCE: &str = "source";
-const TRIGGER: &str = "trigger";
+#[derive(Debug, Clone, PartialEq, Eq, Hash, strum_macros::Display)]
+pub(crate) enum Dependency {
+    #[strum(to_string = "Source({0})")]
+    Source(String),
+    #[strum(to_string = "Trigger({0})")]
+    Trigger(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum_macros::Display)]
+pub(crate) enum DependencyRef<'a> {
+    #[strum(to_string = "Source({0})")]
+    Source(&'a str),
+    #[strum(to_string = "Trigger({0})")]
+    Trigger(&'a str),
+}
+
+impl<'a> DependencyRef<'a> {
+    pub(crate) fn into_owned(self) -> Dependency {
+        match self {
+            DependencyRef::Source(name) => Dependency::Source(name.to_owned()),
+            DependencyRef::Trigger(name) => Dependency::Trigger(name.to_owned()),
+        }
+    }
+}
 
 /// Interface of a service that orchestrates lifecycle of Metrics Configurations.
 #[async_trait]
@@ -135,8 +157,8 @@ pub(crate) enum MetricsConfigOrchestratorError {
     DuplicateMetricsReportConfigName { name: String },
     #[error("Invalid expression nodes. Reason: {e}")]
     InvalidExpressionNodes { e: NodeError },
-    #[error("Invalid dependency: {dependency_name} doesn't exist")]
-    InvalidDependency { dependency_type: String, dependency_name: String },
+    #[error("Invalid dependency: {dependency} doesn't exist")]
+    InvalidDependency { dependency: Dependency },
     #[error("Invalid descriptor protos: {error}")]
     InvalidDescriptorProtos {
         #[from]
@@ -725,8 +747,7 @@ impl MetricsConfigOrchestratorImpl {
         }
         Ok(Some(triggers.get(trigger_name).ok_or(
             MetricsConfigOrchestratorError::InvalidDependency {
-                dependency_type: TRIGGER.to_owned(),
-                dependency_name: trigger_name.to_owned(),
+                dependency: Dependency::Trigger(trigger_name.to_owned()),
             },
         )?))
     }
@@ -782,13 +803,13 @@ impl MetricsConfigOrchestratorImpl {
     fn build_dependency_map(
         config_proto: &MetricsConfigProto,
     ) -> Result<
-        HashMap<(&str, &str), (DependencyContainer<'_>, Vec<(&str, &str)>)>,
+        HashMap<DependencyRef<'_>, (DependencyContainer<'_>, Vec<DependencyRef<'_>>)>,
         MetricsConfigOrchestratorError,
     > {
         let dependency_map = config_proto.sources.iter().try_fold(
             HashMap::new(),
             |mut acc, source_proto| match acc.try_insert_value(
-                (SOURCE, source_proto.name.as_str()),
+                DependencyRef::Source(source_proto.name.as_str()),
                 (
                     DependencyContainer::Publisher { source_proto },
                     if let Some(SourceTypeProto::Aggregator(aggregator)) = &source_proto.source_type
@@ -796,7 +817,7 @@ impl MetricsConfigOrchestratorImpl {
                         aggregator
                             .trigger_names
                             .iter()
-                            .map(|name| (TRIGGER, name.as_str()))
+                            .map(|name| DependencyRef::Trigger(name.as_str()))
                             .collect()
                     } else {
                         vec![]
@@ -812,14 +833,14 @@ impl MetricsConfigOrchestratorImpl {
 
         let dependency_map =
             config_proto.triggers.iter().try_fold(dependency_map, |mut acc, trigger_proto| {
-                let publisher_key = (SOURCE, trigger_proto.name.as_str());
-                if acc.contains_key(&publisher_key) {
+                // Not a typo: Check whether a source with the same name as this trigger already exists.
+                if acc.contains_key(&DependencyRef::Source(trigger_proto.name.as_str())) {
                     return Err(MetricsConfigOrchestratorError::DuplicateTriggerDefinition {
                         trigger_name: trigger_proto.name.clone(),
                     });
                 }
                 match acc.try_insert_value(
-                    (TRIGGER, trigger_proto.name.as_str()),
+                    DependencyRef::Trigger(trigger_proto.name.as_str()),
                     (
                         DependencyContainer::Trigger { trigger_proto },
                         match &trigger_proto.trigger_type {
@@ -827,17 +848,17 @@ impl MetricsConfigOrchestratorImpl {
                                 periodic_trigger
                                     .trigger_names
                                     .iter()
-                                    .map(|name| (TRIGGER, name.as_str()))
+                                    .map(|name| DependencyRef::Trigger(name.as_str()))
                                     .collect()
                             }
                             Some(TriggerTypeProto::DataTrigger(data_trigger)) => {
-                                vec![(SOURCE, data_trigger.source_name.as_str())]
+                                vec![DependencyRef::Source(data_trigger.source_name.as_str())]
                             }
                             Some(TriggerTypeProto::ConditionalTrigger(conditional_trigger)) => {
                                 conditional_trigger
                                     .trigger_names
                                     .iter()
-                                    .map(|name| (TRIGGER, name.as_str()))
+                                    .map(|name| DependencyRef::Trigger(name.as_str()))
                                     .collect()
                             }
                             _ => vec![],
@@ -856,7 +877,10 @@ impl MetricsConfigOrchestratorImpl {
     /// Topologically sort publishers and triggers declared in the protobuf message
     /// and try to fold the sorted list using provided functions.
     fn try_fold_topoligically_sorted_publishers_triggers<'a, TTrig, TPub>(
-        dependency_map: &'a HashMap<(&str, &str), (DependencyContainer<'_>, Vec<(&str, &str)>)>,
+        dependency_map: &'a HashMap<
+            DependencyRef<'_>,
+            (DependencyContainer<'_>, Vec<DependencyRef<'_>>),
+        >,
         mut publisher_func: impl FnMut(
             &'a SourceProto,
             &HashMap<String, TTrig>,
@@ -888,10 +912,8 @@ impl MetricsConfigOrchestratorImpl {
                         triggers.insert(trigger_proto.name.clone(), trigger);
                     }
                     None => {
-                        let (container_type, name) = container_key;
                         return Err(MetricsConfigOrchestratorError::InvalidDependency {
-                            dependency_type: container_type.to_string(),
-                            dependency_name: name.to_string(),
+                            dependency: container_key.into_owned(),
                         });
                     }
                 };
@@ -902,7 +924,10 @@ impl MetricsConfigOrchestratorImpl {
 
     fn get_start_trigger_dependencies(
         config_proto: &MetricsConfigProto,
-        dependency_map: HashMap<(&str, &str), (DependencyContainer<'_>, Vec<(&str, &str)>)>,
+        dependency_map: HashMap<
+            DependencyRef<'_>,
+            (DependencyContainer<'_>, Vec<DependencyRef<'_>>),
+        >,
         expression_nodes: &[Arc<Node>],
     ) -> Option<HashSet<String>> {
         if config_proto.start_trigger_name.is_empty() {
@@ -919,7 +944,7 @@ impl MetricsConfigOrchestratorImpl {
             expression_nodes[node_index].get_node_publishers(&mut node_publishers);
             for publisher_name in node_publishers {
                 let entry = dependency_map.entry(key).or_insert(vec![]);
-                entry.push((SOURCE, publisher_name));
+                entry.push(DependencyRef::Source(publisher_name));
             }
         };
 
@@ -933,7 +958,7 @@ impl MetricsConfigOrchestratorImpl {
             let index = conditional_trigger
                 .selector_node_index
                 .expect("Selector node index should be set") as usize;
-            add_node_dependencies((TRIGGER, trigger_proto.name.as_ref()), index);
+            add_node_dependencies(DependencyRef::Trigger(trigger_proto.name.as_ref()), index);
         }
 
         // Add aggregation publisher dependencies on expression node publishers
@@ -987,20 +1012,27 @@ impl MetricsConfigOrchestratorImpl {
                             .expect("Expression node index should be set")
                             as usize;
 
-                        add_node_dependencies((SOURCE, publisher_proto.name.as_ref()), index);
+                        add_node_dependencies(
+                            DependencyRef::Source(publisher_proto.name.as_ref()),
+                            index,
+                        );
                     }
                     _ => panic!("Unexpected aggregation type"),
                 };
             }
         }
 
-        let key = (TRIGGER, config_proto.start_trigger_name.as_str());
-        let mut dependencies =
-            dependency_map.get_key_dependencies(&key, |dependencies| dependencies);
-        dependencies.retain(|&k| k.0 == SOURCE);
-        let publisher_names =
-            dependencies.into_iter().map(|k| k.1.to_owned()).collect::<HashSet<_>>();
-        Some(publisher_names)
+        let start_trigger = DependencyRef::Trigger(config_proto.start_trigger_name.as_str());
+        let dependencies =
+            dependency_map.get_key_dependencies(&start_trigger, |dependencies| dependencies);
+        let source_names = dependencies
+            .into_iter()
+            .filter_map(|k| match k {
+                DependencyRef::Source(name) => Some((*name).to_owned()),
+                DependencyRef::Trigger(_) => None,
+            })
+            .collect::<HashSet<_>>();
+        Some(source_names)
     }
 
     // Lifecycle event handlers.
@@ -2226,11 +2258,7 @@ mod tests {
 
         assert_matches!(
             &err,
-            MetricsConfigOrchestratorError::InvalidDependency {
-                dependency_name,
-                dependency_type
-            }
-            if dependency_name == INVALID_TRIGGER_NAME && dependency_type == TRIGGER
+            MetricsConfigOrchestratorError::InvalidDependency { dependency: Dependency::Trigger(name) } if name == INVALID_TRIGGER_NAME
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -2245,11 +2273,7 @@ mod tests {
 
         assert_matches!(
             &err,
-            MetricsConfigOrchestratorError::InvalidDependency {
-                dependency_name,
-                dependency_type
-            }
-            if dependency_name == INVALID_PUBLISHER_NAME && dependency_type == SOURCE
+            MetricsConfigOrchestratorError::InvalidDependency { dependency: Dependency::Source(name) } if name == INVALID_PUBLISHER_NAME
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -2264,11 +2288,7 @@ mod tests {
 
         assert_matches!(
             &err,
-            MetricsConfigOrchestratorError::InvalidDependency {
-                dependency_name,
-                dependency_type
-            }
-            if dependency_name == INVALID_TRIGGER_NAME && dependency_type == TRIGGER
+            MetricsConfigOrchestratorError::InvalidDependency { dependency: Dependency::Trigger(name) } if name == INVALID_TRIGGER_NAME
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -2485,8 +2505,7 @@ mod tests {
 
         assert_matches!(
             &err,
-            MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type }
-            if dependency_name == SOME_TRIGGER_NAME && dependency_type == TRIGGER
+            MetricsConfigOrchestratorError::InvalidDependency { dependency: Dependency::Trigger(name) } if name == SOME_TRIGGER_NAME
         );
     }
 
@@ -2503,8 +2522,7 @@ mod tests {
 
         assert_matches!(
             &err,
-            MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type }
-            if dependency_name == SOME_TRIGGER_NAME && dependency_type == TRIGGER
+            MetricsConfigOrchestratorError::InvalidDependency { dependency: Dependency::Trigger(name) } if name == SOME_TRIGGER_NAME
         );
     }
 
@@ -2521,8 +2539,7 @@ mod tests {
 
         assert_matches!(
             &err,
-            MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type }
-            if dependency_name == SOME_TRIGGER_NAME && dependency_type == TRIGGER
+            MetricsConfigOrchestratorError::InvalidDependency { dependency: Dependency::Trigger(name) } if name == SOME_TRIGGER_NAME
         );
     }
 
@@ -3518,8 +3535,7 @@ mod tests {
 
         assert_matches!(
             &err,
-            MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type }
-            if dependency_name == INVALID_TRIGGER_NAME && dependency_type == TRIGGER
+            MetricsConfigOrchestratorError::InvalidDependency { dependency: Dependency::Trigger(name) } if name == INVALID_TRIGGER_NAME
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -3534,8 +3550,7 @@ mod tests {
 
         assert_matches!(
             &err,
-            MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type }
-            if dependency_name == INVALID_PUBLISHER_NAME && dependency_type == SOURCE
+            MetricsConfigOrchestratorError::InvalidDependency { dependency: Dependency::Source(name) } if name == INVALID_PUBLISHER_NAME
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -3550,8 +3565,7 @@ mod tests {
 
         assert_matches!(
             &err,
-            MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type }
-            if dependency_name == INVALID_TRIGGER_NAME && dependency_type == TRIGGER
+            MetricsConfigOrchestratorError::InvalidDependency { dependency: Dependency::Trigger(name) } if name == INVALID_TRIGGER_NAME
         );
         assert_eq!(orchestrator.configs.lock().len(), 0);
     }
@@ -3726,8 +3740,7 @@ mod tests {
 
         assert_matches!(
             &err,
-            MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type }
-            if dependency_name == SOME_TRIGGER_NAME && dependency_type == TRIGGER
+            MetricsConfigOrchestratorError::InvalidDependency { dependency: Dependency::Trigger(name) } if name == SOME_TRIGGER_NAME
         );
     }
 
@@ -3744,8 +3757,7 @@ mod tests {
 
         assert_matches!(
             &err,
-            MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type }
-            if dependency_name == SOME_TRIGGER_NAME && dependency_type == TRIGGER
+            MetricsConfigOrchestratorError::InvalidDependency { dependency: Dependency::Trigger(name) } if name == SOME_TRIGGER_NAME
         );
     }
 
@@ -3762,8 +3774,7 @@ mod tests {
 
         assert_matches!(
             &err,
-            MetricsConfigOrchestratorError::InvalidDependency { dependency_name, dependency_type }
-            if dependency_name == SOME_TRIGGER_NAME && dependency_type == TRIGGER
+            MetricsConfigOrchestratorError::InvalidDependency { dependency: Dependency::Trigger(name) } if name == SOME_TRIGGER_NAME
         );
     }
 
