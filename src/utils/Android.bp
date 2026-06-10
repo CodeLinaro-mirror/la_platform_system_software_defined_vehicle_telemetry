@@ -34,6 +34,7 @@ rust_defaults {
         "libprotobuf",
         "libtokio",
         "libtokio_stream",
+        "libvehicle_hal_property_protos",
         // keep-sorted end
     ],
     proc_macros: [
