@@ -1978,7 +1978,7 @@ mod tests_with_mockall {
         let accessor = Arc::new(accessor);
         let service_adapter = create_service_adapter(Arc::clone(&accessor));
 
-        let messages = stream::iter(fetch_last_message_values.into_iter())
+        let messages = stream::iter(fetch_last_message_values)
             .then(|fetch_last_message| {
                 let service_adapter = Arc::clone(&service_adapter);
                 async move {
