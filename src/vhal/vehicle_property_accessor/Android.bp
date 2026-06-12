@@ -15,7 +15,16 @@
 rust_defaults {
     name: "libsdv_telemetry_vehicle_property_accessor_defaults",
     defaults: ["sdv_telemetry@rust_defaults"],
-    srcs: ["lib.rs"],
+    use_expansive_default_srcs: false,
+    crate_root: "lib.rs",
+    srcs: [
+        // keep-sorted start
+        "cxx_bridge.rs",
+        "lib.rs",
+        "vehicle_property_id.rs",
+        "vhal_client.rs",
+        // keep-sorted end
+    ],
     rustlibs: [
         // keep-sorted start
         "libanyhow",
@@ -106,8 +115,14 @@ rust_test {
 rust_ffi {
     name: "libsdv_telemetry_cxx_vhal_client_wrapper_bridge",
     crate_name: "sdv_telemetry_cxx_vhal_client_wrapper_bridge",
-    srcs: ["cxx_bridge.rs"],
     defaults: ["sdv_telemetry@rust_defaults"],
+    use_expansive_default_srcs: false,
+    crate_root: "cxx_bridge.rs",
+    srcs: [
+        // keep-sorted start
+        "cxx_bridge.rs",
+        // keep-sorted end
+    ],
     rustlibs: [
         // keep-sorted start
         "libcxx",

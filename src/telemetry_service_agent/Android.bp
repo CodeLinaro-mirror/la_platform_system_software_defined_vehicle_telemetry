@@ -21,8 +21,13 @@ package {
 rust_defaults {
     name: "sdv_telemetry_service_agent_defaults",
     defaults: ["sdv_telemetry@rust_defaults"],
+    use_expansive_default_srcs: false,
+    crate_root: "main.rs",
     srcs: [
+        // keep-sorted start
         "main.rs",
+        "register_services.rs",
+        // keep-sorted end
     ],
     rustlibs: [
         // keep-sorted start

@@ -21,8 +21,14 @@ package {
 rust_defaults {
     name: "libsdv_telemetry_simulator_publishing_strategy_configurable_publisher_registry_defaults",
     defaults: ["sdv_telemetry_simulator@rust_defaults"],
+    use_expansive_default_srcs: false,
+    crate_root: "lib.rs",
     srcs: [
+        // keep-sorted start
         "lib.rs",
+        "publisher.rs",
+        "subscription.rs",
+        // keep-sorted end
     ],
     rustlibs: [
         // keep-sorted start

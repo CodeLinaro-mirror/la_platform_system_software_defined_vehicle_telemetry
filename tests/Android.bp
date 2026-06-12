@@ -30,14 +30,16 @@ rust_test {
     test_options: {
         unit_test: false,
     },
+    use_expansive_default_srcs: false,
+    crate_root: "integration_tests.rs",
     srcs: [
-        "integration_tests.rs",
         // keep-sorted start
         ":sdv_telemetry_test_data_aggregation_config_binpb",
         ":sdv_telemetry_test_data_middleware_config_binpb",
         ":sdv_telemetry_test_data_same_trigger_config_binpb",
         ":sdv_telemetry_test_data_simple_config_binpb",
         ":sdv_telemetry_test_data_someip_config_binpb",
+        "integration_tests.rs",
         // keep-sorted end
     ],
     // Use a custom test config template as per
@@ -94,10 +96,12 @@ rust_test {
 rust_binary {
     name: "sdv_telemetry_cross_partition_client",
     visibility: ["//device/google/sdv"],
+    use_expansive_default_srcs: false,
+    crate_root: "sdv_telemetry_cross_partition_client.rs",
     srcs: [
-        "sdv_telemetry_cross_partition_client.rs",
         // keep-sorted start
         ":sdv_telemetry_test_data_cross_partition_test_config_binpb",
+        "sdv_telemetry_cross_partition_client.rs",
         // keep-sorted end
     ],
     rustlibs: [

@@ -47,8 +47,12 @@ rust_test {
     name: "sdv_mt_telemetry_unit_time_bindgen_test",
     defaults: ["sdv_telemetry@rust_defaults"],
     crate_name: "sdv_telemetry_time_bindgen_tests",
+    use_expansive_default_srcs: false,
+    crate_root: ":libsdv_telemetry_time_bindgen",
     srcs: [
+        // keep-sorted start
         ":libsdv_telemetry_time_bindgen",
+        // keep-sorted end
     ],
     test_options: {
         unit_test: true,
@@ -74,8 +78,12 @@ rust_test {
 rust_defaults {
     name: "libsdv_telemetry_time_wrapper_defaults",
     defaults: ["sdv_telemetry@rust_defaults"],
+    use_expansive_default_srcs: false,
+    crate_root: "time_wrapper.rs",
     srcs: [
+        // keep-sorted start
         "time_wrapper.rs",
+        // keep-sorted end
     ],
     rustlibs: [
         // keep-sorted start

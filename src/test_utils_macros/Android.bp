@@ -21,8 +21,14 @@ package {
 rust_defaults {
     name: "libsdv_telemetry_test_utils_macros_defaults",
     defaults: ["sdv_telemetry@rust_defaults"],
+    use_expansive_default_srcs: false,
+    crate_root: "lib.rs",
     srcs: [
+        // keep-sorted start
         "lib.rs",
+        "parameterized_test.rs",
+        "timeout.rs",
+        // keep-sorted end
     ],
     rustlibs: [
         // keep-sorted start

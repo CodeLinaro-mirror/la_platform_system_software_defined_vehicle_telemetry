@@ -21,8 +21,24 @@ package {
 rust_defaults {
     name: "libsdv_telemetry_utils_defaults",
     defaults: ["sdv_telemetry@rust_defaults"],
+    use_expansive_default_srcs: false,
+    crate_root: "lib.rs",
     srcs: [
+        // keep-sorted start
+        "async_lazy_map.rs",
+        "atomic.rs",
+        "collection_extension.rs",
+        "conversions.rs",
+        "countdown_latch.rs",
+        "descriptor_utils.rs",
+        "duration_utils.rs",
+        "file_io_utils.rs",
         "lib.rs",
+        "logging.rs",
+        "observable_value.rs",
+        "option_extension.rs",
+        "proto_reader.rs",
+        // keep-sorted end
     ],
     rustlibs: [
         // keep-sorted start

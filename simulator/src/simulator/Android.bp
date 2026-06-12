@@ -21,8 +21,13 @@ package {
 rust_defaults {
     name: "sdv_telemetry_simulator_defaults",
     defaults: ["sdv_telemetry_simulator@rust_defaults"],
+    use_expansive_default_srcs: false,
+    crate_root: "main.rs",
     srcs: [
+        // keep-sorted start
         "main.rs",
+        "test_support.rs",
+        // keep-sorted end
     ],
     rustlibs: [
         // keep-sorted start

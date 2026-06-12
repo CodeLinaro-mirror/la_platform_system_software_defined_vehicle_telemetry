@@ -22,6 +22,8 @@ use log::trace;
 use parking_lot::Mutex;
 use rand::{Rng, distr::Alphanumeric, rng};
 use sdv_telemetry_test_proto::test_message::{TestEnum, TestMessage, TestNestedMessage};
+use std::any::type_name;
+use std::fmt;
 use std::fmt::Debug;
 use std::future::Future;
 use std::sync::LazyLock;
@@ -87,6 +89,16 @@ pub fn unique_dt_topic_name() -> String {
     name
 }
 
+/// A transparent wrapper that implements `Debug` for any type `T`.
+/// Instead of printing the value, it prints the type name.
+pub struct Opaque<T>(pub T);
+
+impl<T> fmt::Debug for Opaque<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "<Value of type {}>", type_name::<T>())
+    }
+}
+
 /// A thin wrapper around `tokio::sync::oneshot::channel`, which wraps the sending side into a
 /// callback, and handles all errors by `panic!`ing with appropriate messages. The returned callback
 /// is deliberately typed as `Fn`, not `FnOnce`, but will `panic!` when called more than once.
@@ -105,6 +117,15 @@ pub fn oneshot_callback<T: Debug>() -> (impl Fn(T), impl Future<Output = T>) {
 
     let rx = async { rx.await.expect("Callback should not be dropped before being called.") };
 
+    (tx, rx)
+}
+
+/// A version of `oneshot_callback` for types that do not implement `Debug`. See `oneshot_callback`
+/// for details.
+pub fn oneshot_callback_opaque<T>() -> (impl Fn(T), impl Future<Output = T>) {
+    let (tx, rx) = oneshot_callback();
+    let tx = move |value: T| tx(Opaque(value));
+    let rx = async move { rx.await.0 };
     (tx, rx)
 }
 

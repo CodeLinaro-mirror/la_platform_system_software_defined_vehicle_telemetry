@@ -422,7 +422,7 @@ async fn register_simulation_publishers(
     publishers: impl IntoIterator<Item = SimulationPublisher>,
 ) -> Result<Vec<scopeguard::ScopeGuard<SimulationPublisher, impl FnOnce(SimulationPublisher)>>, Error>
 {
-    stream::iter(publishers.into_iter()).then(|publisher| publisher.register()).try_collect().await
+    stream::iter(publishers).then(|publisher| publisher.register()).try_collect().await
 }
 
 async fn run_simulation_publishers<'a>(
