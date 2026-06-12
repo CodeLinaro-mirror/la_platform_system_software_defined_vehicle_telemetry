@@ -120,7 +120,7 @@ mod integration_tests {
 
     use googletest::expect_that;
     use googletest::matchers::{
-        contains, elements_are, empty, eq, is_false, is_true, len, none, some,
+        contains, elements_are, eq, is_empty, is_false, is_true, len, none, some,
     };
 
     use crate::test_utils;
@@ -242,6 +242,6 @@ mod integration_tests {
 
         let removed = generations.handle(MetadataGenerationEvent::RemoveById(gen2.id));
         expect_that!(removed, is_true());
-        expect_that!(generations.0, empty());
+        expect_that!(generations.0, is_empty());
     }
 }
