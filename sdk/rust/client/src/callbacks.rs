@@ -332,8 +332,8 @@ mod tests {
     // In reality the callback would be a function pointer.
     type Callback = u8;
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn call_async_c_api_success() {
         let (tx, rx) = oneshot_callback();
@@ -363,8 +363,8 @@ mod tests {
         expect_that!(result, ok(eq("return value")));
     }
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn call_async_c_api_drop_future() {
         let (tx, rx) = oneshot_callback();
@@ -394,8 +394,8 @@ mod tests {
         result_tx.send(Ok("return value".to_owned()));
     }
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn call_api_with_status_callback_success() {
         let (tx, rx) = oneshot_callback();
@@ -425,8 +425,8 @@ mod tests {
         expect_that!(result, ok(eq("some status message")));
     }
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn call_api_with_status_callback_drop_future() {
         let (tx, rx) = oneshot_callback();
@@ -457,8 +457,8 @@ mod tests {
         }
     }
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn call_api_with_config_list_callback_success() {
         let (tx, rx) = oneshot_callback();
@@ -491,8 +491,8 @@ mod tests {
         expect_that!(result, ok(container_eq(vec!["config1", "config2"])));
     }
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn call_api_with_config_list_callback_drop_future() {
         let (tx, rx) = oneshot_callback();
@@ -526,8 +526,8 @@ mod tests {
         }
     }
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn call_api_with_metrics_report_callback_success() {
         let (tx, rx) = oneshot_callback();
@@ -562,8 +562,8 @@ mod tests {
         expect_that!(result, ok(pat!(MetricsReport { report_number: &123, .. })));
     }
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn call_api_with_metrics_report_callback_drop_future() {
         let (tx, rx) = oneshot_callback();
@@ -599,8 +599,8 @@ mod tests {
         }
     }
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn call_api_with_ready_reports_info_callback_success() {
         let (tx, rx) = oneshot_callback();
@@ -650,8 +650,8 @@ mod tests {
         );
     }
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn call_api_with_ready_reports_info_callback_drop_future() {
         let (tx, rx) = oneshot_callback();

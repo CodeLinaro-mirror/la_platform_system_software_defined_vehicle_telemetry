@@ -108,8 +108,8 @@ mod tests {
 
     use crate::tests::{discover_service, make_context};
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn publish_messages_success() {
         const MESSAGE_COUNT: u32 = 10;
@@ -191,8 +191,8 @@ mod tests {
         );
     }
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn publish_message_failure() {
         const MESSAGE_COUNT: u32 = 10;

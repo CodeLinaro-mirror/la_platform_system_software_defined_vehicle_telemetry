@@ -77,8 +77,8 @@ metrics_report_configs {{
     .unwrap()
 }
 
-#[googletest::test]
 #[sdv_telemetry_test_utils::timeout]
+#[googletest::test]
 #[tokio::test]
 async fn test_deactivation_while_pending() {
     let config = create_metrics_config();

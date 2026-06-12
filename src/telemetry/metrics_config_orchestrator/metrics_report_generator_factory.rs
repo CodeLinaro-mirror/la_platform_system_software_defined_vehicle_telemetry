@@ -432,6 +432,7 @@ mod tests {
         );
     }
 
+    #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn create_success() {
         let factory = create_factory();

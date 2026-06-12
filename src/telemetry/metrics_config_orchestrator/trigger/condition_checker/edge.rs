@@ -398,8 +398,8 @@ mod tests {
         falling_unsupported_3: (Edge::Falling, &STR_1, &INT_0, err(anything())),
     );
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn edge_detection_state_aborts_timeout_task_when_changed() {
         let task = tokio::spawn(future::pending::<()>());
@@ -552,8 +552,8 @@ mod tests {
     }
 
     parameterized_test!(
-        #[googletest::test]
         // Timeout is applied to `run_test`, so no need for #[sdv_telemetry_test_utils::timeout].
+        #[googletest::test]
         #[tokio::test]
         edge_condition_checker_with_default_edge_options,
         |condition_checker_factory,
@@ -645,8 +645,8 @@ mod tests {
     );
 
     parameterized_test!(
-        #[googletest::test]
         // Timeout is applied to `run_test`, so no need for #[sdv_telemetry_test_utils::timeout].
+        #[googletest::test]
         #[tokio::test]
         edge_condition_checker_with_edge_options_for_booleans,
         |condition_checker_factory_factory,
@@ -777,8 +777,8 @@ mod tests {
     );
 
     parameterized_test!(
-        #[googletest::test]
         // Timeout is applied to `run_test`, so no need for #[sdv_telemetry_test_utils::timeout].
+        #[googletest::test]
         #[tokio::test]
         edge_condition_checker_with_edge_options,
         |condition_checker_factory,
@@ -920,8 +920,8 @@ mod tests {
     );
 
     parameterized_test!(
-        #[googletest::test]
         // Timeout is applied to `run_test`, so no need for #[sdv_telemetry_test_utils::timeout].
+        #[googletest::test]
         #[tokio::test]
         edge_condition_checker_with_fire_initial,
         |condition_checker_factory,
@@ -964,8 +964,8 @@ mod tests {
     );
 
     parameterized_test!(
-        #[googletest::test]
         // Timeout is applied to `run_test`, so no need for #[sdv_telemetry_test_utils::timeout].
+        #[googletest::test]
         #[tokio::test]
         edge_condition_checker_with_compare_to_initial_value,
         |condition_checker_factory,
@@ -1076,8 +1076,8 @@ mod tests {
     );
 
     parameterized_test!(
+        // Timeout is applied to `run_test`, so no need for #[sdv_telemetry_test_utils::timeout].
         #[googletest::test]
-        #[sdv_telemetry_test_utils::timeout]
         #[tokio::test]
         edge_condition_checker_with_compare_to_initial_value_and_options,
         |condition_checker_factory,

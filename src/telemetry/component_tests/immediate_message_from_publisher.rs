@@ -222,8 +222,8 @@ impl ServicePublisherAccessor for SlowAccessor {
     }
 }
 
-#[googletest::test]
 #[sdv_telemetry_test_utils::timeout(5_000)]
+#[googletest::test]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn report_is_generated_when_publisher_publishes_immediately() {
     let mut service_publisher_accessor = MockServicePublisherAccessor::new();

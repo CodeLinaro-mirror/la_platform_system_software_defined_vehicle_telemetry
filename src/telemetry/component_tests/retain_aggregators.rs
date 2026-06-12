@@ -260,16 +260,16 @@ async fn run_test(retain_state: bool) -> Vec<i32> {
     results
 }
 
-#[googletest::test]
 #[sdv_telemetry_test_utils::timeout]
+#[googletest::test]
 #[tokio::test]
 async fn test_aggregators_reset_by_default() {
     let results = run_test(false).await;
     expect_that!(results, eq(&vec![3, 4]));
 }
 
-#[googletest::test]
 #[sdv_telemetry_test_utils::timeout]
+#[googletest::test]
 #[tokio::test]
 async fn test_aggregators_retained() {
     let results = run_test(true).await;

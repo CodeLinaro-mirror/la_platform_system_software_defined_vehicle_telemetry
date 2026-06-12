@@ -139,28 +139,28 @@ mod tests {
     // These tests cannot be inside of the `sdv_telemetry_test_utils_macros`, because that crate is
     // a proc macro crate.
 
-    #[tokio::test]
     #[timeout]
+    #[tokio::test]
     async fn timeout_does_not_trigger() {
         sleep(Duration::from_millis(100)).await;
     }
 
-    #[tokio::test]
     #[timeout]
+    #[tokio::test]
     #[should_panic(expected = "Test timeout of 1000ms reached (call stalled for ")]
     async fn timeout_triggers() {
         sleep(Duration::from_millis(1100)).await;
     }
 
-    #[tokio::test]
     #[timeout(100)]
+    #[tokio::test]
     #[should_panic(expected = "Test timeout of 100ms reached (call stalled for ")]
     async fn timeout_triggers_with_explicit_duration() {
         sleep(Duration::from_millis(200)).await;
     }
 
-    #[tokio::test]
     #[timeout(100)]
+    #[tokio::test]
     #[should_panic(expected = "Test timeout of 100ms reached!")]
     async fn timeout_triggers_after_sync_sleep() {
         thread::sleep(Duration::from_millis(200));

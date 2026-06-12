@@ -140,8 +140,8 @@ mod integration_tests {
     use crate::test_utils;
 
     #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
     #[googletest::test]
+    #[tokio::test]
     async fn test_metadata_generation_new() {
         binder::ProcessState::start_thread_pool();
 
@@ -156,8 +156,8 @@ mod integration_tests {
     }
 
     #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
     #[googletest::test]
+    #[tokio::test]
     async fn test_metadata_generation_eq_ignoring_id() {
         binder::ProcessState::start_thread_pool();
 
