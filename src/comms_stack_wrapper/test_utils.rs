@@ -95,7 +95,7 @@ pub(super) async fn register_topic(
     service_name: &str,
     publisher_metadata: MessageMetadata,
 ) -> SdvResult<dt::Publisher> {
-    register_topic_with_message_queue_size(ctx, service_name, publisher_metadata, 2).await
+    register_topic_impl(ctx, service_name, Some(publisher_metadata), 2).await
 }
 
 pub(super) async fn register_topic_with_message_queue_size(
@@ -104,8 +104,23 @@ pub(super) async fn register_topic_with_message_queue_size(
     publisher_metadata: MessageMetadata,
     message_queue_size: u32,
 ) -> SdvResult<dt::Publisher> {
-    let mut unit_registration_args =
-        create_registration_args(service_name, Some(publisher_metadata));
+    register_topic_impl(ctx, service_name, Some(publisher_metadata), message_queue_size).await
+}
+
+pub(super) async fn register_topic_without_metadata(
+    ctx: ContextRef,
+    service_name: &str,
+) -> SdvResult<dt::Publisher> {
+    register_topic_impl(ctx, service_name, None, 2).await
+}
+
+async fn register_topic_impl(
+    ctx: ContextRef,
+    service_name: &str,
+    publisher_metadata: Option<MessageMetadata>,
+    message_queue_size: u32,
+) -> SdvResult<dt::Publisher> {
+    let mut unit_registration_args = create_registration_args(service_name, publisher_metadata);
 
     let mut publisher_unit_metadata = PublisherUnitMetadata::new();
     publisher_unit_metadata.set_message_size(3);

@@ -68,6 +68,7 @@ impl MetadataGeneration {
         Self { id: ID_FACTORY.next().into(), service_type, unit_identifier, metadata }
     }
 
+    #[cfg(all(test, integration_tests))]
     pub(crate) fn eq_ignoring_id(&self, other: &Self) -> bool {
         let Self { service_type, unit_identifier, metadata, id: _ } = self;
         let Self {
