@@ -343,7 +343,7 @@ impl MetadataCache {
 
         let service_name_clone = service_name.clone();
         Ok(match service_name {
-            ServiceName::UnitTypeBased { unit_type, unit_name } => sd
+            ServiceName::UnitTypeBased { unit_type, unit_name, .. } => sd
                 .subscribe_service_unit_change_by_type(&unit_type)
                 .await
                 .with_context(|| {
