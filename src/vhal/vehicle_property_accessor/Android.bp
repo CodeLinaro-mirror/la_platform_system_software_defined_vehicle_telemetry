@@ -104,8 +104,10 @@ rust_test {
         // keep-sorted end
     ],
     test_suites: [
-        "device-tests",
-        "automotive-tests",
+        // keep-sorted start
+        "automotive-sdv-tests",
+        "general-tests",
+        // keep-sorted end
     ],
     test_options: {
         unit_test: true,

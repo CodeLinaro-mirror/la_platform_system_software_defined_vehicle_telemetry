@@ -24,18 +24,6 @@
   ],
   "sdv_telemetry_tests_presubmit": [
     // keep-sorted start block=yes
-
-    // TODO: b/495172020 - Enable this test once IVI tests are supported in TEST_MAPPING.
-    // {
-    //   "name": "sdv_ivi_telemetry_unit_sdk_configurable_publisher_registry_java_test"
-    // },
-    // {
-    //   "name": "sdv_ivi_telemetry_unit_vhal_client_wrapper_test"
-    // },
-    // {
-    //   "name": "sdv_ivi_telemetry_unit_vehicle_property_accessor_test"
-    // },
-
     {
       "name": "sdv_mt_telemetry_lib_unit_test"
     },
@@ -53,9 +41,6 @@
     },
     {
       "name": "sdv_mt_telemetry_unit_platform_abstraction_layer_core_test"
-    },
-    {
-      "name": "sdv_mt_telemetry_unit_platform_abstraction_layer_ivi_test"
     },
     {
       "name": "sdv_mt_telemetry_unit_platform_abstraction_layer_test"
@@ -115,12 +100,6 @@
   ],
   "sdv_telemetry_integration_tests_presubmit": [
     // keep-sorted start block=yes
-
-    // TODO: b/495172020 - Enable this test once IVI tests are supported in TEST_MAPPING.
-    // {
-    //   "name": "sdv_ivi_telemetry_integration_sdk_binder_accessor_java_test"
-    // },
-
     {
       "name": "sdv_mt_telemetry_integration_comms_stack_wrapper_test"
     },
@@ -133,6 +112,34 @@
     {
       "name": "sdv_mt_telemetry_integration_simulator_test"
     }
+    // keep-sorted end
+  ],
+  "sdv_ivi_tests_presubmit": [
+    // keep-sorted start block=yes
+    {
+      "name": "sdv_ivi_telemetry_unit_platform_abstraction_layer_ivi_test"
+    },
+    {
+      "name": "sdv_ivi_telemetry_unit_sdk_configurable_publisher_registry_java_test"
+    },
+    {
+      "name": "sdv_ivi_telemetry_unit_vehicle_property_accessor_test"
+    },
+    {
+      "name": "sdv_ivi_telemetry_unit_vhal_client_wrapper_test"
+    }
+    // keep-sorted end
+  ],
+  "sdv_ivi_integration_tests_presubmit": [
+    // keep-sorted start block=yes
+    {
+      "name": "sdv_ivi_telemetry_integration_sdk_binder_accessor_java_test"
+    }
+    // keep-sorted end
+  ],
+  "sdv_ivi_tests_postsubmit": [
+    // keep-sorted start block=yes
+
     // keep-sorted end
   ]
 }
