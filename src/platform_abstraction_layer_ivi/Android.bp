@@ -46,7 +46,7 @@ rust_library {
 }
 
 rust_test {
-    name: "sdv_mt_telemetry_unit_platform_abstraction_layer_ivi_test",
+    name: "sdv_ivi_telemetry_unit_platform_abstraction_layer_ivi_test",
     defaults: ["libsdv_telemetry_platform_abstraction_layer_ivi_defaults"],
     crate_name: "sdv_telemetry_platform_abstraction_layer_ivi_unit_tests",
     test_options: {
