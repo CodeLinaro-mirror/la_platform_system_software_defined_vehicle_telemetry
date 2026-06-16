@@ -329,7 +329,7 @@ public final class DescriptorGeneratorTest {
         return null;
     }
 
-    private static record ClassParseResult(FileDescriptorSet fds, String messageFullName) {}
+    private record ClassParseResult(FileDescriptorSet fds, String messageFullName) {}
 
     private static ClassParseResult parseGeneratedJavaClass(Path path, String className)
             throws Exception {

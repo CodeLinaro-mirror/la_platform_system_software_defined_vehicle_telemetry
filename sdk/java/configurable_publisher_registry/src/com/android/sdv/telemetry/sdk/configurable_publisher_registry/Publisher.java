@@ -160,7 +160,7 @@ public abstract class Publisher<T, U> {
         };
     }
 
-    private final IConfigurablePublisherSubscription subscribe(
+    private IConfigurablePublisherSubscription subscribe(
             Optional<U> config, ISubscriber subscriberBinder) {
         var subscriber =
                 new Flow.Subscriber<T>() {
