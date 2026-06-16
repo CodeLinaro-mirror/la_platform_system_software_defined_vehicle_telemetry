@@ -613,7 +613,7 @@ mod tests {
     use futures::future::{self, BoxFuture, FutureExt};
     use google_sdv_telemetry::aidl::google::sdv::telemetry::status::TelemetryServiceStatus::TelemetryServiceStatus;
     use googletest::assert_that;
-    use googletest::matchers::{anything, container_eq, empty, eq, err, ok, pat};
+    use googletest::matchers::{anything, container_eq, eq, err, is_empty, ok, pat};
     use protobuf::Message;
     use rand::seq::SliceRandom;
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
@@ -1607,14 +1607,14 @@ mod tests {
         let inactive_configs = test_environment.manager.get_inactive_metrics_config_uuids().await;
 
         assert_that!(inactive_configs, container_eq([*UUID]));
-        assert_that!(active_configs, empty());
+        assert_that!(active_configs, is_empty());
         assert_eq!(test_environment.get_num_get_active_config_calls(), 2);
 
         test_environment.manager.activate_metrics_config(&UUID.to_string()).await.unwrap();
         let active_configs = test_environment.manager.get_active_metrics_config_uuids().await;
         let inactive_configs = test_environment.manager.get_inactive_metrics_config_uuids().await;
 
-        assert_that!(inactive_configs, empty());
+        assert_that!(inactive_configs, is_empty());
         assert_that!(active_configs, container_eq([*UUID]));
         assert_eq!(test_environment.get_num_get_active_config_calls(), 4);
     }

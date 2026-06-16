@@ -101,7 +101,6 @@ rust_test {
     test_options: {
         unit_test: true,
     },
-    system_ext_specific: true,
     vendor_available: false,
     product_available: false,
     // Requires root so the test can create required directories in

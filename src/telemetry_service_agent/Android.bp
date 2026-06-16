@@ -70,7 +70,6 @@ rust_binary {
         "platform_abstraction_layer_core",
     ],
     required: ["com.google.sdv.telemetry"],
-    system_ext_specific: true,
     rustlibs: [
         // keep-sorted start
         "libfutures",
@@ -98,6 +97,5 @@ rust_binary {
         "libsdv_telemetry_vehicle_property_accessor",
         // keep-sorted end
     ],
-    system_ext_specific: true,
     min_sdk_version: "35",
 }
