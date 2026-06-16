@@ -139,7 +139,6 @@ mod tests {
     impl Trait for ImplB {}
 
     #[googletest::test]
-    #[test]
     fn downcast_ref_works() {
         let a_123 = Box::new(ImplA { n: 123 }) as Box<dyn Trait>;
 
@@ -151,7 +150,6 @@ mod tests {
     }
 
     #[googletest::test]
-    #[test]
     fn downcast_ref_prints_good_description_on_failure() {
         let a_123 = Box::new(ImplA { n: 123 }) as Box<dyn Trait>;
 

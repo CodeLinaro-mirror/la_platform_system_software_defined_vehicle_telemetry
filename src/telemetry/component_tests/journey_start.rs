@@ -272,8 +272,8 @@ stop_trigger_name: "falling_trigger"
     .unwrap()
 }
 
-#[googletest::test]
 #[sdv_telemetry_test_utils::timeout]
+#[googletest::test]
 #[tokio::test]
 async fn test_journey_start() {
     let config = create_metrics_config();

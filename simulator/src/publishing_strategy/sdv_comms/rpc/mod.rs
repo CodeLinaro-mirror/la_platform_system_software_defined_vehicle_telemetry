@@ -110,8 +110,8 @@ mod tests {
         )
     }
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn publish_messages_success() {
         let expected_messages =
@@ -181,8 +181,8 @@ mod tests {
         );
     }
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn publish_message_failure() {
         let ctx = make_context().await;

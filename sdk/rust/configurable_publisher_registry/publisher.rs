@@ -261,8 +261,8 @@ mod tests {
     }
 
     #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
     #[googletest::test]
+    #[tokio::test]
     async fn handles_multiple_subscriptions_and_on_demand_calls() {
         let (tx, rx) = oneshot_callback();
         let mut registry_mock = MockIConfigurablePublisherRegistry::new();

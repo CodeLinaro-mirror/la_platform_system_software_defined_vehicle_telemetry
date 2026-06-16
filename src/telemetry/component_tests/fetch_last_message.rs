@@ -162,8 +162,8 @@ static CONFIG_UUIDS: LazyLock<[MetricsConfigUuid; 3]> = LazyLock::new(|| {
 });
 
 parameterized_test!(
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     fetch_last_message_works_with_concurrent_metrics_configs_for_same_publisher,
 

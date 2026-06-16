@@ -657,8 +657,8 @@ mod integration_tests {
     }
 
     parameterized_test!(
-        #[googletest::test]
         #[sdv_telemetry_test_utils::timeout]
+        #[googletest::test]
         #[tokio::test]
         get_metadata_success,
 

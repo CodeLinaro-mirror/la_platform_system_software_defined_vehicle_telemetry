@@ -126,8 +126,8 @@ mod integration_tests {
     use crate::test_utils;
 
     #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
     #[googletest::test]
+    #[tokio::test]
     async fn test_new_and_get() {
         binder::ProcessState::start_thread_pool();
 
@@ -151,8 +151,8 @@ mod integration_tests {
     }
 
     #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
     #[googletest::test]
+    #[tokio::test]
     async fn test_handle_update() {
         binder::ProcessState::start_thread_pool();
 
@@ -185,8 +185,8 @@ mod integration_tests {
     }
 
     #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
     #[googletest::test]
+    #[tokio::test]
     async fn test_handle_remove_by_unit_identifier_and_service_type() {
         binder::ProcessState::start_thread_pool();
 
@@ -218,8 +218,8 @@ mod integration_tests {
     }
 
     #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
     #[googletest::test]
+    #[tokio::test]
     async fn test_handle_remove_by_id() {
         binder::ProcessState::start_thread_pool();
 

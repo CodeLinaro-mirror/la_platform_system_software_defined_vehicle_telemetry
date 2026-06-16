@@ -1740,8 +1740,8 @@ mod tests_with_mockall {
     }
 
     parameterized_test!(
-        #[googletest::test]
         #[sdv_telemetry_test_utils::timeout]
+        #[googletest::test]
         #[tokio::test]
         subscribing_thrice_times_with_fetch_last_message_and_there_are_multiple_messages,
 
@@ -1886,8 +1886,8 @@ mod tests_with_mockall {
     );
 
     parameterized_test!(
-        #[googletest::test]
         #[sdv_telemetry_test_utils::timeout]
+        #[googletest::test]
         #[tokio::test]
         fetch_last_message_works,
 

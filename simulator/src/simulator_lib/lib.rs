@@ -459,6 +459,7 @@ mod tests {
     use tempfile::tempdir;
 
     parameterized_test!(
+        #[sdv_telemetry_test_utils::timeout]
         #[tokio::test]
         test_get_simulator_actions,
 
