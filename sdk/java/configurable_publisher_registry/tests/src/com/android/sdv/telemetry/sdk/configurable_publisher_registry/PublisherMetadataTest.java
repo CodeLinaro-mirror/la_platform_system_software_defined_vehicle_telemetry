@@ -29,7 +29,7 @@ public class PublisherMetadataTest {
     @Test
     public void publisherMetadata_create_setsPropertiesCorrectly() {
         PublisherName name = new PublisherName("testService");
-        byte[] fileDescriptorSet = new byte[] {1, 2, 3};
+        byte[] fileDescriptorSet = {1, 2, 3};
         String messageFullName = "testMessageType";
         boolean supportsOnDemandFetching = true;
 
@@ -46,7 +46,7 @@ public class PublisherMetadataTest {
     @Test
     public void toAidl_validMetadata_returnsPublisherInfo() {
         PublisherName name = new PublisherName("testService2");
-        byte[] fileDescriptorSet = new byte[] {4, 5, 6};
+        byte[] fileDescriptorSet = {4, 5, 6};
         String messageFullName = "testMessageType2";
         boolean supportsOnDemandFetching = false;
 
