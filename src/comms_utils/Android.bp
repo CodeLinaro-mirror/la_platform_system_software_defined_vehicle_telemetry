@@ -35,6 +35,7 @@ rust_defaults {
         "libbinder_tokio_rs",
         "liblog_rust",
         "libsdv_comms_ctx_impl",
+        "libsdv_comms_id_validator",
         "libsdv_comms_rs",
         "libtokio",
         // keep-sorted end

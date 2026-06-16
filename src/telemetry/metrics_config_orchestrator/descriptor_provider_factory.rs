@@ -290,4 +290,28 @@ mod tests {
 
         assert_eq!(res.proto(), TestMessage::descriptor().proto());
     }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn test_validate_config_with_topic_success() {
+        let mut publisher = SourceProto::new();
+        PUBLISHER_1.clone_into(&mut publisher.name);
+        publisher.mut_data_source().source_identifier =
+            "com.google.sdv.telemetry.test.TestMessage#TestMessage[my-topic]".to_string();
+
+        let descriptor_provider_factory = DescriptorProviderFactoryImpl;
+        let descriptor_provider = descriptor_provider_factory
+            .create(
+                get_test_file_descriptors(),
+                &[publisher],
+                &create_service_publisher_accessor(TestMessage::descriptor()),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            descriptor_provider.get_descriptor(PUBLISHER_1).unwrap().unwrap().proto(),
+            TestMessage::descriptor().proto()
+        )
+    }
 }
