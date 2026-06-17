@@ -251,8 +251,8 @@ async fn reset_on_get_works_when_reading_is_triggered_independently() {
     expect_that!(get_report_data::<Int64Value>(&report5).value, eq(0));
 }
 
-#[googletest::test]
 #[sdv_telemetry_test_utils::timeout]
+#[googletest::test]
 #[tokio::test]
 async fn reset_on_get_works_when_aggregator_chain_triggers_reading() {
     //     DS_A

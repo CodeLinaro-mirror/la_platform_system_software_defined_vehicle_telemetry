@@ -687,6 +687,7 @@ mod tests {
         assert_matches!(&res, NodeValue::Bool(value) if *value);
     }
 
+    #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn evaluate_caches_asynchronous_provider_message() {
         let message_provider = Arc::new(MockMessageProvider::new());

@@ -78,7 +78,13 @@ fn prepare_registration_args(
     file_descriptors: Vec<FileDescriptorProto>,
 ) -> anyhow::Result<(UnitType, String, MessageMetadata)> {
     match ServiceName::parse(service_name)? {
-        ServiceName::UnitTypeBased { unit_type, unit_name } => {
+        ServiceName::UnitTypeBased { unit_type, unit_name, is_topic } => {
+            if is_topic {
+                bail!(
+                    "Unsupported service name format. Topics are not supported by the simulator."
+                );
+            }
+
             let metadata = MessageMetadata {
                 file_descriptors,
                 message_full_name: format!(".{}", message_name),
@@ -163,8 +169,8 @@ mod tests {
         service_unit.to_owned()
     }
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn factory_create_sdv_comms_data_tunnel_returns_some() {
         let mut factory = PublishingStrategyFactoryImpl::new(make_context);
@@ -184,8 +190,8 @@ mod tests {
         );
     }
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn factory_create_sdv_comms_rpc_returns_some() {
         let mut factory = PublishingStrategyFactoryImpl::new(make_context);
@@ -200,8 +206,8 @@ mod tests {
         );
     }
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn factory_create_configurable_publisher_registry_returns_none() {
         let mut factory = PublishingStrategyFactoryImpl::new(make_context);

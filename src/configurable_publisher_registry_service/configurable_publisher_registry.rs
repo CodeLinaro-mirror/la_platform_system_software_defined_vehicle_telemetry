@@ -511,8 +511,8 @@ mod tests {
     }
 
     parameterized_test!(
-        #[googletest::test]
         #[sdv_telemetry_test_utils::timeout]
+        #[googletest::test]
         #[tokio::test]
         register_publisher_success,
 
@@ -906,8 +906,8 @@ mod tests {
         );
     }
 
-    #[googletest::test]
     #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
     #[tokio::test]
     async fn register_publisher_conflicting_file_descriptor_sources_fails() {
         let configurable_publisher_registry = Arc::new(ConfigurablePublisherRegistry::new());

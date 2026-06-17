@@ -372,7 +372,7 @@ impl CommsStackAccessor {
     ) -> Option<ServiceUnitDefinition> {
         let sd = ServiceDiscoveryManager::new(ctx);
         match service_name {
-            ServiceName::UnitTypeBased { unit_type, unit_name } => {
+            ServiceName::UnitTypeBased { unit_type, unit_name, .. } => {
                 let mut units = sd
                     .list_units_by_type(unit_type)
                     .filter(|service_unit| {
@@ -657,8 +657,8 @@ mod integration_tests {
     }
 
     parameterized_test!(
-        #[googletest::test]
         #[sdv_telemetry_test_utils::timeout]
+        #[googletest::test]
         #[tokio::test]
         get_metadata_success,
 
@@ -1562,8 +1562,11 @@ mod integration_tests {
         let ctx = test_utils::make_context().await;
         let unit_type = test_utils::make_unique_unit_type();
 
-        let service_name =
-            ServiceName::UnitTypeBased { unit_type: unit_type.clone(), unit_name: None };
+        let service_name = ServiceName::UnitTypeBased {
+            unit_type: unit_type.clone(),
+            unit_name: None,
+            is_topic: false,
+        };
         let result = CommsStackAccessor::discover_service(ctx, &service_name).await;
 
         assert!(result.is_none(), "Unexpected result: {result:?}");
@@ -1599,8 +1602,11 @@ mod integration_tests {
         .await
         .unwrap();
 
-        let service_name =
-            ServiceName::UnitTypeBased { unit_type: unit_type.clone(), unit_name: None };
+        let service_name = ServiceName::UnitTypeBased {
+            unit_type: unit_type.clone(),
+            unit_name: None,
+            is_topic: false,
+        };
         let result = CommsStackAccessor::discover_service(ctx, &service_name).await;
 
         let service_unit_definition = result.unwrap();
@@ -1624,8 +1630,11 @@ mod integration_tests {
             test_utils::PublisherType::DataTunnel,
         );
 
-        let service_name =
-            ServiceName::UnitTypeBased { unit_type: unit_type.clone(), unit_name: None };
+        let service_name = ServiceName::UnitTypeBased {
+            unit_type: unit_type.clone(),
+            unit_name: None,
+            is_topic: false,
+        };
         let result = CommsStackAccessor::discover_service(ctx, &service_name).await;
 
         assert!(result.is_none(), "Unexpected result: {result:?}");
@@ -1642,6 +1651,7 @@ mod integration_tests {
         let service_name = ServiceName::UnitTypeBased {
             unit_type: unit_type.clone(),
             unit_name: Some(UNIT_NAME.to_owned()),
+            is_topic: false,
         };
         let result = CommsStackAccessor::discover_service(ctx, &service_name).await;
 
@@ -1682,6 +1692,7 @@ mod integration_tests {
         let service_name = ServiceName::UnitTypeBased {
             unit_type: unit_type.clone(),
             unit_name: Some(UNIT_NAME.to_owned()),
+            is_topic: false,
         };
         let result = CommsStackAccessor::discover_service(ctx, &service_name).await;
 
@@ -1712,6 +1723,7 @@ mod integration_tests {
         let service_name = ServiceName::UnitTypeBased {
             unit_type: unit_type.clone(),
             unit_name: Some(UNIT_NAME.to_owned()),
+            is_topic: false,
         };
         let result = CommsStackAccessor::discover_service(ctx, &service_name).await;
 

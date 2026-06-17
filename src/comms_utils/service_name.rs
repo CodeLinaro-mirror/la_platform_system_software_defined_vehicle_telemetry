@@ -17,6 +17,7 @@
 use anyhow::{Context, anyhow};
 use sdv_comms::id::ServiceFqin;
 use sdv_comms::sd::UnitType;
+use sdv_comms_id_validator::topic_name_validation::validate_topic_name;
 use std::fmt;
 use std::str::FromStr;
 
@@ -29,6 +30,8 @@ pub enum ServiceName {
         unit_type: UnitType,
         /// Optionally, the service's unit name.
         unit_name: Option<String>,
+        /// Whether this represents a topic.
+        is_topic: bool,
     },
     /// The service is addressed via its FQIN and unit name.
     FqinBased {
@@ -40,6 +43,14 @@ pub enum ServiceName {
 }
 
 impl ServiceName {
+    /// Returns true if this service name represents a topic.
+    pub fn is_topic(&self) -> bool {
+        match self {
+            Self::UnitTypeBased { is_topic, .. } => *is_topic,
+            _ => false,
+        }
+    }
+
     /// Tries to parse a string into a `ServiceName`.
     pub fn parse(input: &str) -> anyhow::Result<Self> {
         if input.contains(':') {
@@ -50,13 +61,31 @@ impl ServiceName {
                 .with_context(|| "Failed to parse FQIN.")
                 .map(|fqin| Self::FqinBased { fqin, unit_name: unit_name.to_owned() })
         } else {
+            if input.ends_with(']') {
+                if let Some(bracket_idx) = input.rfind('[') {
+                    let unit_type_str = &input[..bracket_idx];
+                    let topic_name = &input[bracket_idx + 1..input.len() - 1];
+
+                    validate_topic_name(topic_name)
+                        .with_context(|| format!("Invalid topic name '{topic_name}'"))?;
+
+                    return UnitType::from_str(unit_type_str)
+                        .with_context(|| "Failed to parse Unit Type.")
+                        .map(|unit_type| Self::UnitTypeBased {
+                            unit_type,
+                            unit_name: Some(topic_name.to_owned()),
+                            is_topic: true,
+                        });
+                }
+            }
+
             let (unit_type, unit_name) = input
                 .rsplit_once("|")
                 .map(|(unit_type, unit_name)| (unit_type, Some(unit_name.to_owned())))
                 .unwrap_or((input, None));
             UnitType::from_str(unit_type)
                 .with_context(|| "Failed to parse Unit Type.")
-                .map(|unit_type| Self::UnitTypeBased { unit_type, unit_name })
+                .map(|unit_type| Self::UnitTypeBased { unit_type, unit_name, is_topic: false })
         }
     }
 }
@@ -64,12 +93,20 @@ impl ServiceName {
 impl fmt::Display for ServiceName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnitTypeBased { unit_type, unit_name } => {
-                write!(
-                    f,
-                    "UnitTypeBased(unit_type: {unit_type}, unit_name: {})",
-                    unit_name.as_deref().unwrap_or("N/A")
-                )
+            Self::UnitTypeBased { unit_type, unit_name, is_topic } => {
+                if *is_topic {
+                    write!(
+                        f,
+                        "UnitTypeBased(unit_type: {unit_type}, topic_name: {})",
+                        unit_name.as_deref().unwrap_or("N/A")
+                    )
+                } else {
+                    write!(
+                        f,
+                        "UnitTypeBased(unit_type: {unit_type}, unit_name: {})",
+                        unit_name.as_deref().unwrap_or("N/A")
+                    )
+                }
             }
             Self::FqinBased { fqin, unit_name } => {
                 write!(f, "FqinBased(fqin: {fqin}, unit_name: {unit_name})")
@@ -130,6 +167,7 @@ mod tests {
                     &ServiceName::UnitTypeBased{
                         unit_type: UnitType::from_str("com.google.sdv.telemetry.tests.Blah#Blubb").unwrap(),
                         unit_name: None,
+                        is_topic: false,
                     }
                 )
             ),
@@ -140,10 +178,27 @@ mod tests {
                 eq(
                     &ServiceName::UnitTypeBased{
                         unit_type: UnitType::from_str("com.google.sdv.telemetry.tests.Blah#Blubb").unwrap(),
-                        unit_name: Some("the-unit-name".to_owned())
+                        unit_name: Some("the-unit-name".to_owned()),
+                        is_topic: false,
                     }
                 )
             ),
+        ),
+        test_parse_topic_success: (
+            "com.google.test.Bundle#Type[mytopic]",
+            ok(
+                eq(
+                    &ServiceName::UnitTypeBased{
+                        unit_type: UnitType::from_str("com.google.test.Bundle#Type").unwrap(),
+                        unit_name: Some("mytopic".to_owned()),
+                        is_topic: true,
+                    }
+                )
+            ),
+        ),
+        test_parse_topic_invalid: (
+            "com.google.test.Bundle#Type[My_Invalid_Topic]",
+            err(anything()),
         ),
     );
 }

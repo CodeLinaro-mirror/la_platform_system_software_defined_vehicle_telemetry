@@ -766,8 +766,8 @@ mod tests {
     }
 
     parameterized_test!(
-        #[googletest::test]
         #[sdv_telemetry_test_utils::timeout]
+        #[googletest::test]
         #[tokio::test]
         activate,
 
@@ -848,8 +848,8 @@ mod tests {
     );
 
     parameterized_test!(
-        #[googletest::test]
         #[sdv_telemetry_test_utils::timeout]
+        #[googletest::test]
         #[tokio::test]
         activate_evaluates_initial_expression,
 

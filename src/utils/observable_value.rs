@@ -103,9 +103,9 @@ mod tests {
         expect_that!(observable.get(), some(eq(&1337)));
     }
 
+    #[sdv_telemetry_test_utils::timeout]
     #[googletest::test]
     #[tokio::test]
-    #[sdv_telemetry_test_utils::timeout]
     async fn observe_receives_new_values() {
         let mut observable = ObservableValue::<i32, 1>::new();
         let mut observer = observable.observe();
@@ -117,9 +117,9 @@ mod tests {
         expect_that!(observer.next().await, some(ok(eq(&2))));
     }
 
+    #[sdv_telemetry_test_utils::timeout]
     #[googletest::test]
     #[tokio::test]
-    #[sdv_telemetry_test_utils::timeout]
     async fn observe_after_set_does_not_receive_current_value() {
         let mut observable = ObservableValue::<i32, 1>::new();
         observable.set(42);
@@ -136,9 +136,9 @@ mod tests {
         expect_that!(observer.next().await, some(ok(eq(&1337))), "It should receive new values.");
     }
 
+    #[sdv_telemetry_test_utils::timeout]
     #[googletest::test]
     #[tokio::test]
-    #[sdv_telemetry_test_utils::timeout]
     async fn multiple_observers_receive_values() {
         let mut observable = ObservableValue::<String, 1>::new();
         let mut observer1 = observable.observe();
@@ -153,9 +153,9 @@ mod tests {
         expect_that!(observer2.next().await, some(ok(eq("world"))));
     }
 
+    #[sdv_telemetry_test_utils::timeout]
     #[googletest::test]
     #[tokio::test]
-    #[sdv_telemetry_test_utils::timeout]
     async fn stream_ends_on_drop() {
         let observable = ObservableValue::<i32, 1>::new();
         let mut observer = observable.observe();
@@ -165,9 +165,9 @@ mod tests {
         expect_that!(observer.next().await, none());
     }
 
+    #[sdv_telemetry_test_utils::timeout]
     #[googletest::test]
     #[tokio::test]
-    #[sdv_telemetry_test_utils::timeout]
     async fn lagging_observer_drops_values() {
         const CAPACITY: usize = 2;
         let mut observable = ObservableValue::<&'static str, CAPACITY>::new();

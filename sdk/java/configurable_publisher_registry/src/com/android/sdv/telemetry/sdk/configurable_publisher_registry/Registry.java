@@ -51,13 +51,13 @@ public final class Registry {
      * @return A registration object that can be used to unregister this publisher
      * @throws RemoteException If the registration fails
      */
-    public final Registration register(Publisher<?, ?> publisher) throws RemoteException {
+    public Registration register(Publisher<?, ?> publisher) throws RemoteException {
         PublisherMetadata metadata = publisher.getMetadata();
         mRegistryBinder.registerPublisher(metadata.toAidl(), publisher.toBinder());
         return new Registration(this, metadata.name());
     }
 
-    final void unregister(PublisherName publisherName) throws RemoteException {
+    void unregister(PublisherName publisherName) throws RemoteException {
         mRegistryBinder.unregisterPublisher(publisherName.value());
     }
 }

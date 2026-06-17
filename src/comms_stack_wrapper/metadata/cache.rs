@@ -360,7 +360,7 @@ impl MetadataCache {
 
         let service_name_clone = service_name.clone();
         Ok(match service_name {
-            ServiceName::UnitTypeBased { unit_type, unit_name } => sd
+            ServiceName::UnitTypeBased { unit_type, unit_name, .. } => sd
                 .subscribe_service_unit_change_by_type(&unit_type)
                 .await
                 .with_context(|| {
@@ -485,8 +485,8 @@ mod tests {
     }
 
     #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
     #[googletest::test]
+    #[tokio::test]
     async fn get_or_fetch_current_success() {
         binder::ProcessState::start_thread_pool();
 
@@ -519,8 +519,8 @@ mod tests {
     }
 
     #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
     #[googletest::test]
+    #[tokio::test]
     async fn get_or_fetch_current_removes_on_unregistration() {
         binder::ProcessState::start_thread_pool();
 
@@ -554,8 +554,8 @@ mod tests {
     }
 
     #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
     #[googletest::test]
+    #[tokio::test]
     async fn get_or_fetch_current_updates_on_service_change() {
         binder::ProcessState::start_thread_pool();
 
@@ -597,8 +597,8 @@ mod tests {
     }
 
     #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
     #[googletest::test]
+    #[tokio::test]
     async fn remove_generation_success() {
         binder::ProcessState::start_thread_pool();
 
@@ -625,8 +625,8 @@ mod tests {
     }
 
     #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
     #[googletest::test]
+    #[tokio::test]
     async fn remove_generation_wrong_id() {
         binder::ProcessState::start_thread_pool();
 
@@ -657,8 +657,8 @@ mod tests {
     }
 
     #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
     #[googletest::test]
+    #[tokio::test]
     async fn get_or_fetch_current_initially_none_updates_on_registration() {
         binder::ProcessState::start_thread_pool();
 
@@ -694,8 +694,8 @@ mod tests {
     }
 
     #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
     #[googletest::test]
+    #[tokio::test]
     async fn get_or_fetch_current_concurrent_calls() {
         binder::ProcessState::start_thread_pool();
 
@@ -749,8 +749,8 @@ mod tests {
     }
 
     #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
     #[googletest::test]
+    #[tokio::test]
     async fn stream_updates_when_publisher_vanishes_and_reappears() {
         binder::ProcessState::start_thread_pool();
 
@@ -778,8 +778,8 @@ mod tests {
     }
 
     #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
     #[googletest::test]
+    #[tokio::test]
     async fn stream_updates_when_multiple_publishers_appear() {
         binder::ProcessState::start_thread_pool();
 
@@ -837,8 +837,8 @@ mod tests {
     }
 
     #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
     #[googletest::test]
+    #[tokio::test]
     async fn get_or_fetch_current_queries_vsidl_provider_exactly_once() {
         binder::ProcessState::start_thread_pool();
 

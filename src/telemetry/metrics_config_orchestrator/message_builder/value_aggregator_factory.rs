@@ -948,7 +948,6 @@ mod tests {
 
     parameterized_test!(
         #[googletest::test]
-        #[test]
         is_compatible,
 
         |base: &NodeValueType, actual: &NodeValueType, expected: bool| {

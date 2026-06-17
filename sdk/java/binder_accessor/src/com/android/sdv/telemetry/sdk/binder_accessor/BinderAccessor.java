@@ -22,5 +22,5 @@ public final class BinderAccessor {
         System.loadLibrary("sdv_telemetry_sdk_binder_accessor_java_jni");
     }
 
-    public static final native IBinder getService(String name);
+    public static native IBinder getService(String name);
 }

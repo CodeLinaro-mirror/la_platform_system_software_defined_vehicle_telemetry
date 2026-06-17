@@ -312,8 +312,8 @@ mod tests {
     }
 
     parameterized_test!(
-        #[googletest::test]
         #[sdv_telemetry_test_utils::timeout]
+        #[googletest::test]
         #[tokio::test]
         run_with_publishing_strategy,
 

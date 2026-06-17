@@ -31,21 +31,21 @@ public class PassthroughCodecTest {
 
     @Test
     public void encode_validInput_returnsInputBytes() {
-        byte[] input = new byte[] {1, 2, 3};
+        byte[] input = {1, 2, 3};
         byte[] encoded = mCodec.encode(input);
         assertThat(encoded).isEqualTo(input);
     }
 
     @Test
     public void decode_validInput_returnsInputBytes() {
-        byte[] input = new byte[] {4, 5, 6};
+        byte[] input = {4, 5, 6};
         byte[] decoded = mCodec.decode(input);
         assertThat(decoded).isEqualTo(input);
     }
 
     @Test
     public void roundtrip_validInput_preservesMessage() {
-        byte[] input = new byte[] {1, 2, 3};
+        byte[] input = {1, 2, 3};
         byte[] encoded = mCodec.encode(input);
         byte[] decoded = mCodec.decode(encoded);
         assertThat(decoded).isEqualTo(input);

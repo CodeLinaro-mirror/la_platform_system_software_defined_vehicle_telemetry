@@ -157,7 +157,7 @@ fn create_registration_args(
 ) -> UnitRegistrationArgs {
     let (unit_type, unit_name) = match_unwrap!(
         ServiceName::parse(service_name).unwrap(),
-        ServiceName::UnitTypeBased { unit_type, unit_name: Some(unit_name) } => (unit_type, unit_name)
+        ServiceName::UnitTypeBased { unit_type, unit_name: Some(unit_name), is_topic: false } => (unit_type, unit_name)
     );
 
     let mut unit_registration_args = UnitRegistrationArgs::new();
@@ -234,7 +234,7 @@ pub(super) fn create_publisher_in_new_process(
 
     let (unit_type, unit_name) = match_unwrap!(
         ServiceName::parse(&service_name).unwrap(),
-        ServiceName::UnitTypeBased { unit_type, unit_name: Some(unit_name) } => (unit_type, unit_name)
+        ServiceName::UnitTypeBased { unit_type, unit_name: Some(unit_name), is_topic: false } => (unit_type, unit_name)
     );
     let unit_type = unit_type.to_string();
 
@@ -294,7 +294,7 @@ pub(super) async fn create_metadata_generation(
 
     let unit_type = match_unwrap!(
         ServiceName::parse(&service_name).unwrap(),
-        ServiceName::UnitTypeBased { unit_type, .. } => unit_type
+        ServiceName::UnitTypeBased { unit_type, is_topic: false, .. } => unit_type
     );
 
     let publisher =

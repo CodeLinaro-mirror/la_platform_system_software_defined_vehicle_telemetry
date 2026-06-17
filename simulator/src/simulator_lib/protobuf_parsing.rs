@@ -308,7 +308,6 @@ mod tests {
 
     parameterized_test!(
         #[googletest::test]
-        #[test]
         parse_descriptor_protos,
         |config: MetricsConfig, expected_message_descriptor_names: &[String]| {
             let result = parse_descriptor_protos(&config, OsStr::new("file_name"));
