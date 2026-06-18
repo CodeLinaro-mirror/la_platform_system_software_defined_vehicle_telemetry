@@ -372,12 +372,16 @@ impl CommsStackAccessor {
     ) -> Option<ServiceUnitDefinition> {
         let sd = ServiceDiscoveryManager::new(ctx);
         match service_name {
-            ServiceName::UnitTypeBased { unit_type, unit_name, is_topic } => {
+            ServiceName::UnitTypeBased { unit_type, unit_name, source_type } => {
                 let mut units = sd
                     .list_units_by_type(unit_type)
                     .filter(|service_unit| {
                         future::ready(unit_name.as_ref().is_none_or(|unit_name_to_match| {
-                            crate::is_matching_unit(service_unit, unit_name_to_match, *is_topic)
+                            crate::is_matching_unit(
+                                service_unit,
+                                unit_name_to_match,
+                                source_type.as_ref(),
+                            )
                         }))
                     })
                     // We only care about whether there are 0, 1, or 2+ matching units, since we
@@ -1565,7 +1569,7 @@ mod integration_tests {
         let service_name = ServiceName::UnitTypeBased {
             unit_type: unit_type.clone(),
             unit_name: None,
-            is_topic: false,
+            source_type: None,
         };
         let result = CommsStackAccessor::discover_service(ctx, &service_name).await;
 
@@ -1605,7 +1609,7 @@ mod integration_tests {
         let service_name = ServiceName::UnitTypeBased {
             unit_type: unit_type.clone(),
             unit_name: None,
-            is_topic: false,
+            source_type: None,
         };
         let result = CommsStackAccessor::discover_service(ctx, &service_name).await;
 
@@ -1633,7 +1637,7 @@ mod integration_tests {
         let service_name = ServiceName::UnitTypeBased {
             unit_type: unit_type.clone(),
             unit_name: None,
-            is_topic: false,
+            source_type: None,
         };
         let result = CommsStackAccessor::discover_service(ctx, &service_name).await;
 
@@ -1651,7 +1655,7 @@ mod integration_tests {
         let service_name = ServiceName::UnitTypeBased {
             unit_type: unit_type.clone(),
             unit_name: Some(UNIT_NAME.to_owned()),
-            is_topic: false,
+            source_type: None,
         };
         let result = CommsStackAccessor::discover_service(ctx, &service_name).await;
 
@@ -1692,7 +1696,7 @@ mod integration_tests {
         let service_name = ServiceName::UnitTypeBased {
             unit_type: unit_type.clone(),
             unit_name: Some(UNIT_NAME.to_owned()),
-            is_topic: false,
+            source_type: None,
         };
         let result = CommsStackAccessor::discover_service(ctx, &service_name).await;
 
@@ -1723,7 +1727,7 @@ mod integration_tests {
         let service_name = ServiceName::UnitTypeBased {
             unit_type: unit_type.clone(),
             unit_name: Some(UNIT_NAME.to_owned()),
-            is_topic: false,
+            source_type: None,
         };
         let result = CommsStackAccessor::discover_service(ctx, &service_name).await;
 

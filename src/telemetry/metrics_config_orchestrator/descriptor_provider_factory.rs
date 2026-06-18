@@ -297,7 +297,7 @@ mod tests {
         let mut publisher = SourceProto::new();
         PUBLISHER_1.clone_into(&mut publisher.name);
         publisher.mut_data_source().source_identifier =
-            "com.google.sdv.telemetry.test.TestMessage#TestMessage[my-topic]".to_string();
+            "pubsub:com.google.sdv.telemetry.test.TestMessage#TestMessage[my-topic]".to_string();
 
         let descriptor_provider_factory = DescriptorProviderFactoryImpl;
         let descriptor_provider = descriptor_provider_factory

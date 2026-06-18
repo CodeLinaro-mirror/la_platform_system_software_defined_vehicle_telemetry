@@ -991,7 +991,7 @@ async fn telemetry_service_topic_based_subscription_success() {
     .await
     .unwrap();
 
-    run_vector_aggregation_test(publisher, format!("{unit_type}[{TOPIC_NAME}]")).await;
+    run_vector_aggregation_test(publisher, format!("pubsub:{unit_type}[{TOPIC_NAME}]")).await;
 }
 
 #[sdv_telemetry_test_utils::timeout(100_000)]
