@@ -53,6 +53,7 @@ impl PublishingStrategy for PublishingStrategyImpl {
             self.ctx,
             &unit_type,
             &unit_name,
+            None,
             self.message_count,
             self.message_size,
             metadata.write_to_bytes()?,

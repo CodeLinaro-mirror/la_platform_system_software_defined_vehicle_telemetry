@@ -807,6 +807,7 @@ async fn create_publisher(
     ctx: ContextRef,
     unit_type: &UnitType,
     unit_name: &str,
+    topic_name: Option<String>,
     publisher_metadata: MessageMetadata,
 ) -> anyhow::Result<DataTunnelPublisher> {
     let publisher_metadata = {
@@ -814,8 +815,16 @@ async fn create_publisher(
         publisher_metadata.write_to_vec(&mut vec)?;
         vec
     };
-    DataTunnelPublisher::register_topic(ctx, unit_type, unit_name, 100, 100, publisher_metadata)
-        .await
+    DataTunnelPublisher::register_topic(
+        ctx,
+        unit_type,
+        unit_name,
+        topic_name,
+        100,
+        100,
+        publisher_metadata,
+    )
+    .await
 }
 
 fn get_int_field_value(message: &dyn MessageDyn, name: &str) -> i32 {
@@ -920,6 +929,7 @@ async fn telemetry_service_vector_aggregation() {
         ctx,
         &unit_type,
         UNIT_NAME,
+        None,
         MessageMetadata {
             file_descriptors: vec![test_message::file_descriptor().proto().clone()],
             message_full_name: format!(".{}", TestMessage::descriptor().full_name()),
@@ -945,6 +955,7 @@ async fn telemetry_service_vector_aggregation_with_fqin() {
         ctx,
         &unit_type,
         UNIT_NAME,
+        None,
         MessageMetadata {
             file_descriptors: vec![test_message::file_descriptor().proto().clone()],
             message_full_name: format!(".{}", TestMessage::descriptor().full_name()),
@@ -955,6 +966,32 @@ async fn telemetry_service_vector_aggregation_with_fqin() {
     .unwrap();
 
     run_vector_aggregation_test(publisher, format!("{}|{UNIT_NAME}", ctx.get_self_fqin())).await;
+}
+
+#[sdv_telemetry_test_utils::timeout(30_000)]
+#[tokio::test]
+async fn telemetry_service_topic_based_subscription_success() {
+    setup_once();
+
+    const TOPIC_NAME: &str = "my-topic";
+
+    let ctx = make_context().await;
+    let unit_type = make_unique_unit_type();
+    let publisher = create_publisher(
+        ctx,
+        &unit_type,
+        "default",
+        Some(TOPIC_NAME.to_owned()),
+        MessageMetadata {
+            file_descriptors: vec![test_message::file_descriptor().proto().clone()],
+            message_full_name: format!(".{}", TestMessage::descriptor().full_name()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    run_vector_aggregation_test(publisher, format!("{unit_type}[{TOPIC_NAME}]")).await;
 }
 
 #[sdv_telemetry_test_utils::timeout(100_000)]

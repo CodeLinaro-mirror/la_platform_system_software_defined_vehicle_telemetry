@@ -41,6 +41,7 @@ impl DataTunnelPublisher {
         ctx: ContextRef,
         unit_type: &UnitType,
         unit_name: &str,
+        topic_name: Option<String>,
         message_count: u32,
         message_size: u32,
         metadata: Vec<u8>,
@@ -52,6 +53,9 @@ impl DataTunnelPublisher {
         let mut publisher_unit_metadata = PublisherUnitMetadata::new();
         publisher_unit_metadata.set_message_size(message_size);
         publisher_unit_metadata.set_message_count(message_count);
+        if let Some(topic_name) = topic_name {
+            publisher_unit_metadata.set_topic(&topic_name);
+        }
         unit_registration_args.set_unit_metadata(&UnitMetadata::Publisher(publisher_unit_metadata));
 
         unit_registration_args.set_application_metadata(&metadata);
@@ -152,10 +156,17 @@ mod tests {
         let ctx = make_context().await;
         let unit_type = make_unique_unit_type();
 
-        let publisher =
-            DataTunnelPublisher::register_topic(ctx, &unit_type, UNIT_NAME, 10, 100, vec![1, 2, 3])
-                .await
-                .unwrap();
+        let publisher = DataTunnelPublisher::register_topic(
+            ctx,
+            &unit_type,
+            UNIT_NAME,
+            None,
+            10,
+            100,
+            vec![1, 2, 3],
+        )
+        .await
+        .unwrap();
 
         let service_unit_definition = discover_service(ctx, &unit_type).await;
 
@@ -172,7 +183,7 @@ mod tests {
         let unit_type = make_unique_unit_type();
 
         let publisher =
-            DataTunnelPublisher::register_topic(ctx, &unit_type, UNIT_NAME, 10, 3, vec![])
+            DataTunnelPublisher::register_topic(ctx, &unit_type, UNIT_NAME, None, 10, 3, vec![])
                 .await
                 .unwrap();
 
@@ -201,7 +212,7 @@ mod tests {
         let unit_type = make_unique_unit_type();
 
         let publisher =
-            DataTunnelPublisher::register_topic(ctx, &unit_type, UNIT_NAME, 2, 3, vec![])
+            DataTunnelPublisher::register_topic(ctx, &unit_type, UNIT_NAME, None, 2, 3, vec![])
                 .await
                 .unwrap();
 
@@ -241,7 +252,7 @@ mod tests {
         let unit_type = make_unique_unit_type();
 
         let publisher =
-            DataTunnelPublisher::register_topic(ctx, &unit_type, UNIT_NAME, 2, 30, vec![])
+            DataTunnelPublisher::register_topic(ctx, &unit_type, UNIT_NAME, None, 2, 30, vec![])
                 .await
                 .unwrap();
 
@@ -276,7 +287,7 @@ mod tests {
         let unit_type = make_unique_unit_type();
 
         let publisher =
-            DataTunnelPublisher::register_topic(ctx, &unit_type, UNIT_NAME, 2, 30, vec![])
+            DataTunnelPublisher::register_topic(ctx, &unit_type, UNIT_NAME, None, 2, 30, vec![])
                 .await
                 .unwrap();
 

@@ -91,6 +91,7 @@ async fn create_dt_publisher(
         ctx,
         unit_type,
         unit_name,
+        None,
         MESSAGE_COUNT,
         MESSAGE_SIZE,
         publisher_metadata.write_to_bytes()?,
