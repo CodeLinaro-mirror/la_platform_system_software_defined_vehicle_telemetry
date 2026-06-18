@@ -16,13 +16,18 @@
 //! Should be able to hold all the values in a ConstantLeafNode protobuf
 //! message, as well as all the values that a FieldLeafNode can select.
 
+use sdv_telemetry_flags::array_subscript_enabled;
 use sdv_telemetry_proto_rust::expression::ConstantLeafNode as ConstantLeafNodeProto;
-use sdv_telemetry_proto_rust::expression::combination_node::{
-    ArithmeticOperator, LogicalOperator, Operator as OperatorProto, RelationalOperator,
-    RoundingOperator,
-};
+use sdv_telemetry_proto_rust::expression::combination_node::ArithmeticOperator;
+use sdv_telemetry_proto_rust::expression::combination_node::ListOperator;
+use sdv_telemetry_proto_rust::expression::combination_node::LogicalOperator;
+use sdv_telemetry_proto_rust::expression::combination_node::Operator as OperatorProto;
+use sdv_telemetry_proto_rust::expression::combination_node::RelationalOperator;
+use sdv_telemetry_proto_rust::expression::combination_node::RoundingOperator;
 use sdv_telemetry_proto_rust::expression::constant_leaf_node::Node_value as NodeValueProto;
-use std::{borrow::Cow, convert::From, sync::Arc};
+use std::borrow::Cow;
+use std::convert::From;
+use std::sync::Arc;
 
 use crate::dynamic_message::DynamicMessage;
 use crate::node_error::NodeEvaluationError;
@@ -236,6 +241,32 @@ impl NodeValue {
         )
     }
 
+    /// Returns the length of a list or None if not [`is_list`]
+    fn list_length(&self) -> Option<usize> {
+        match self {
+            NodeValue::BoolList(list) => Some(list.len()),
+            NodeValue::Int32List(list) => Some(list.len()),
+            NodeValue::Int64List(list) => Some(list.len()),
+            NodeValue::FloatList(list) => Some(list.len()),
+            NodeValue::DoubleList(list) => Some(list.len()),
+            NodeValue::MessageList(list) => Some(list.len()),
+            _ => None,
+        }
+    }
+
+    /// Returns the nth element of a list.
+    fn list_subscript(&self, index: usize) -> Option<NodeValue> {
+        match self {
+            NodeValue::BoolList(list) => list.get(index).copied().map(NodeValue::Bool),
+            NodeValue::Int32List(list) => list.get(index).copied().map(NodeValue::Int32),
+            NodeValue::Int64List(list) => list.get(index).copied().map(NodeValue::Int64),
+            NodeValue::FloatList(list) => list.get(index).copied().map(NodeValue::Float),
+            NodeValue::DoubleList(list) => list.get(index).copied().map(NodeValue::Double),
+            NodeValue::MessageList(list) => list.get(index).cloned().map(NodeValue::Message),
+            _ => None,
+        }
+    }
+
     /// Checks whether the node value is zero.
     pub fn is_zero(&self) -> Result<bool, NodeEvaluationError> {
         Ok(match self {
@@ -359,6 +390,20 @@ impl NodeValue {
                     return Ok(OperationState::Finished(NodeValue::None));
                 }
                 self_cow.handle_unary(|value| value.handle_rounding(&op))
+            }
+            OperatorProto::ListOperator(op) => {
+                if !array_subscript_enabled() {
+                    return Err(NodeEvaluationError::UnknownOperator { op: format!("{op:?}") });
+                }
+                // None occurs when message is missing or incomplete, and None propagates up.
+                if self_cow.is_none() {
+                    return Ok(OperationState::Finished(NodeValue::None));
+                }
+
+                let op = op.enum_value().map_err(|i| NodeEvaluationError::UnknownOperator {
+                    op: format!("List operator with enum value {i}"),
+                })?;
+                Self::handle_list_op(self_cow, op)
             }
             _ => Err(NodeEvaluationError::UnknownOperator { op: format!("{op:?}") }),
         }
@@ -648,6 +693,34 @@ impl NodeValue {
             }
             _ => return Err(err_provider()),
         })
+    }
+
+    /// Handles list operations.
+    fn handle_list_op(
+        self_cow: Cow<'_, Self>,
+        op: ListOperator,
+    ) -> Result<OperationState<'_>, NodeEvaluationError> {
+        match op {
+            ListOperator::SUBSCRIPT => Self::handle_binary(self_cow, move |left, right| {
+                let length = left
+                    .list_length()
+                    .ok_or(NodeEvaluationError::SubscriptIncompatibleListOperand)?;
+                let index = right
+                    .get_int()
+                    .map(|index| match index {
+                        ..0 => length as i64 + index,
+                        0.. => index,
+                    })
+                    .ok_or(NodeEvaluationError::SubscriptIncompatibleIndexOperand)?;
+                left.list_subscript(index as usize).ok_or(NodeEvaluationError::SubscriptOutOfBounds)
+            }),
+            ListOperator::LENGTH => self_cow.handle_unary(|value| {
+                value
+                    .list_length()
+                    .map(|length| NodeValue::Int64(length as i64))
+                    .ok_or(NodeEvaluationError::LengthIncompatibleOperand)
+            }),
+        }
     }
 
     /// Handles unary operation on self using provided node value handler.
@@ -1305,5 +1378,49 @@ mod tests {
         ceil_6: (&OP_CEIL, NodeValue::Int64(-1), ok(eq(&NodeValue::Int64(-1))),),
         ceil_none: (&OP_ROUND, NodeValue::None, ok(eq(&NodeValue::None)),),
         ceil_non_numeric_fails: (&OP_CEIL, NodeValue::Bool(true), err(pat!(NodeEvaluationError::RoundingOperatorIncompatibleOperands { .. })),),
+    );
+
+    parameterized_test!(
+        #[test]
+        operate_sync_list,
+
+        |operator, a: NodeValue, b: NodeValue, matcher| {
+            sdv_telemetry_flags::set_array_subscript_enabled(true);
+            assert_that!(
+                a.operate_sync(operator, || &b),
+                matcher,
+            );
+        },
+
+        length_bool_list: (&OP_LENGTH, NodeValue::BoolList(vec![true, false]), NodeValue::None, ok(eq(&NodeValue::Int64(2))),),
+        length_int32_list: (&OP_LENGTH, NodeValue::Int32List(vec![1, 2, 3]), NodeValue::None, ok(eq(&NodeValue::Int64(3))),),
+        length_int64_list: (&OP_LENGTH, NodeValue::Int64List(vec![1, 2, 3, 4]), NodeValue::None, ok(eq(&NodeValue::Int64(4))),),
+        length_float_list: (&OP_LENGTH, NodeValue::FloatList(vec![1.0, 2.0]), NodeValue::None, ok(eq(&NodeValue::Int64(2))),),
+        length_double_list: (&OP_LENGTH, NodeValue::DoubleList(vec![1.0]), NodeValue::None, ok(eq(&NodeValue::Int64(1))),),
+        length_message_list: (&OP_LENGTH, NodeValue::MessageList(vec![Arc::<MockDynamicMessage>::clone(&*TEST_DYNAMIC_MESSAGE)]), NodeValue::None, ok(eq(&NodeValue::Int64(1))),),
+        length_empty_list: (&OP_LENGTH, NodeValue::Int32List(vec![]), NodeValue::None, ok(eq(&NodeValue::Int64(0))),),
+        length_none: (&OP_LENGTH, NodeValue::None, NodeValue::None, ok(eq(&NodeValue::None)),),
+        length_non_list_fails: (&OP_LENGTH, NodeValue::Int32(3), NodeValue::None, err(pat!(NodeEvaluationError::LengthIncompatibleOperand)),),
+
+        subscript_bool_ok_1: (&OP_SUBSCRIPT, NodeValue::BoolList(vec![true, false]), NodeValue::Int32(0), ok(eq(&NodeValue::Bool(true))),),
+        subscript_bool_ok_2: (&OP_SUBSCRIPT, NodeValue::BoolList(vec![true, false]), NodeValue::Int32(1), ok(eq(&NodeValue::Bool(false))),),
+        subscript_bool_negative_index: (&OP_SUBSCRIPT, NodeValue::BoolList(vec![true, false]), NodeValue::Int32(-1), ok(eq(&NodeValue::Bool(false))),),
+        subscript_bool_out_of_bounds_pos: (&OP_SUBSCRIPT, NodeValue::BoolList(vec![true, false]), NodeValue::Int32(2), err(pat!(NodeEvaluationError::SubscriptOutOfBounds)),),
+        subscript_bool_out_of_bounds_neg: (&OP_SUBSCRIPT, NodeValue::BoolList(vec![true, false]), NodeValue::Int32(-3), err(pat!(NodeEvaluationError::SubscriptOutOfBounds)),),
+
+        subscript_int32_ok: (&OP_SUBSCRIPT, NodeValue::Int32List(vec![10, 20]), NodeValue::Int32(1), ok(eq(&NodeValue::Int32(20))),),
+        subscript_int64_ok: (&OP_SUBSCRIPT, NodeValue::Int64List(vec![100, 200]), NodeValue::Int32(0), ok(eq(&NodeValue::Int64(100))),),
+        subscript_float_ok: (&OP_SUBSCRIPT, NodeValue::FloatList(vec![1.5, 2.5]), NodeValue::Int32(1), ok(eq(&NodeValue::Float(2.5))),),
+        subscript_double_ok: (&OP_SUBSCRIPT, NodeValue::DoubleList(vec![1.5, 2.5]), NodeValue::Int32(0), ok(eq(&NodeValue::Double(1.5))),),
+        subscript_message_ok: (&OP_SUBSCRIPT, NodeValue::MessageList(vec![Arc::<MockDynamicMessage>::clone(&*TEST_DYNAMIC_MESSAGE)]), NodeValue::Int32(0), ok(eq(&NodeValue::Message(Arc::<MockDynamicMessage>::clone(&*TEST_DYNAMIC_MESSAGE)))),),
+
+        subscript_int32_index_ok: (&OP_SUBSCRIPT, NodeValue::Int32List(vec![10, 20]), NodeValue::Int32(1), ok(eq(&NodeValue::Int32(20))),),
+        subscript_int64_index_ok: (&OP_SUBSCRIPT, NodeValue::Int32List(vec![10, 20]), NodeValue::Int64(1), ok(eq(&NodeValue::Int32(20))),),
+
+        subscript_none_left: (&OP_SUBSCRIPT, NodeValue::None, NodeValue::Int32(0), ok(eq(&NodeValue::None)),),
+        subscript_none_right: (&OP_SUBSCRIPT, NodeValue::Int32List(vec![1, 2]), NodeValue::None, ok(eq(&NodeValue::None)),),
+
+        subscript_non_list_left_fails: (&OP_SUBSCRIPT, NodeValue::Int32(10), NodeValue::Int32(0), err(pat!(NodeEvaluationError::SubscriptIncompatibleListOperand)),),
+        subscript_non_integer_right_fails: (&OP_SUBSCRIPT, NodeValue::Int32List(vec![1, 2]), NodeValue::Float(0.0), err(pat!(NodeEvaluationError::SubscriptIncompatibleIndexOperand)),),
     );
 }

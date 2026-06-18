@@ -92,6 +92,8 @@ pub enum NodeEvaluationError {
     UnaryOperatorIncorrectChildren,
     #[error("Binary operator has 1 child")]
     BinaryOperatorIncorrectChildren,
+    #[error("Index is out of bounds")]
+    SubscriptOutOfBounds,
 
     // errors related to operator and operand compatibility
     #[error("Logical operator requires boolean operands")]
@@ -114,6 +116,12 @@ pub enum NodeEvaluationError {
         "Contains operator requires left operand is a list, right operand is a scalar of compatible type to the list value"
     )]
     ContainsOperatorIncompatibleOperands,
+    #[error("Length operarator requires a list operand")]
+    LengthIncompatibleOperand,
+    #[error("Subscript operarator requires a list as left operand")]
+    SubscriptIncompatibleListOperand,
+    #[error("Subscript operarator requires an integer as right operand")]
+    SubscriptIncompatibleIndexOperand,
 
     // errors related to converting a node value into a protobuf reflection object
     #[error(transparent)]

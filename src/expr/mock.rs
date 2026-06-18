@@ -18,20 +18,28 @@ use futures::FutureExt;
 use futures::future;
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
+use protobuf::MessageDyn;
 use protobuf::MessageFull;
-use protobuf::{MessageDyn, reflect::MessageDescriptor};
-use sdv_telemetry_proto_rust::expression::combination_node::{
-    ArithmeticOperator, LogicalOperator, Operator as OperatorProto, RelationalOperator,
-    RoundingOperator,
-};
-use sdv_telemetry_test_proto::test_message::{TestMessage, TestNestedMessage};
+use protobuf::reflect::MessageDescriptor;
+use sdv_telemetry_proto_rust::expression::combination_node::ArithmeticOperator;
+use sdv_telemetry_proto_rust::expression::combination_node::ListOperator;
+use sdv_telemetry_proto_rust::expression::combination_node::LogicalOperator;
+use sdv_telemetry_proto_rust::expression::combination_node::Operator as OperatorProto;
+use sdv_telemetry_proto_rust::expression::combination_node::RelationalOperator;
+use sdv_telemetry_proto_rust::expression::combination_node::RoundingOperator;
+use sdv_telemetry_test_proto::test_message::TestMessage;
+use sdv_telemetry_test_proto::test_message::TestNestedMessage;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::LazyLock;
 
-use crate::dynamic_message::{DynamicMessage, ProtobufConversionError};
-use crate::node_error::{DescriptorProviderError, MessageProviderError, NodeEvaluationError};
-use crate::node_factory::{DescriptorProvider, MessageProvider};
+use crate::dynamic_message::DynamicMessage;
+use crate::dynamic_message::ProtobufConversionError;
+use crate::node_error::DescriptorProviderError;
+use crate::node_error::MessageProviderError;
+use crate::node_error::NodeEvaluationError;
+use crate::node_factory::DescriptorProvider;
+use crate::node_factory::MessageProvider;
 use crate::node_value::NodeValue;
 
 // Common constants to be reused across tests.
@@ -92,6 +100,10 @@ pub static OP_ROUND: LazyLock<OperatorProto> =
     LazyLock::new(|| OperatorProto::RoundingOperator(RoundingOperator::ROUND.into()));
 pub static OP_CEIL: LazyLock<OperatorProto> =
     LazyLock::new(|| OperatorProto::RoundingOperator(RoundingOperator::CEIL.into()));
+pub static OP_LENGTH: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::ListOperator(ListOperator::LENGTH.into()));
+pub static OP_SUBSCRIPT: LazyLock<OperatorProto> =
+    LazyLock::new(|| OperatorProto::ListOperator(ListOperator::SUBSCRIPT.into()));
 pub static TEST_DYNAMIC_MESSAGE: LazyLock<Arc<MockDynamicMessage>> = LazyLock::new(|| {
     let mut test_message = MockDynamicMessage::new(TestMessage::descriptor());
     // initialize scalar (optional) fields

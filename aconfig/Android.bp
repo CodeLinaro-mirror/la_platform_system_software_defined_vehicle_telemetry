@@ -29,4 +29,6 @@ rust_aconfig_library {
     name: "libsdv_telemetry_flags",
     crate_name: "sdv_telemetry_flags",
     aconfig_declarations: "sdv_telemetry_flags",
+    visibility: ["//system/software_defined_vehicle/telemetry:__subpackages__"],
+    mode: "test",
 }
