@@ -372,12 +372,12 @@ impl CommsStackAccessor {
     ) -> Option<ServiceUnitDefinition> {
         let sd = ServiceDiscoveryManager::new(ctx);
         match service_name {
-            ServiceName::UnitTypeBased { unit_type, unit_name, .. } => {
+            ServiceName::UnitTypeBased { unit_type, unit_name, is_topic } => {
                 let mut units = sd
                     .list_units_by_type(unit_type)
                     .filter(|service_unit| {
-                        future::ready(unit_name.as_ref().is_none_or(|unit_name| {
-                            service_unit.get_unit_identifier().get_unit_name() == unit_name
+                        future::ready(unit_name.as_ref().is_none_or(|unit_name_to_match| {
+                            crate::is_matching_unit(service_unit, unit_name_to_match, *is_topic)
                         }))
                     })
                     // We only care about whether there are 0, 1, or 2+ matching units, since we
@@ -1894,6 +1894,7 @@ mod integration_tests {
                     ctx,
                     &unit_type,
                     unit_name,
+                    None,
                     10,
                     10,
                     message_metadata

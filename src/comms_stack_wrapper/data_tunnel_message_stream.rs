@@ -116,6 +116,7 @@ mod integration_tests {
             ctx,
             &unit_type,
             test_utils::UNIT_NAME,
+            None,
             1000000,
             10,
             MessageMetadata {
@@ -195,6 +196,7 @@ mod integration_tests {
             ctx,
             &unit_type,
             test_utils::UNIT_NAME,
+            None,
             10,
             MESSAGE_SIZE,
             MessageMetadata {
@@ -244,6 +246,7 @@ mod integration_tests {
             ctx,
             &unit_type,
             test_utils::UNIT_NAME,
+            None,
             10,
             MESSAGE_SIZE,
             MessageMetadata {
