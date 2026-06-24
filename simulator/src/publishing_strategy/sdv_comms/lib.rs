@@ -78,8 +78,8 @@ fn prepare_registration_args(
     file_descriptors: Vec<FileDescriptorProto>,
 ) -> anyhow::Result<(UnitType, String, MessageMetadata)> {
     match ServiceName::parse(service_name)? {
-        ServiceName::UnitTypeBased { unit_type, unit_name, is_topic } => {
-            if is_topic {
+        ServiceName::UnitTypeBased { unit_type, unit_name, source_type } => {
+            if source_type.is_some() {
                 bail!(
                     "Unsupported service name format. Topics are not supported by the simulator."
                 );

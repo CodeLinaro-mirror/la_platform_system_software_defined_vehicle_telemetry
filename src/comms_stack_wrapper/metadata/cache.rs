@@ -360,7 +360,7 @@ impl MetadataCache {
 
         let service_name_clone = service_name.clone();
         Ok(match service_name {
-            ServiceName::UnitTypeBased { unit_type, unit_name, is_topic } => sd
+            ServiceName::UnitTypeBased { unit_type, unit_name, source_type } => sd
                 .subscribe_service_unit_change_by_type(&unit_type)
                 .await
                 .with_context(|| {
@@ -375,7 +375,11 @@ impl MetadataCache {
                         | ServiceUnitChangeEvent::Unregistered(service_unit)
                         | ServiceUnitChangeEvent::Changed(service_unit) => {
                             unit_name.as_ref().is_none_or(|unit_name_to_match| {
-                                crate::is_matching_unit(service_unit, unit_name_to_match, is_topic)
+                                crate::is_matching_unit(
+                                    service_unit,
+                                    unit_name_to_match,
+                                    source_type.as_ref(),
+                                )
                             })
                         }
                     })

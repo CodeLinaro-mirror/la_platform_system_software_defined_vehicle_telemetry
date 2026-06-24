@@ -101,7 +101,9 @@ pub(super) async fn get_message_provider(
                     },
                     |response_bytes| Ok(Some(response_bytes)),
                 )?;
-            let Some(response_bytes) = maybe_response_bytes else { return Ok(None) };
+            let Some(response_bytes) = maybe_response_bytes else {
+                return Ok(None);
+            };
 
             let response = self
                 .message_descriptor

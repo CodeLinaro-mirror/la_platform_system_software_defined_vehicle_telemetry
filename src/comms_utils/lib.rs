@@ -23,7 +23,7 @@ use sdv_comms::id::ServiceFqin;
 use sdv_comms_ctx::wait_for_agents;
 use tokio::time::{Duration, sleep};
 
-pub use service_name::ServiceName;
+pub use service_name::{SdvSourceType, ServiceName};
 
 /// Waits for SDV agents to be ready and then converts the provided FQIN into a `ContextRef`
 /// object.
