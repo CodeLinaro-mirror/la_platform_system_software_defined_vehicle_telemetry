@@ -85,6 +85,7 @@ impl ErrorStatusCodes for NodeEvaluationError {
             | NodeEvaluationError::LeftChildNotSet
             | NodeEvaluationError::UnaryOperatorIncorrectChildren
             | NodeEvaluationError::BinaryOperatorIncorrectChildren
+            | NodeEvaluationError::SubscriptOutOfBounds
             | NodeEvaluationError::LogicalOperatorIncompatibleOperands
             | NodeEvaluationError::ComparisonOperatorIncomptaibleOperands
             | NodeEvaluationError::ComparisonOperatorListIncompatibleOperands
@@ -93,6 +94,9 @@ impl ErrorStatusCodes for NodeEvaluationError {
             | NodeEvaluationError::ModuloOperatorIncompatibleOperands
             | NodeEvaluationError::DivideByZero
             | NodeEvaluationError::ContainsOperatorIncompatibleOperands
+            | NodeEvaluationError::LengthIncompatibleOperand
+            | NodeEvaluationError::SubscriptIncompatibleListOperand
+            | NodeEvaluationError::SubscriptIncompatibleIndexOperand
             | NodeEvaluationError::RepeatedFieldWrongAssignment { .. }
             | NodeEvaluationError::ValueToProtoConversionError { .. } => {
                 StatusCodes::METRICS_CONFIG_RUNTIME_EXPRESSION_NODE_EVALUATION_ERROR

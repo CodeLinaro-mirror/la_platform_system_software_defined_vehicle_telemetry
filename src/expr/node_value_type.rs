@@ -14,17 +14,24 @@
 
 //! Helper functions used for AST tree validation.
 
-use protobuf::reflect::{MessageDescriptor, RuntimeFieldType, RuntimeType};
-use sdv_telemetry_proto_rust::expression::{
-    ConstantLeafNode, FieldLeafNode, FunctionLeafNode,
-    combination_node::Operator as OperatorProto,
-    combination_node::{ArithmeticOperator, LogicalOperator, RelationalOperator},
-    constant_leaf_node::Node_value as NodeValueProto,
-    function_leaf_node::Function_type as FunctionLeafNodeTypeProto,
-};
+use protobuf::reflect::MessageDescriptor;
+use protobuf::reflect::RuntimeFieldType;
+use protobuf::reflect::RuntimeType;
+use sdv_telemetry_proto_rust::expression::ConstantLeafNode;
+use sdv_telemetry_proto_rust::expression::FieldLeafNode;
+use sdv_telemetry_proto_rust::expression::FunctionLeafNode;
+use sdv_telemetry_proto_rust::expression::combination_node::ArithmeticOperator;
+use sdv_telemetry_proto_rust::expression::combination_node::ListOperator;
+use sdv_telemetry_proto_rust::expression::combination_node::LogicalOperator;
+use sdv_telemetry_proto_rust::expression::combination_node::Operator as OperatorProto;
+use sdv_telemetry_proto_rust::expression::combination_node::RelationalOperator;
+use sdv_telemetry_proto_rust::expression::combination_node::RoundingOperator;
+use sdv_telemetry_proto_rust::expression::constant_leaf_node::Node_value as NodeValueProto;
+use sdv_telemetry_proto_rust::expression::function_leaf_node::Function_type as FunctionLeafNodeTypeProto;
 use std::fmt;
 
-use crate::{node_error::NodeEvaluationError, node_factory::DescriptorProvider};
+use crate::node_error::NodeEvaluationError;
+use crate::node_factory::DescriptorProvider;
 
 /// Used for compatibility type checking in expression nodes, such as
 /// operator-operand compatibility and protobuf field assignment compatibility.
@@ -255,15 +262,46 @@ pub trait OperatorProtoExtension {
 
 impl OperatorProtoExtension for OperatorProto {
     fn is_unary_operator(&self) -> bool {
+        // Explicit handling of all valid cases improves maintainability by ensuring:
+        //   a) consistent behavior (returns `false`) when new operator group (type) is introduced
+        //   b) compile-time error when new operator is added to an existing group
         match self {
-            OperatorProto::RoundingOperator(_) => true,
-            OperatorProto::LogicalOperator(op) => {
-                op.enum_value_or_default() == LogicalOperator::NOT
-            }
-            OperatorProto::ArithmeticOperator(op) => matches!(
-                op.enum_value_or_default(),
-                ArithmeticOperator::UNARY_MINUS | ArithmeticOperator::ABSOLUTE
-            ),
+            OperatorProto::RelationalOperator(op) => op.enum_value().is_ok_and(|op| match op {
+                RelationalOperator::EQ => false,
+                RelationalOperator::NOT_EQ => false,
+                RelationalOperator::GT => false,
+                RelationalOperator::GT_OR_EQ => false,
+                RelationalOperator::LT => false,
+                RelationalOperator::LT_OR_EQ => false,
+                RelationalOperator::CONTAINS => false,
+                RelationalOperator::DOES_NOT_CONTAIN => false,
+                RelationalOperator::ALL_EQ => false,
+            }),
+            OperatorProto::LogicalOperator(op) => op.enum_value().is_ok_and(|op| match op {
+                LogicalOperator::AND => false,
+                LogicalOperator::OR => false,
+                LogicalOperator::XOR => false,
+                LogicalOperator::NOT => true,
+            }),
+            OperatorProto::ArithmeticOperator(op) => op.enum_value().is_ok_and(|op| match op {
+                ArithmeticOperator::ABSOLUTE => true,
+                ArithmeticOperator::ADD => false,
+                ArithmeticOperator::DIVIDE => false,
+                ArithmeticOperator::MODULO_TRUNC => false,
+                ArithmeticOperator::MULTIPLY => false,
+                ArithmeticOperator::POWER => false,
+                ArithmeticOperator::SUBTRACT => false,
+                ArithmeticOperator::UNARY_MINUS => true,
+            }),
+            OperatorProto::RoundingOperator(op) => op.enum_value().is_ok_and(|op| match op {
+                RoundingOperator::FLOOR => true,
+                RoundingOperator::ROUND => true,
+                RoundingOperator::CEIL => true,
+            }),
+            OperatorProto::ListOperator(op) => op.enum_value().is_ok_and(|op| match op {
+                ListOperator::SUBSCRIPT => false,
+                ListOperator::LENGTH => true,
+            }),
             _ => false,
         }
     }
@@ -450,6 +488,41 @@ impl OperatorProtoExtension for OperatorProto {
                     Err(NodeEvaluationError::RoundingOperatorIncompatibleOperands)
                 }
             }
+            OperatorProto::ListOperator(op) => {
+                match op.enum_value().map_err(|i| NodeEvaluationError::UnknownOperator {
+                    op: format!("List operator with enum value {i}"),
+                })? {
+                    ListOperator::LENGTH => {
+                        if left.as_ref().is_some_and(|l| l.is_list()) {
+                            Ok(Some(NodeValueType::Int))
+                        } else {
+                            Err(NodeEvaluationError::LengthIncompatibleOperand)
+                        }
+                    }
+                    ListOperator::SUBSCRIPT => {
+                        let right = get_right();
+                        if left.as_ref().is_some_and(|l| l.is_list())
+                            && right.is_some_and(|r| r.is_int())
+                        {
+                            match left {
+                                Some(NodeValueType::BoolList) => Ok(Some(NodeValueType::Bool)),
+                                Some(NodeValueType::IntList) => Ok(Some(NodeValueType::Int)),
+                                Some(NodeValueType::FloatList) => Ok(Some(NodeValueType::Float)),
+                                Some(NodeValueType::MessageList { descriptor }) => {
+                                    Ok(Some(NodeValueType::Message {
+                                        descriptor: descriptor.clone(),
+                                    }))
+                                }
+                                _ => Err(NodeEvaluationError::SubscriptIncompatibleListOperand),
+                            }
+                        } else if left.as_ref().is_some_and(|l| !l.is_list()) {
+                            Err(NodeEvaluationError::SubscriptIncompatibleListOperand)
+                        } else {
+                            Err(NodeEvaluationError::SubscriptIncompatibleIndexOperand)
+                        }
+                    }
+                }
+            }
             _ => Err(NodeEvaluationError::UnknownOperator { op: format!("{self:?}") }),
         }
     }
@@ -502,10 +575,15 @@ mod tests {
     use super::*;
 
     use googletest::assert_that;
-    use googletest::matchers::{eq, err, none, ok, pat, some};
-    use protobuf::{
-        MessageFull, well_known_types::wrappers::FloatValue, well_known_types::wrappers::Int32Value,
-    };
+    use googletest::matchers::eq;
+    use googletest::matchers::err;
+    use googletest::matchers::none;
+    use googletest::matchers::ok;
+    use googletest::matchers::pat;
+    use googletest::matchers::some;
+    use protobuf::MessageFull;
+    use protobuf::well_known_types::wrappers::FloatValue;
+    use protobuf::well_known_types::wrappers::Int32Value;
     use sdv_telemetry_proto_rust::expression::combination_node::RoundingOperator;
     use sdv_telemetry_test_utils::parameterized_test;
 
@@ -745,6 +823,23 @@ mod tests {
 
         add_float_none: (OperatorProto::ArithmeticOperator(ArithmeticOperator::ADD.into()), Some(NodeValueType::Float), None, ok(some(eq(&NodeValueType::Float)))),
         gt_int_none: (OperatorProto::RelationalOperator(RelationalOperator::GT.into()), Some(NodeValueType::Int), None, ok(some(eq(&NodeValueType::Bool)))),
-        modulo_int_none: (OperatorProto::ArithmeticOperator(ArithmeticOperator::MODULO_TRUNC.into()), Some(NodeValueType::Int), None, ok(some(eq(&NodeValueType::Int))))
+        modulo_int_none: (OperatorProto::ArithmeticOperator(ArithmeticOperator::MODULO_TRUNC.into()), Some(NodeValueType::Int), None, ok(some(eq(&NodeValueType::Int)))),
+
+        length_int_list: (OperatorProto::ListOperator(ListOperator::LENGTH.into()), Some(NodeValueType::IntList), None, ok(some(eq(&NodeValueType::Int)))),
+        length_bool_list: (OperatorProto::ListOperator(ListOperator::LENGTH.into()), Some(NodeValueType::BoolList), None, ok(some(eq(&NodeValueType::Int)))),
+        length_float_list: (OperatorProto::ListOperator(ListOperator::LENGTH.into()), Some(NodeValueType::FloatList), None, ok(some(eq(&NodeValueType::Int)))),
+        length_message_list: (OperatorProto::ListOperator(ListOperator::LENGTH.into()), Some(NodeValueType::MessageList { descriptor: None }), None, ok(some(eq(&NodeValueType::Int)))),
+        length_none: (OperatorProto::ListOperator(ListOperator::LENGTH.into()), None, None, err(pat!(NodeEvaluationError::LengthIncompatibleOperand))),
+        length_int_err: (OperatorProto::ListOperator(ListOperator::LENGTH.into()), Some(NodeValueType::Int), None, err(pat!(NodeEvaluationError::LengthIncompatibleOperand))),
+
+        subscript_int_list_int: (OperatorProto::ListOperator(ListOperator::SUBSCRIPT.into()), Some(NodeValueType::IntList), Some(NodeValueType::Int), ok(some(eq(&NodeValueType::Int)))),
+        subscript_bool_list_int: (OperatorProto::ListOperator(ListOperator::SUBSCRIPT.into()), Some(NodeValueType::BoolList), Some(NodeValueType::Int), ok(some(eq(&NodeValueType::Bool)))),
+        subscript_float_list_int: (OperatorProto::ListOperator(ListOperator::SUBSCRIPT.into()), Some(NodeValueType::FloatList), Some(NodeValueType::Int), ok(some(eq(&NodeValueType::Float)))),
+        subscript_message_list_int: (OperatorProto::ListOperator(ListOperator::SUBSCRIPT.into()), Some(NodeValueType::MessageList { descriptor: None }), Some(NodeValueType::Int), ok(some(eq(&NodeValueType::Message { descriptor: None })))),
+        subscript_int_list_none: (OperatorProto::ListOperator(ListOperator::SUBSCRIPT.into()), Some(NodeValueType::IntList), None, err(pat!(NodeEvaluationError::SubscriptIncompatibleIndexOperand))),
+        subscript_none_int: (OperatorProto::ListOperator(ListOperator::SUBSCRIPT.into()), None, Some(NodeValueType::Int), err(pat!(NodeEvaluationError::SubscriptIncompatibleIndexOperand))),
+        subscript_none_none: (OperatorProto::ListOperator(ListOperator::SUBSCRIPT.into()), None, None, err(pat!(NodeEvaluationError::SubscriptIncompatibleIndexOperand))),
+        subscript_int_err: (OperatorProto::ListOperator(ListOperator::SUBSCRIPT.into()), Some(NodeValueType::Int), Some(NodeValueType::Int), err(pat!(NodeEvaluationError::SubscriptIncompatibleListOperand))),
+        subscript_int_list_float_err: (OperatorProto::ListOperator(ListOperator::SUBSCRIPT.into()), Some(NodeValueType::IntList), Some(NodeValueType::Float), err(pat!(NodeEvaluationError::SubscriptIncompatibleIndexOperand)))
     );
 }

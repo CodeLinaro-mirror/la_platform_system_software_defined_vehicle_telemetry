@@ -44,6 +44,7 @@ rust_defaults {
         "libfutures",
         "liblog_rust",
         "libprotobuf",
+        "libsdv_telemetry_flags",
         "libsdv_telemetry_proto_rust",
         "libsdv_telemetry_service_publisher_accessor",
         "libsdv_telemetry_time_wrapper",
