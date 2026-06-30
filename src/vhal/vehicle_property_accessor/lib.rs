@@ -241,7 +241,7 @@ mod tests {
 
     impl<T: VhalClient + 'static> VehiclePropertyAccessor<T> {
         async fn wait_for_connection(&self) {
-            let _ = self.client_future.clone().await;
+            self.client_future.clone().await;
         }
     }
 
@@ -456,7 +456,7 @@ mod tests {
         let (tx_connect, rx_connect) = oneshot::channel();
         let ctx = MockVhalClient::create_context();
         ctx.expect().return_once(move || {
-            let _ = rx_connect.blocking_recv();
+            rx_connect.blocking_recv().unwrap();
             None
         });
 
@@ -472,7 +472,7 @@ mod tests {
             .unwrap();
 
         // Unblock connection to the VHAL service.
-        let _ = tx_connect.send(());
+        tx_connect.send(()).unwrap();
 
         // Wait for the connection to complete and return None.
         accessor.wait_for_connection().await;
@@ -513,7 +513,7 @@ mod tests {
         let ctx = MockVhalClient::create_context();
         ctx.expect().return_once(move || {
             // Block until `register_availablilty_callback` is called
-            let _ = rx_connect.blocking_recv();
+            rx_connect.blocking_recv().unwrap();
             Some(MockVhalClient::new())
         });
 
@@ -533,7 +533,7 @@ mod tests {
         assert!(accessor.client_future.clone().now_or_never().is_none());
 
         // Unblock connection
-        let _ = tx_connect.send(());
+        tx_connect.send(()).unwrap();
 
         // Wait for availability callback to be called
         rx.await;
@@ -550,7 +550,7 @@ mod tests {
         let (tx_connect, rx_connect) = oneshot::channel();
         let ctx = MockVhalClient::create_context();
         ctx.expect().return_once(move || {
-            let _ = rx_connect.blocking_recv();
+            rx_connect.blocking_recv().unwrap();
             Some(MockVhalClient::new())
         });
 
@@ -570,7 +570,7 @@ mod tests {
         drop(registration);
 
         // Unblock connection to the VHAL service.
-        let _ = tx_connect.send(());
+        tx_connect.send(()).unwrap();
 
         // Wait for the VHAL service to be connected.
         accessor.wait_for_connection().await;
@@ -587,7 +587,7 @@ mod tests {
         let (tx_connect, rx_connect) = oneshot::channel();
         let ctx = MockVhalClient::create_context();
         ctx.expect().return_once(move || {
-            let _ = rx_connect.blocking_recv();
+            rx_connect.blocking_recv().unwrap();
             Some(MockVhalClient::new())
         });
 
@@ -607,7 +607,7 @@ mod tests {
             .unwrap();
 
         // Unblock connection to the VHAL service.
-        let _ = tx_connect.send(());
+        tx_connect.send(()).unwrap();
 
         // Wait for availability callback to be called.
         rx.await;
@@ -625,7 +625,7 @@ mod tests {
         let (tx_connect, rx_connect) = oneshot::channel();
         let ctx = MockVhalClient::create_context();
         ctx.expect().return_once(move || {
-            let _ = rx_connect.blocking_recv();
+            rx_connect.blocking_recv().unwrap();
             Some(MockVhalClient::new())
         });
 
@@ -649,7 +649,7 @@ mod tests {
             .unwrap();
 
         // Unblock connection to the VHAL service.
-        let _ = tx_connect.send(());
+        tx_connect.send(()).unwrap();
 
         // Wait for both availability callbacks to be called.
         rx1.await;
@@ -664,7 +664,7 @@ mod tests {
         let (tx_connect, rx_connect) = oneshot::channel();
         let ctx = MockVhalClient::create_context();
         ctx.expect().return_once(move || {
-            let _ = rx_connect.blocking_recv();
+            rx_connect.blocking_recv().unwrap();
             Some(MockVhalClient::new())
         });
 
@@ -692,7 +692,7 @@ mod tests {
         drop(registration2);
 
         // Unblock connection to the VHAL service.
-        let _ = tx_connect.send(());
+        tx_connect.send(()).unwrap();
 
         // Wait until connection
         rx.await;

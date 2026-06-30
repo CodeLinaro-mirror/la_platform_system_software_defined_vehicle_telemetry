@@ -502,7 +502,7 @@ impl TelemetryServiceHolder {
                     // Regardless of whether the call succeeded or failed, if
                     // `previous_raw_listener` is updated, take back ownership of it to reclaim
                     // memory.
-                    let _ = Box::from_raw(previous_raw_listener);
+                    drop(Box::from_raw(previous_raw_listener));
                 }
                 status_code
             }
@@ -513,7 +513,7 @@ impl TelemetryServiceHolder {
             //
             //  SAFETY: safe to call since the `raw_listener.0` was created using `Box::into_raw`
             // above and it is guaranteed to not be used if by the C code if the API call fails.
-            let _ = unsafe { Box::from_raw(raw_listener.0) };
+            drop(unsafe { Box::from_raw(raw_listener.0) });
         })
     }
 
@@ -537,7 +537,7 @@ impl TelemetryServiceHolder {
             // SAFETY: If `clear_misc_status_listener` sets this pointer to a non-null value, it is
             // guaranteed to point to a `MiscStatusListener` set in a previous call to
             // `set_misc_status_listener`. Therefore, it is safe to reclaim the memory.
-            let _ = unsafe { Box::from_raw(previous_raw_listener) };
+            drop(unsafe { Box::from_raw(previous_raw_listener) });
         }
         let status_code = TelemetryServiceStatusCodes(status_code);
         if status_code != TelemetryServiceStatusCodes::TELEMETRY_SERVICE_API_CALL_SUCCESS {

@@ -103,7 +103,7 @@ pub(crate) fn parameterized_test_impl(input: MacroInput) -> TokenStream {
                         // This is needed for the edge case of having zero args (which doesn't
                         // really make sense in the first place, but is theoretically possible).
                         // Without this, an `unused_braces` lint triggers.
-                        let _ = ();
+                        let _: () = ();
 
                         #(#args)*
 

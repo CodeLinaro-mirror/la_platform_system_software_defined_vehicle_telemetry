@@ -1025,8 +1025,8 @@ async fn telemetry_service_someip() {
     let report_info = report_ready_rx.recv().await.unwrap();
 
     service.remove_metrics_config(&config.uuid).await.unwrap();
-    let _ = server.kill();
-    let _ = server.wait();
+    server.kill().unwrap();
+    server.wait().unwrap();
     service.finish().unwrap();
 
     let metrics_report = service.get_metrics_report(&report_info.report_uuid).await.unwrap();

@@ -63,7 +63,8 @@ impl SimulationPublisher {
         for data_entry in &self.config.parsed_data {
             tokio::time::sleep(data_entry.delay).await;
 
-            let _ = self.publishing_strategy.publish(&data_entry.message_bytes);
+            // In simulation mode, ignore publish errors so remaining simulated messages continue to be sent.
+            let _: anyhow::Result<()> = self.publishing_strategy.publish(&data_entry.message_bytes);
         }
 
         Ok(())

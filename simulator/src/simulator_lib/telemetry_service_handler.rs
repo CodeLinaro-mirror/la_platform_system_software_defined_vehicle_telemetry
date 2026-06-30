@@ -54,11 +54,13 @@ pub async fn init_telemetry_service(
     let (misc_status_tx, misc_status_rx) = mpsc::unbounded_channel::<TelemetryServiceStatus>();
 
     let misc_status_callback = move |status| {
-        let _ = misc_status_tx.send(status);
+        // Sending fails only if the status receiver was dropped; ignore the error.
+        let _: Result<(), _> = misc_status_tx.send(status);
     };
 
     let report_ready_callback = move |report_info| {
-        let _ = report_ready_tx.send(report_info);
+        // Sending fails only if the report ready receiver was dropped; ignore the error.
+        let _: Result<(), _> = report_ready_tx.send(report_info);
     };
 
     run_with_timeout(

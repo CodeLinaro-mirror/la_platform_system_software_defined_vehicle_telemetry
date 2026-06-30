@@ -102,7 +102,7 @@ pub async fn set_report_ready_listener(
             if !previous_raw_listener.is_null() {
                 // Regardless of whether the call succeeded or failed, if `previous_raw_listener` is
                 // updated, take back ownership of it to reclaim memory.
-                let _ = Box::from_raw(previous_raw_listener);
+                drop(Box::from_raw(previous_raw_listener));
             }
             status_code
         }
@@ -113,7 +113,7 @@ pub async fn set_report_ready_listener(
         //
         //  SAFETY: safe to call since the `raw_listener.0` was created using `Box::into_raw` above
         // and it is guaranteed to not be used if by the C code if the API call fails.
-        let _ = unsafe { Box::from_raw(raw_listener.0) };
+        drop(unsafe { Box::from_raw(raw_listener.0) });
     })
 }
 
@@ -134,7 +134,7 @@ pub fn clear_report_ready_listener(service: &TelemetryServiceHolder) -> Telemetr
         // SAFETY: If `clear_report_ready_listener` sets this pointer to a non-null value, it is
         // guaranteed to point to a `MetricsReportReadyListener` set in a previous call to
         // `set_report_ready_listener`. Therefore, it is safe to reclaim the memory.
-        let _ = unsafe { Box::from_raw(previous_raw_listener) };
+        drop(unsafe { Box::from_raw(previous_raw_listener) });
     }
     if status_code != TelemetryServiceStatusCodes::TELEMETRY_SERVICE_API_CALL_SUCCESS {
         return Err(TelemetryError { status: status_code, message: String::default() });

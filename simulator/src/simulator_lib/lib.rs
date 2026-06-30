@@ -48,7 +48,8 @@ use std::{
     collections::HashMap, collections::HashSet, ops::DerefMut, path::Path, path::PathBuf, pin::pin,
     sync::Arc, time::Duration,
 };
-use tokio::time::{Instant, MissedTickBehavior, error::Elapsed, interval, sleep_until, timeout};
+use tokio::time::error::Elapsed;
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout};
 use tokio::{sync::Mutex as AsyncMutex, sync::mpsc::UnboundedReceiver, task};
 use tokio_stream::wrappers::IntervalStream;
 use tokio_util::sync::CancellationToken;
@@ -99,7 +100,7 @@ pub async fn run(
             )
             .await?;
 
-            // Ignore a timeout error.
+            // If the simulation run exceeds max_simulation_time, timeout expires and we cleanly stop publishing without an error.
             let _: Result<(), Elapsed> = timeout(
                 cli_args.max_simulation_time,
                 run_simulation_publishers(publishers.iter_mut().map(DerefMut::deref_mut)),

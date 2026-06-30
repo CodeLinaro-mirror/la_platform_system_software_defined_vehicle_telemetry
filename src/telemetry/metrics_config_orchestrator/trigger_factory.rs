@@ -1455,7 +1455,7 @@ mod tests {
             // Now set `initialize_node_index` to 1st node.
             trigger.mut_conditional_trigger().condition_type = Some(condition_builder(1));
 
-            let _ = factory.create_using_context_with(
+            factory.create_using_context_with(
                 &trigger, Some(nodes), node_types, None, parent_triggers
             ).unwrap();
 

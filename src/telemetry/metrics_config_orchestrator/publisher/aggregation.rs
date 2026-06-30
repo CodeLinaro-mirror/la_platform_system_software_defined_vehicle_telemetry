@@ -142,7 +142,8 @@ impl Publisher for AggregationPublisher {
                         };
                         let build_result =
                             Arc::clone(&self_clone.message_builder).build(&eval_context);
-                        let _ = sender_clone.send((
+                        // Sending fails only if the event processor was dropped (i.e., when the publisher is deactivated); ignore the error.
+                        let _: Result<(), _> = sender_clone.send((
                             build_result,
                             context,
                             compute_order,
@@ -261,7 +262,7 @@ impl Publisher for AggregationPublisher {
         let mut state_lock = self.state.lock().await;
 
         if let AggregationPublisherState::Active { callback_map, .. } = &mut *state_lock {
-            let _ = callback_map.remove(data_trigger_name).unwrap_or_else(|| {
+            let _: CallbackFn = callback_map.remove(data_trigger_name).unwrap_or_else(|| {
                 panic!(
                     "Unable to unsubscribe from publisher {}: data trigger {} wasn't subscribed",
                     self.get_name(),

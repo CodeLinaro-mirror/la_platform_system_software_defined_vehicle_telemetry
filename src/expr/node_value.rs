@@ -1053,7 +1053,8 @@ mod tests {
     fn all_eq_operator_fail() {
         let list = NodeValue::BoolList(vec![true, true, true]);
         let value = NodeValue::Bool(true);
-        let _ = list.operate_sync(&OP_ALL_EQ, || &value);
+        // The test verifies that operate_sync panics; ignore the return value.
+        let _: Result<NodeValue, _> = list.operate_sync(&OP_ALL_EQ, || &value);
     }
 
     parameterized_test!(

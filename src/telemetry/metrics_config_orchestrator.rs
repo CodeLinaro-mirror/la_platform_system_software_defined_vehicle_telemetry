@@ -2031,7 +2031,7 @@ mod tests {
         // Create publisher protos
         let mut service_publisher_proto = SourceProto::new();
         SERVICE_PUBLISHER_NAME.clone_into(&mut service_publisher_proto.name);
-        let _ = service_publisher_proto.mut_data_source();
+        service_publisher_proto.mut_data_source();
 
         // Create message builder for start_aggregation_publisher
         let mut proto_field_assignment = proto_message_builder::FieldAssignment::new();
@@ -2116,7 +2116,7 @@ mod tests {
         // Create publisher protos
         let mut service_publisher_proto = SourceProto::new();
         SERVICE_PUBLISHER_NAME.clone_into(&mut service_publisher_proto.name);
-        let _ = service_publisher_proto.mut_data_source();
+        service_publisher_proto.mut_data_source();
 
         // Create message builder for aggregation publishers
         let mut proto_message_builder = ProtoMessageBuilder::new();

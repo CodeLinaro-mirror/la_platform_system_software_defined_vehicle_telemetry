@@ -33,9 +33,8 @@ struct Sender<T>(oneshot::Sender<T>);
 
 impl<T> Sender<T> {
     fn send(self, value: T) {
-        // Sending may fail if the receiver has been dropped (e.g., when the user of this library
-        // drops the future). Thus, we ignore that error here.
-        let _ = self.0.send(value);
+        // Sending fails only if the receiver was dropped (e.g., when the caller drops the future); ignore the error.
+        let _: Result<(), T> = self.0.send(value);
     }
 }
 
@@ -58,7 +57,7 @@ where
         //
         // SAFETY: Safe to call since `result_tx` was created using `Box::into_raw` and is
         // guaranteed to not have been consumed due to the API call failure.
-        let _ = unsafe { Box::from_raw(result_tx) };
+        drop(unsafe { Box::from_raw(result_tx) });
 
         // At this point, waiting for `result_rx` is pointless (and would panic!), because
         // `result_tx` has been dropped.

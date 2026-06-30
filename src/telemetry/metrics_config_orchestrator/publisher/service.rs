@@ -296,7 +296,7 @@ impl Publisher for ServicePublisher {
             ServicePublisherState::PendingActivation { callback_map, .. }
             | ServicePublisherState::PendingService { callback_map, .. }
             | ServicePublisherState::ActiveSubscribed { callback_map, .. } => {
-                let _ = callback_map.remove(data_trigger_name).unwrap_or_else(|| {
+                let _: CallbackFn = callback_map.remove(data_trigger_name).unwrap_or_else(|| {
                     panic!(
                         "Unable to unsubscribe from publisher {}: data trigger {} wasn't subscribed",
                         self.get_name(),
@@ -545,7 +545,7 @@ impl ServicePublisher {
             ) => mem::swap(callback_map, pending_callback_map),
         }
 
-        let _ = mem::replace(&mut **state_lock, new_state);
+        **state_lock = new_state;
     }
 
     /// Retries publisher activation.

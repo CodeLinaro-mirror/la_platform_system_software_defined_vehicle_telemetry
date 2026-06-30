@@ -78,6 +78,9 @@ rust_defaults {
         "-D clippy::explicit_into_iter_loop",
         // More succinct for loops.
         "-D clippy::explicit_iter_loop",
+        // Enforce type annotations on wildcard `let _ =` bindings to avoid accidentally
+        // ignoring values of unexpected types when signatures change.
+        "-D clippy::let_underscore_untyped",
     ],
 }
 

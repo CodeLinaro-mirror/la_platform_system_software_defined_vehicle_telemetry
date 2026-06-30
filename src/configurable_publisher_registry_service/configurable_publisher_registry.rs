@@ -455,9 +455,8 @@ mod tests {
 
         let mut binder_adapter = MockBinderAdapter::<dyn IConfigurablePublisher>::new();
         binder_adapter.expect_link_to_death().times(..).returning(move |_, callback| {
-            // If the receiver was dropped, sending may fail. That's fine. It
-            // just means that the test doesn't care about death callbacks.
-            let _ = death_callback_tx.send(callback);
+            // Sending fails only if the receiver was dropped (the test doesn't care about death callbacks); ignore the error.
+            let _: Result<(), _> = death_callback_tx.send(callback);
             Ok(binder::DeathRecipient::new(|| {}))
         });
 
