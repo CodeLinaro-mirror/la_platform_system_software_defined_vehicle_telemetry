@@ -98,6 +98,12 @@ impl ErrorStatusCodes for NodeEvaluationError {
             | NodeEvaluationError::SubscriptIncompatibleListOperand
             | NodeEvaluationError::SubscriptIncompatibleIndexOperand
             | NodeEvaluationError::RepeatedFieldWrongAssignment { .. }
+            | NodeEvaluationError::MessageBuilderNodeMessageTypeNotSet
+            | NodeEvaluationError::MessageBuilderNodeDescriptorNotFound { .. }
+            | NodeEvaluationError::MessageBuilderNodeFieldNameNotSet
+            | NodeEvaluationError::MessageBuilderNodeFieldAssignmentTypeMismatch { .. }
+            | NodeEvaluationError::MessageBuilderNodeDuplicateFieldAssignment { .. }
+            | NodeEvaluationError::MessageBuilderNodeExpressionNodeNotSet { .. }
             | NodeEvaluationError::ValueToProtoConversionError { .. } => {
                 StatusCodes::METRICS_CONFIG_RUNTIME_EXPRESSION_NODE_EVALUATION_ERROR
             }

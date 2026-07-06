@@ -130,7 +130,10 @@ impl NodeValueDynamicMessage {
 mod tests {
     use super::*;
 
+    use futures::FutureExt;
+    use futures::future;
     use googletest::assert_that;
+    use googletest::expect_that;
     use googletest::matchers::eq;
     use googletest::matchers::err;
     use googletest::matchers::ok;
@@ -138,9 +141,14 @@ mod tests {
     use protobuf::Enum;
     use protobuf::well_known_types::any::Any;
     use protobuf::{MessageField, MessageFull, reflect::ReflectEqMode};
+    use sdv_telemetry_expr::mock::MockMessageProvider;
+    use sdv_telemetry_expr::node::Node;
+    use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
     use sdv_telemetry_expr::node_value::NodeValue;
     use sdv_telemetry_test_proto::test_message::{TestEnum, TestMessage, TestNestedMessage};
+    use sdv_telemetry_test_utils::TEST_MESSAGE;
     use sdv_telemetry_test_utils::derefs_to;
+    use sdv_telemetry_test_utils::match_unwrap;
     use sdv_telemetry_test_utils::msg_dyn_eq;
     use std::collections::HashMap;
     use std::sync::Arc;
@@ -440,5 +448,52 @@ mod tests {
 
         // Also check the internal lock state
         assert!(msg.protobuf_message.lock().is_some());
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
+    #[tokio::test]
+    async fn evaluate_message_builder_node_type_mismatch_to_protobuf_returns_error() {
+        let mock_mp = Arc::new(MockMessageProvider::new());
+        mock_mp.set_next_result(
+            future::ready(Ok(Some(Arc::new(ProtobufDynamicMessage::new(Arc::new(
+                TEST_MESSAGE.clone(),
+            ))) as Arc<dyn DynamicMessage>)))
+            .boxed(),
+        );
+
+        // FieldLeaf accesses string_field from publisher, returning NodeValue::String at runtime.
+        let field_leaf_node = Arc::new(Node::FieldLeaf {
+            publisher_name: "test_publisher".to_owned(),
+            fields: vec![STRING_FIELD_NAME.to_owned()],
+            message_provider: mock_mp,
+        });
+
+        // MessageBuilder node assigning String field_leaf_node to integer int_field in TestMessage.
+        let message_builder_node = Arc::new(Node::MessageBuilder {
+            descriptor: TestMessage::descriptor(),
+            field_assignments: HashMap::from([(INT_FIELD_NAME.to_owned(), field_leaf_node)]),
+            dynamic_message_builder: |descriptor, values| {
+                Box::new(NodeValueDynamicMessage::new(descriptor, values))
+            },
+        });
+
+        let context = Arc::new(NodeEvaluationContext::new(None));
+        let value = message_builder_node.evaluate(context).await.unwrap();
+
+        let msg = match_unwrap!(value, NodeValue::Message(msg) => msg);
+        expect_that!(
+            msg.get_field_value(INT_FIELD_NAME),
+            ok(eq(&NodeValue::String(TEST_MESSAGE.string_field.clone())))
+        );
+
+        let proto_result = msg.to_protobuf();
+        expect_that!(
+            proto_result,
+            err(pat!(ProtobufConversionError {
+                field_name: eq(INT_FIELD_NAME),
+                error: pat!(NodeEvaluationError::ValueToProtoConversionError { .. }),
+            }))
+        );
     }
 }
