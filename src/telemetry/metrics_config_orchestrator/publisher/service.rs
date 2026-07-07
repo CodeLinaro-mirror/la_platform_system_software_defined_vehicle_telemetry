@@ -30,7 +30,6 @@ use sdv_telemetry_utils::countdown_latch::{Level, MultiLevelCountdownLatch};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use std::{collections::HashMap, mem};
-use tokio::select;
 use tokio::sync::mpsc;
 use tokio::sync::{Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard};
 use tokio_stream::wrappers::UnboundedReceiverStream;
@@ -476,15 +475,13 @@ impl ServicePublisher {
 
         let self_clone = Arc::clone(self);
         tokio::spawn(async move {
-            loop {
-                let state_lock = select! {
-                    biased;
-                    _ = cancellation_token_clone.cancelled() => break,
-                    state_lock = async {
-                        tokio::time::sleep(self_clone.activation_retry_interval).await;
-                        self_clone.state.lock().await
-                    } => state_lock,
-                };
+            while let Some(state_lock) = cancellation_token_clone
+                .run_until_cancelled(async {
+                    tokio::time::sleep(self_clone.activation_retry_interval).await;
+                    self_clone.state.lock().await
+                })
+                .await
+            {
                 if matches!(*state_lock, ServicePublisherState::PendingActivation { .. }) {
                     self_clone.retry_activation(state_lock).await;
                 }

@@ -39,7 +39,6 @@ use std::iter::Iterator;
 use std::pin::pin;
 use std::time::Duration;
 use std::time::SystemTime;
-use tokio::select;
 use tokio::time::timeout;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
@@ -85,63 +84,52 @@ pub(super) async fn create_subscription(
         // while message parsing, the data is lost, as data was retrieved successfully from the
         // data tunnel. In case of data tunnel errors, data is not lost, and can be fetched in
         // the next iteration of the loop.
-        loop {
-            match select! {
-                biased;
-                _ = cancellation_token.cancelled() => None,
-                result = message_stream.next() => Some(result),
-            } {
-                None => {
-                    // Subscription is cancelled on the Telemetry Service side.
-                    return;
+        while let Some(stream_event) =
+            cancellation_token.run_until_cancelled(message_stream.next()).await
+        {
+            let Some(message_result) = stream_event else {
+                // Subscription is cancelled on the publisher side.
+                (cancellation_callback)();
+                break;
+            };
+            let message_id = MessageId::new();
+            tracing::event!(
+                tracing::Level::INFO,
+                "New message(s) by DT Publisher, message_id = {}",
+                message_id
+            );
+
+            let messages = match message_result {
+                Ok(messages) => messages,
+                Err(err) => {
+                    (new_message_callback)(Err(
+                        ServicePublisherAccessorError::MessageRetrievalFailed(err),
+                    ));
+                    continue;
                 }
-                Some(None) => {
-                    // Subscription is cancelled on the publisher side.
-                    (cancellation_callback)();
-                    return;
+            };
+
+            debug!(
+                "Received {} messages from service unit '{}'.",
+                messages.iter().len(),
+                unit_identifier_to_string(&unit_identifier)
+            );
+
+            let messages: Box<dyn Iterator<Item = _>> = {
+                if sub_sampling_interval == SubSamplingInterval::ZERO {
+                    Box::new(messages.iter())
+                } else {
+                    // Only process the last (=newest) message.
+                    Box::new(messages.iter().rev().take(1))
                 }
-                Some(Some(result)) => {
-                    let message_id = MessageId::new();
-                    tracing::event!(
-                        tracing::Level::INFO,
-                        "New message(s) by DT Publisher, message_id = {}",
-                        message_id
-                    );
+            };
 
-                    let messages = match result {
-                        Ok(result) => result,
-                        Err(err) => {
-                            (new_message_callback)(Err(
-                                ServicePublisherAccessorError::MessageRetrievalFailed(err),
-                            ));
-                            continue;
-                        }
-                    };
+            for message_bytes in messages {
+                let message = read_length_delimited_proto(message_bytes, &message_descriptor)
+                    .map(|msg| (msg, message_id.into()))
+                    .map_err(ServicePublisherAccessorError::MessageParsingFailed);
 
-                    debug!(
-                        "Received {} messages from service unit '{}'.",
-                        messages.iter().len(),
-                        unit_identifier_to_string(&unit_identifier)
-                    );
-
-                    let messages: Box<dyn Iterator<Item = _>> = {
-                        if sub_sampling_interval == SubSamplingInterval::ZERO {
-                            Box::new(messages.iter())
-                        } else {
-                            // Only process the last (=newest) message.
-                            Box::new(messages.iter().rev().take(1))
-                        }
-                    };
-
-                    for message_bytes in messages {
-                        let message =
-                            read_length_delimited_proto(message_bytes, &message_descriptor)
-                                .map(|msg| (msg, message_id.into()))
-                                .map_err(ServicePublisherAccessorError::MessageParsingFailed);
-
-                        (new_message_callback)(message);
-                    }
-                }
+                (new_message_callback)(message);
             }
         }
     });

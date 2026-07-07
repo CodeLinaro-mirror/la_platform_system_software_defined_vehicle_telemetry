@@ -40,20 +40,10 @@ impl AsyncEventProcessor {
         let cancellation_token_clone = cancellation_token.clone();
         tokio::spawn(async move {
             let mut receiver = pin!(receiver);
-            loop {
-                tokio::select! {
-                    // Discard pending messages if the processor was dropped.
-                    biased;
-                    _ = cancellation_token_clone.cancelled() => break,
-                    maybe_event = receiver.next() => {
-                        if let Some(event) = maybe_event {
-                            handler.handle(event).await;
-                        } else {
-                            // Sender was dropped, so there will be no more events.
-                            break;
-                        }
-                    }
-                }
+            while let Some(Some(event)) =
+                cancellation_token_clone.run_until_cancelled(receiver.next()).await
+            {
+                handler.handle(event).await;
             }
         });
 

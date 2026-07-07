@@ -39,7 +39,6 @@ use sdv_telemetry_service_publisher_accessor::{
 use sdv_telemetry_utils::descriptor_utils::message_descriptor_eq;
 use std::time::Duration;
 use std::time::SystemTime;
-use tokio::select;
 use tokio::time::timeout;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
@@ -160,53 +159,43 @@ pub(super) async fn create_subscription(
             return;
         };
 
-        loop {
-            match select! {
-                biased;
-                _ = cancellation_token.cancelled() => None,
-                result = response_stream.next() => Some(result),
-            } {
-                None => {
-                    // Subscription is cancelled on the Telemetry Service side.
-                    return;
-                }
-                Some(None) => {
-                    // Subscription is cancelled on the publisher side.
-                    (cancellation_callback)();
-                    return;
-                }
-                Some(Some(result)) => {
-                    let message_id = MessageId::new();
-                    tracing::event!(
-                        tracing::Level::INFO,
-                        "New message by RPC Publisher, message_id = {}",
-                        message_id
-                    );
+        while let Some(stream_event) =
+            cancellation_token.run_until_cancelled(response_stream.next()).await
+        {
+            let Some(response_result) = stream_event else {
+                // Subscription is cancelled on the publisher side.
+                (cancellation_callback)();
+                break;
+            };
+            let message_id = MessageId::new();
+            tracing::event!(
+                tracing::Level::INFO,
+                "New message by RPC Publisher, message_id = {}",
+                message_id
+            );
 
-                    let buffer =
-                        match result.context("RPC server stream produced an intermittent error") {
-                            Ok(buffer) => buffer,
-                            Err(err) => {
-                                (new_message_callback)(Err(
-                                    ServicePublisherAccessorError::MessageRetrievalFailed(err),
-                                ));
-                                continue;
-                            }
-                        };
+            let buffer =
+                match response_result.context("RPC server stream produced an intermittent error") {
+                    Ok(buffer) => buffer,
+                    Err(err) => {
+                        (new_message_callback)(Err(
+                            ServicePublisherAccessorError::MessageRetrievalFailed(err),
+                        ));
+                        continue;
+                    }
+                };
 
-                    debug!(
-                        "Received 1 message from service unit '{}'.",
-                        unit_identifier_to_string(&unit_identifier)
-                    );
+            debug!(
+                "Received 1 message from service unit '{}'.",
+                unit_identifier_to_string(&unit_identifier)
+            );
 
-                    let message = message_descriptor
-                        .parse_from_bytes(&buffer)
-                        .context("Failed to parse the protobuf message")
-                        .map(|msg| (msg, message_id.into()))
-                        .map_err(ServicePublisherAccessorError::MessageParsingFailed);
-                    (new_message_callback)(message);
-                }
-            }
+            let message = message_descriptor
+                .parse_from_bytes(&buffer)
+                .context("Failed to parse the protobuf message")
+                .map(|msg| (msg, message_id.into()))
+                .map_err(ServicePublisherAccessorError::MessageParsingFailed);
+            (new_message_callback)(message);
         }
     });
 
