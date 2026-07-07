@@ -130,9 +130,9 @@ impl Publisher for AggregationPublisher {
                     &self.trigger_subscriber,
                     Box::new(move |context, compute_order, countdown_latch| {
                         // Synchronously build aggregated message and enqueue the result.
-                        let self_clone = self_reference.upgrade().expect(
-                            "Callback should only be called when aggregation publisher is active",
-                        );
+                        let Some(self_clone) = self_reference.upgrade() else {
+                            return;
+                        };
                         let eval_context = match self_clone.base.get_latest_message() {
                             Some(latest_message) => Cow::Owned(Arc::new(context.to_child_context(
                                 self_clone.base.get_name().to_owned(),
@@ -142,9 +142,12 @@ impl Publisher for AggregationPublisher {
                         };
                         let build_result =
                             Arc::clone(&self_clone.message_builder).build(&eval_context);
-                        sender_clone
-                            .send((build_result, context, compute_order, countdown_latch))
-                            .expect("Callback should only receive messages when subscribed");
+                        let _ = sender_clone.send((
+                            build_result,
+                            context,
+                            compute_order,
+                            countdown_latch,
+                        ));
                     }),
                 )
                 .await;

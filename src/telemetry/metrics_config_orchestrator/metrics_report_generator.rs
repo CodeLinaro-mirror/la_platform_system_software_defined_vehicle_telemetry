@@ -86,18 +86,20 @@ impl MetricsReportGenerator for MetricsReportGeneratorImpl {
         // Subscribing to triggers one by one. In theory, it should be possible to also spawn
         // subscription tasks in parallel as an optimization.
         for trigger in &self.triggers {
-            let self_clone = Arc::clone(&self);
+            let self_weak = Arc::downgrade(&self);
             let trigger_name_clone = trigger.get_name().to_owned();
             Arc::clone(trigger)
                 .subscribe(
                     &self.subscriber,
                     Box::new(move |context, compute_order, countdown_latch| {
-                        self_clone.on_trigger_fired(
-                            &trigger_name_clone,
-                            &context,
-                            compute_order,
-                            countdown_latch,
-                        )
+                        if let Some(self_shared) = self_weak.upgrade() {
+                            self_shared.on_trigger_fired(
+                                &trigger_name_clone,
+                                &context,
+                                compute_order,
+                                countdown_latch,
+                            );
+                        }
                     }),
                 )
                 .await;
@@ -502,7 +504,8 @@ mod test {
         generator.triggers.push(Arc::<MockTrigger>::clone(&trigger));
 
         // Activate the generator.
-        Arc::new(generator).activate().await;
+        let generator = Arc::new(generator);
+        Arc::clone(&generator).activate().await;
 
         let context = Arc::new(NodeEvaluationContext::new(None));
         trigger.fire_with_context(Arc::clone(&context)).await;
@@ -536,7 +539,8 @@ mod test {
         generator.report_ready_callback = Arc::new(tx);
         generator.triggers.push(Arc::<MockTrigger>::clone(&trigger));
 
-        Arc::new(generator).activate().await;
+        let generator = Arc::new(generator);
+        Arc::clone(&generator).activate().await;
         trigger.fire().await;
         let report = rx.await;
 
@@ -571,7 +575,8 @@ mod test {
         generator.status_reporter = Arc::new(StatusReporterImpl::new(|_| {}));
         generator.triggers.push(Arc::<MockTrigger>::clone(&trigger));
 
-        Arc::new(generator).activate().await;
+        let generator = Arc::new(generator);
+        Arc::clone(&generator).activate().await;
         trigger.fire().await;
         let report = rx.await;
 

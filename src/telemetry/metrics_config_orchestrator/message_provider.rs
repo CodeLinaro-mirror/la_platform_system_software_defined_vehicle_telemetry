@@ -18,12 +18,12 @@ use futures::future;
 use futures::future::BoxFuture;
 use sdv_telemetry_expr::node_factory::MessageProvider;
 use sdv_telemetry_expr::{dynamic_message::DynamicMessage, node_error::MessageProviderError};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 
 use crate::metrics_config_orchestrator::MetricsConfig;
 
 pub(super) struct MessageProviderImpl {
-    metrics_config: OnceLock<Arc<MetricsConfig>>,
+    metrics_config: OnceLock<Weak<MetricsConfig>>,
 }
 
 impl MessageProvider for MessageProviderImpl {
@@ -31,15 +31,14 @@ impl MessageProvider for MessageProviderImpl {
         &self,
         publisher_name: &str,
     ) -> BoxFuture<'static, Result<Option<Arc<dyn DynamicMessage>>, MessageProviderError>> {
-        self.metrics_config
-            .get()
-            .expect("Metrics Config should be set")
-            .publishers
-            .get(publisher_name)
-            .map_or_else(
-                move || future::ready(Err(MessageProviderError::InvalidPublisherName)).boxed(),
-                move |publisher| Arc::clone(publisher).get_latest_message().err_into().boxed(),
-            )
+        let metrics_config = self.metrics_config.get().expect("Metrics Config should be set");
+        let Some(metrics_config) = metrics_config.upgrade() else {
+            return future::ready(Ok(None)).boxed();
+        };
+        metrics_config.publishers.get(publisher_name).map_or_else(
+            move || future::ready(Err(MessageProviderError::InvalidPublisherName)).boxed(),
+            move |publisher| Arc::clone(publisher).get_latest_message().err_into().boxed(),
+        )
     }
 }
 
@@ -50,9 +49,9 @@ impl MessageProviderImpl {
 
     pub(super) fn set_metrics_config(
         &self,
-        metrics_config: &Arc<MetricsConfig>,
-    ) -> Result<(), Arc<MetricsConfig>> {
-        self.metrics_config.set(Arc::clone(metrics_config))
+        metrics_config: Weak<MetricsConfig>,
+    ) -> Result<(), Weak<MetricsConfig>> {
+        self.metrics_config.set(metrics_config)
     }
 }
 
@@ -78,8 +77,10 @@ mod tests {
     static CONFIG_UUID: LazyLock<MetricsConfigUuid> =
         LazyLock::new(|| "01bf0754-df95-46bb-bb35-522b6af66600".parse().unwrap());
 
-    fn create_message_provider(metrics_config: MetricsConfig) -> MessageProviderImpl {
-        MessageProviderImpl { metrics_config: Arc::new(metrics_config).into() }
+    fn create_message_provider(metrics_config: Weak<MetricsConfig>) -> MessageProviderImpl {
+        let provider = MessageProviderImpl::new();
+        provider.set_metrics_config(metrics_config).unwrap();
+        provider
     }
 
     fn create_metrics_config() -> MetricsConfig {
@@ -109,7 +110,8 @@ mod tests {
         publisher.latest_message.replace(Arc::clone(&msg));
         let mut metrics_config = create_metrics_config();
         metrics_config.publishers.insert(PUBLISHER_NAME.to_owned(), Arc::new(publisher));
-        let message_provider = create_message_provider(metrics_config);
+        let metrics_config = Arc::new(metrics_config);
+        let message_provider = create_message_provider(Arc::downgrade(&metrics_config));
 
         let res =
             message_provider.get_message(PUBLISHER_NAME).now_or_never().unwrap().unwrap().unwrap();
@@ -122,7 +124,8 @@ mod tests {
         let publisher = MockPublisher::new(PUBLISHER_NAME.to_owned(), *CONFIG_UUID);
         let mut metrics_config = create_metrics_config();
         metrics_config.publishers.insert(PUBLISHER_NAME.to_owned(), Arc::new(publisher));
-        let message_provider = create_message_provider(metrics_config);
+        let metrics_config = Arc::new(metrics_config);
+        let message_provider = create_message_provider(Arc::downgrade(&metrics_config));
 
         let res = message_provider.get_message(PUBLISHER_NAME).now_or_never().unwrap().unwrap();
 
@@ -131,7 +134,8 @@ mod tests {
 
     #[test]
     fn get_message_publisher_not_found_returns_error() {
-        let message_provider = create_message_provider(create_metrics_config());
+        let metrics_config = Arc::new(create_metrics_config());
+        let message_provider = create_message_provider(Arc::downgrade(&metrics_config));
         let err =
             message_provider.get_message(PUBLISHER_NAME).now_or_never().unwrap().err().unwrap();
 
@@ -146,7 +150,8 @@ mod tests {
         ));
         let mut metrics_config = create_metrics_config();
         metrics_config.publishers.insert(PUBLISHER_NAME.to_owned(), Arc::new(publisher));
-        let message_provider = create_message_provider(metrics_config);
+        let metrics_config = Arc::new(metrics_config);
+        let message_provider = create_message_provider(Arc::downgrade(&metrics_config));
 
         let err =
             message_provider.get_message(PUBLISHER_NAME).now_or_never().unwrap().err().unwrap();

@@ -107,6 +107,7 @@ impl ServicePublisherAccessor for CommsStackAccessor {
         struct ServicePublisherMessageProviderImpl {
             inner: Arc<AsyncMutex<Option<Box<dyn ServicePublisherMessageProvider>>>>,
             service_name: ServiceName,
+            _drop_guard: DropGuard,
         }
 
         impl ServicePublisherMessageProviderImpl {
@@ -119,9 +120,14 @@ impl ServicePublisherAccessor for CommsStackAccessor {
                 let inner = Arc::new(AsyncMutex::new(Some(inner)));
                 let weak_inner = Arc::downgrade(&inner);
                 let service_name_clone = service_name.clone();
+                let cancellation_token = CancellationToken::new();
+                let drop_guard = cancellation_token.clone().drop_guard();
+
                 tokio::spawn(async move {
                     let mut stream = pin!(stream);
-                    while let Some(metadata_generation) = stream.next().await {
+                    while let Some(Some(metadata_generation)) =
+                        cancellation_token.run_until_cancelled(stream.next()).await
+                    {
                         let Some(inner) = weak_inner.upgrade() else {
                             // `ServicePublisherMessageProviderImpl` has been dropped.
                             break;
@@ -151,7 +157,7 @@ impl ServicePublisherAccessor for CommsStackAccessor {
                     }
                 });
 
-                Self { inner, service_name }
+                Self { inner, service_name, _drop_guard: drop_guard }
             }
 
             async fn create_inner_message_provider(

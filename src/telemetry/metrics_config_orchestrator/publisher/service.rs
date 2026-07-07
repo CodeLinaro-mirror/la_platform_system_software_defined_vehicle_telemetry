@@ -644,7 +644,7 @@ impl ServicePublisher {
             GetMessageProviderOutcome::GetNotSupported => {
                 // Subscribe to the service adapter.
                 let (sender, receiver) = mpsc::unbounded_channel();
-                let self_clone = Arc::clone(self);
+                let self_weak = Arc::downgrade(self);
                 let maybe_subscription = Arc::clone(&self.service_adapter)
                     .subscribe(
                         &self.service_name,
@@ -657,8 +657,10 @@ impl ServicePublisher {
                                 .expect("Callback should only receive messages when subscribed")
                         }),
                         Box::new(move || {
-                            info!("Service Publisher {} received subscription cancellation notification", self_clone.base.get_name());
-                            self_clone.on_subscription_cancelled();
+                            if let Some(self_shared) = self_weak.upgrade() {
+                                info!("Service Publisher {} received subscription cancellation notification", self_shared.base.get_name());
+                                self_shared.on_subscription_cancelled();
+                            }
                         }),
                     )
                     .await?;
