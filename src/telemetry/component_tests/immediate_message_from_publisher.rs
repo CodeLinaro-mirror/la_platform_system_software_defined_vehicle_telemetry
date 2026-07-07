@@ -256,7 +256,7 @@ async fn report_is_generated_when_publisher_publishes_immediately() {
             },
         );
 
-    service_publisher_accessor.expect_get_metadata().times(4).with(m::eq(SERVICE_NAME)).returning(
+    service_publisher_accessor.expect_get_metadata().times(2).with(m::eq(SERVICE_NAME)).returning(
         |_service_name| {
             Ok(Some(ServicePublisherMetadata { message_descriptor: Int64Value::descriptor() }))
         },

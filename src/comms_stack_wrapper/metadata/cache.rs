@@ -34,7 +34,6 @@ use sdv_telemetry_comms_utils::debug_format_service_unit_definition;
 use sdv_telemetry_utils::async_lazy_map::AsyncLazyMap;
 use std::pin::pin;
 use std::sync::Arc;
-use tokio::select;
 use tokio::sync::OwnedMappedMutexGuard;
 use tokio::sync::watch;
 use tokio_stream::wrappers::WatchStream;
@@ -221,11 +220,10 @@ impl MetadataCache {
                 let cache_clone = Arc::clone(&self.cache);
                 tokio::spawn(async move {
                     let mut metadata_generations_stream = pin!(metadata_generations_stream);
-                    while let Some(new_generations) = select! {
-                        biased;
-                        _ = cancellation_token.cancelled() => None,
-                        new_generations = metadata_generations_stream.next() => new_generations,
-                    } {
+                    while let Some(Some(new_generations)) = cancellation_token
+                        .run_until_cancelled(metadata_generations_stream.next())
+                        .await
+                    {
                         let Some(mut cache_entry_mutex_guard) =
                             cache_clone.get(&service_name).await
                         else {

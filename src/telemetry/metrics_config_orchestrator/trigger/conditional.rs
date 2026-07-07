@@ -186,9 +186,9 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for ConditionalT
                     &self.subscriber,
                     Box::new(move |context, compute_order, countdown_latch| {
                         // Synchronously evaluate selector expression and enqueue the result.
-                        let self_clone = &self_reference.upgrade().expect(
-                            "Callback should only be called when conditional trigger is active",
-                        );
+                        let Some(self_clone) = self_reference.upgrade() else {
+                            return;
+                        };
                         // TODO: b/426508179 - it's currently not perfectly correct that conditional
                         // triggers do not wait until aggregation publishers with the same parent
                         // trigger perform their aggregations.
@@ -199,9 +199,12 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for ConditionalT
                         // order of tokio tasks execution
                         let evaluation_result =
                             self_clone.selector_expression.evaluate(Arc::clone(&context));
-                        sender_clone
-                            .send((evaluation_result, context, compute_order, countdown_latch))
-                            .expect("Callback should only receive messages when subscribed")
+                        let _ = sender_clone.send((
+                            evaluation_result,
+                            context,
+                            compute_order,
+                            countdown_latch,
+                        ));
                     }),
                 )
                 .await;

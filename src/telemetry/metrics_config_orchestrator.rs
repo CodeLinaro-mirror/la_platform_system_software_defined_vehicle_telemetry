@@ -467,7 +467,7 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
 
         // Set real MetricsConfig in MessageProvider so that Publishers are discoverable by Nodes.
         message_provider
-            .set_metrics_config(&config)
+            .set_metrics_config(Arc::downgrade(&config))
             .unwrap_or_else(|_| panic!("Provider shouldn't have metrics config set"));
 
         // Activate publishers which should be activated immediately one by one
