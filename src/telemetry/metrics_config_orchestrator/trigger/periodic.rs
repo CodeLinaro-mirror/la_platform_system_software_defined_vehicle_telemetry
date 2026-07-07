@@ -17,7 +17,6 @@ use sdv_debug_utils::DumpStateReporter;
 use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
 use std::num::NonZero;
 use std::sync::{Arc, Weak};
-use tokio::select;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::time::{Duration, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
@@ -87,25 +86,17 @@ impl PeriodicTrigger {
         timer.tick().await;
 
         let mut fired_count = 0;
-        loop {
-            select! {
-                biased;
-                _ = cancellation_token.cancelled() => {
-                    return;
-                }
-                _ = timer.tick() => {
-                    let Some(trigger) = trigger_weak.upgrade() else {
-                        return;
-                    };
-                    let context = Arc::new(trigger.node_evaluation_context_factory.create());
-                    trigger.base.fire_trigger(activation_id, context).await;
+        while cancellation_token.run_until_cancelled(timer.tick()).await.is_some() {
+            let Some(trigger) = trigger_weak.upgrade() else {
+                return;
+            };
+            let context = Arc::new(trigger.node_evaluation_context_factory.create());
+            trigger.base.fire_trigger(activation_id, context).await;
 
-                    if let Some(count) = count {
-                        fired_count += 1;
-                        if fired_count >= count.get() {
-                            return;
-                        }
-                    }
+            if let Some(count) = count {
+                fired_count += 1;
+                if fired_count >= count.get() {
+                    return;
                 }
             }
         }

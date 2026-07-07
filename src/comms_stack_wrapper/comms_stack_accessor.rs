@@ -38,7 +38,6 @@ use sdv_telemetry_service_publisher_accessor::{
 };
 use std::pin::pin;
 use std::sync::Arc;
-use tokio::select;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
@@ -321,11 +320,9 @@ impl ServicePublisherAccessor for CommsStackAccessor {
         let cancellation_token = CancellationToken::new();
         let availability_callback_drop_guard = cancellation_token.clone().drop_guard();
         tokio::spawn(async move {
-            while let Some(_event) = select! {
-                biased;
-                _ = cancellation_token.cancelled() => None,
-                event = stream.next() => event,
-            } {
+            while let Some(Some(_event)) =
+                cancellation_token.run_until_cancelled(stream.next()).await
+            {
                 callback();
             }
         });
