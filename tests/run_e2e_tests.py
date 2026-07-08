@@ -109,6 +109,7 @@ def print_large(text: str, color: str = YELLOW) -> None:
 
 def run_command(
     command: List[str],
+    *,
     check: bool = True,
     env: Optional[Dict[str, str]] = None,
     capture_output: bool = False,
@@ -116,7 +117,16 @@ def run_command(
 ) -> subprocess.CompletedProcess:
     """Runs a shell command.
 
-    If `check` is `False`, its returncode will be ignored.
+    Args:
+        command: The command to run.
+        check: Whether to raise an exception if the command fails (default:
+          True).
+        env: The environment variables to use.
+        capture_output: Whether to capture the output.
+        stdin: The standard input to use.
+
+    Returns:
+        The result of the command execution.
     """
     print(f"{CYAN}Executing: {' '.join(command)}{NC}")
     try:
@@ -134,9 +144,21 @@ def run_command(
 
 
 def setup_devices(
-    cvd_config_dir: Path, device_count: int, is_ivi: bool
+    *,
+    cvd_config_dir: Path,
+    device_count: int,
+    is_ivi: bool,
 ) -> List[str]:
-    """Sets up `device_count` Cuttlefish virtual devices."""
+    """Sets up `device_count` Cuttlefish virtual devices.
+
+    Args:
+        cvd_config_dir: The directory containing the CVD config files.
+        device_count: The number of devices to set up.
+        is_ivi: Whether to set up IVI devices.
+
+    Returns:
+        A list of ADB serials of the set up devices.
+    """
     print(f"Setting up {device_count} device(s)...")
 
     # Ensure a clean state before starting (these commands may fail if the state
@@ -332,6 +354,7 @@ def stream_and_parse_command(
 
 
 def run_test_with_catbox(
+    *,
     test_name: str,
     device_count: int,
     adb_serials: List[str],
@@ -392,6 +415,7 @@ def run_test_with_catbox(
 
 
 def run_test_with_atest(
+    *,
     atest_test_name: str,
     device_count: int,
     adb_serials: List[str],
@@ -411,6 +435,7 @@ def run_test_with_atest(
 
 
 def run_test_batch(
+    *,
     device_count: int,
     test_names: List[str],
     test_runner: TestRunner,
@@ -528,6 +553,7 @@ def get_atest_name_for_test(test_name: str, sdv_catbox_config_dir: Path) -> str:
 
 
 def run_all_tests(
+    *,
     test_names: List[str],
     test_runner: TestRunner,
     cvd_config_dir: Path,
@@ -554,14 +580,14 @@ def run_all_tests(
     # Run tests
     for device_count, test_names in test_batches.items():
         batch_results = run_test_batch(
-            device_count,
-            test_names,
-            test_runner,
-            cvd_config_dir,
-            catbox_binary,
-            catbox_dir,
-            sdv_catbox_config_dir,
-            is_ivi,
+            device_count=device_count,
+            test_names=test_names,
+            test_runner=test_runner,
+            cvd_config_dir=cvd_config_dir,
+            catbox_binary=catbox_binary,
+            catbox_dir=catbox_dir,
+            sdv_catbox_config_dir=sdv_catbox_config_dir,
+            is_ivi=is_ivi,
         )
         all_results.extend(batch_results)
 
