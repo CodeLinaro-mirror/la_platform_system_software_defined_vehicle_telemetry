@@ -658,7 +658,7 @@ def main() -> None:
 
     # TODO: We do not currently support running tests that require both IVI and
     # Core VMs.
-    if not ("_ivi_" in target_product or "_core_" in target_product):
+    if not ("_ivi_" in target_product or "_core" in target_product):
         raise Exception(f"Unexpected TARGET_PRODUCT: {target_product}")
     is_ivi = "_ivi_" in target_product
 
