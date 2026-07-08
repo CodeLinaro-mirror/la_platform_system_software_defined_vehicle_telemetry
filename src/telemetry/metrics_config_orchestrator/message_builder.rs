@@ -22,11 +22,12 @@ use futures::stream::FuturesUnordered;
 use log::trace;
 use parking_lot::Mutex;
 use protobuf::reflect::MessageDescriptor;
-use sdv_telemetry_expr::{
-    dynamic_message::DynamicMessage, node::Node, node_error::NodeEvaluationError,
-    node_evaluation_context::NodeEvaluationContext, node_evaluation_state::NodeEvaluationState,
-    node_value::NodeValue,
-};
+use sdv_telemetry_expr::dynamic_message::DynamicMessage;
+use sdv_telemetry_expr::node::Node;
+use sdv_telemetry_expr::node_error::NodeEvaluationError;
+use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
+use sdv_telemetry_expr::node_evaluation_state::NodeEvaluationState;
+use sdv_telemetry_expr::node_value::NodeValue;
 use sdv_telemetry_utils::collection_extension::HashMapExtension;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -199,6 +200,7 @@ mod tests {
     use protobuf::{MessageField, MessageFull, reflect::ReflectEqMode};
     use sdv_telemetry_expr::dynamic_message::DynamicMessage;
     use sdv_telemetry_expr::mock::MockMessageProvider;
+    use sdv_telemetry_expr::node::MessageSource;
     use sdv_telemetry_expr::node_error::MessageProviderError;
     use sdv_telemetry_expr::node_value::NodeValue;
     use sdv_telemetry_proto_rust::expression::combination_node::{ArithmeticOperator, Operator};
@@ -576,9 +578,11 @@ mod tests {
             future::ready(Err(MessageProviderError::InvalidPublisherName)).boxed(),
         );
         let field_node = Arc::new(Node::FieldLeaf {
-            publisher_name: String::default(),
+            source: MessageSource::Publisher {
+                publisher_name: String::default(),
+                message_provider,
+            },
             fields: vec![],
-            message_provider,
         });
 
         // Setup builder to retrieve value from the field node and pass it through aggregator.
@@ -612,9 +616,11 @@ mod tests {
             .boxed(),
         );
         let field_node = Arc::new(Node::FieldLeaf {
-            publisher_name: String::default(),
+            source: MessageSource::Publisher {
+                publisher_name: String::default(),
+                message_provider,
+            },
             fields: vec![INT_FIELD_NAME.to_owned()],
-            message_provider,
         });
 
         // Setup builder to retrieve value from the field node and pass it through aggregator.
@@ -647,14 +653,18 @@ mod tests {
             .boxed(),
         );
         let field_node1 = Arc::new(Node::FieldLeaf {
-            publisher_name: PUBLISHER_NAME.to_owned(),
+            source: MessageSource::Publisher {
+                publisher_name: PUBLISHER_NAME.to_owned(),
+                message_provider,
+            },
             fields: vec![INT_FIELD_NAME.to_owned()],
-            message_provider,
         });
         let field_node2 = Arc::new(Node::FieldLeaf {
-            publisher_name: PUBLISHER_NAME.to_owned(),
+            source: MessageSource::Publisher {
+                publisher_name: PUBLISHER_NAME.to_owned(),
+                message_provider: Arc::new(MockMessageProvider::new()),
+            },
             fields: vec![FLOAT_FIELD_NAME.to_owned()],
-            message_provider: Arc::new(MockMessageProvider::new()),
         });
 
         let builder = Arc::new(MessageBuilderImpl::new(

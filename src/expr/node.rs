@@ -34,6 +34,29 @@ use crate::node_value_type::OperatorProtoExtension;
 
 const EMPTY: &str = "Empty";
 
+#[derive(Clone)]
+pub enum MessageSource {
+    Publisher {
+        /// Name of the publisher producing the data.
+        publisher_name: String,
+
+        /// Provider of the latest published messages.
+        message_provider: Arc<dyn MessageProvider>,
+    },
+    Expression(Arc<Node>),
+}
+
+impl fmt::Debug for MessageSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            MessageSource::Publisher { publisher_name, .. } => {
+                write!(f, "Publisher({publisher_name})")
+            }
+            MessageSource::Expression(node) => write!(f, "Expression({node:#?})"),
+        }
+    }
+}
+
 /// Rust representation of a protobuf Node.
 /// The enum variants have 1-1 correspondence with a protobuf Node.
 /// For detailed explanation, see expression.proto.
@@ -45,14 +68,11 @@ pub enum Node {
     },
     /// Leaf node that is the field value of a published message.
     FieldLeaf {
-        /// Name of the publisher producing the data.
-        publisher_name: String,
+        /// Source of the message (either publisher name or expression).
+        source: MessageSource,
 
         /// Field names indicating which value to read.
         fields: Vec<String>,
-
-        /// Provider of the latest published messages.
-        message_provider: Arc<dyn MessageProvider>,
     },
     /// Non-leaf variant holding a value computed from left and right children.
     /// Protobuf Nodes use index to represent left and right child nodes, Rust Nodes
@@ -121,29 +141,45 @@ impl Node {
                 // Base case of recursion: node is a leaf node, return value
                 future::ready(Ok((value.clone(), state))).boxed()
             }
-            Node::FieldLeaf { message_provider, publisher_name, .. } => {
-                // Base case of recursion: node is a leaf node, return value
+            Node::FieldLeaf { source, .. } => {
                 let self_clone = Arc::clone(self);
-                state
-                    .get_or_add(publisher_name, |publisher_name| {
-                        message_provider.get_message(publisher_name)
-                    })
-                    .err_into()
-                    .and_then(move |maybe_msg| {
-                        let Node::FieldLeaf { fields, .. } = self_clone.as_ref() else {
-                            panic!("Captured node is not a field leaf node: {self_clone:?}");
-                        };
+                match source {
+                    MessageSource::Expression(expression_node) => {
+                        let state = Arc::clone(&state);
+                        expression_node
+                            .evaluate_with_state(state)
+                            .map_ok(|(node_value, state)| {
+                                (node_value.get_message().cloned(), state)
+                            })
+                            .boxed()
+                    }
+                    MessageSource::Publisher { publisher_name, message_provider } => {
+                        let message_provider = Arc::clone(message_provider);
+                        let state_clone = Arc::clone(&state);
+                        state
+                            .get_or_add(publisher_name, move |pub_name| {
+                                message_provider.get_message(pub_name)
+                            })
+                            .map_ok(move |maybe_msg| (maybe_msg, state_clone))
+                            .err_into()
+                            .boxed()
+                    }
+                }
+                .and_then(move |(maybe_msg, state)| {
+                    let Node::FieldLeaf { fields, .. } = self_clone.as_ref() else {
+                        panic!("Captured node is not a field leaf node: {self_clone:?}");
+                    };
 
-                        future::ready(
-                            maybe_msg
-                                .map_or_else(
-                                    || Ok(NodeValue::None),
-                                    |msg| NodeValue::extract_value(msg, fields),
-                                )
-                                .map(|value| (value, state)),
-                        )
-                    })
-                    .boxed()
+                    future::ready(
+                        maybe_msg
+                            .map_or_else(
+                                || Ok(NodeValue::None),
+                                |msg| NodeValue::extract_value(msg, fields),
+                            )
+                            .map(|value| (value, state)),
+                    )
+                })
+                .boxed()
             }
             Node::Combination { left, .. } => {
                 // evaluate left branch recursively
@@ -248,9 +284,14 @@ impl Node {
     pub fn get_node_publishers<'a>(self: &'a Arc<Self>, publisher_names: &mut HashSet<&'a str>) {
         match self.as_ref() {
             Node::ConstantLeaf { .. } | Node::FunctionLeaf { .. } => {}
-            Node::FieldLeaf { publisher_name, .. } => {
-                publisher_names.insert(publisher_name.as_ref());
-            }
+            Node::FieldLeaf { source, .. } => match source {
+                MessageSource::Publisher { publisher_name, .. } => {
+                    publisher_names.insert(publisher_name.as_ref());
+                }
+                MessageSource::Expression(node) => {
+                    node.get_node_publishers(publisher_names);
+                }
+            },
             Node::Combination { left, right, .. } => {
                 if let Some(left_node) = left {
                     left_node.get_node_publishers(publisher_names);
@@ -279,10 +320,9 @@ impl fmt::Debug for Node {
             Node::ConstantLeaf { value } => {
                 write!(f, "Constant Leaf Node {{ value: {value:?} }}")
             }
-            Node::FieldLeaf { publisher_name, fields, .. } => write!(
-                f,
-                "Field Leaf Node {{ publisher_name: {publisher_name}, fields: {fields:?} }}"
-            ),
+            Node::FieldLeaf { source, fields, .. } => {
+                write!(f, "Field Leaf Node {{ source: {source:?}, fields: {fields:?} }}")
+            }
             Node::Combination { operator, left, right } => {
                 let format_node = |node: Option<&Arc<Node>>| {
                     node.as_ref().map_or_else(|| EMPTY.to_owned(), |node| format!("{node:#?}"))
@@ -358,9 +398,11 @@ mod tests {
 
     fn build_field_leaf(publisher_name: String) -> Arc<Node> {
         Arc::new(Node::FieldLeaf {
-            publisher_name,
+            source: MessageSource::Publisher {
+                publisher_name,
+                message_provider: Arc::new(MockMessageProvider::with_default_message()),
+            },
             fields: vec![FLOAT_FIELD_NAME.to_owned()],
-            message_provider: Arc::new(MockMessageProvider::with_default_message()),
         })
     }
 
@@ -486,9 +528,11 @@ mod tests {
         //               /                  \
         // TestMessage.repeated_doubles       Pi
         let repeated_doubles_node = Arc::new(Node::FieldLeaf {
-            publisher_name: KNOWN_PUBLISHER_NAME.to_string(),
+            source: MessageSource::Publisher {
+                publisher_name: KNOWN_PUBLISHER_NAME.to_string(),
+                message_provider: Arc::new(MockMessageProvider::with_default_message()),
+            },
             fields: vec!["repeated_doubles".to_string()],
-            message_provider: Arc::new(MockMessageProvider::with_default_message()),
         });
         let pi_node =
             Arc::new(Node::ConstantLeaf { value: NodeValue::Float(std::f32::consts::PI) });
@@ -623,9 +667,11 @@ mod tests {
         // TestMessage.float_field       2
         let message_provider = Arc::new(MockMessageProvider::with_default_message());
         let float_field_node = Arc::new(Node::FieldLeaf {
-            publisher_name: KNOWN_PUBLISHER_NAME.to_string(),
+            source: MessageSource::Publisher {
+                publisher_name: KNOWN_PUBLISHER_NAME.to_string(),
+                message_provider: Arc::<MockMessageProvider>::clone(&message_provider),
+            },
             fields: vec![FLOAT_FIELD_NAME.to_owned()],
-            message_provider: Arc::<MockMessageProvider>::clone(&message_provider),
         });
         let divide_node = Arc::new(Node::Combination {
             operator: OP_DIVIDE.clone(),
@@ -633,9 +679,11 @@ mod tests {
             right: Some(Arc::new(Node::ConstantLeaf { value: NodeValue::Int32(2) })),
         });
         let int_field_node = Arc::new(Node::FieldLeaf {
-            publisher_name: KNOWN_PUBLISHER_NAME.to_string(),
+            source: MessageSource::Publisher {
+                publisher_name: KNOWN_PUBLISHER_NAME.to_string(),
+                message_provider,
+            },
             fields: vec!["int_field".to_string()],
-            message_provider,
         });
         let lt_node = Arc::new(Node::Combination {
             operator: OP_LT.clone(),
@@ -685,9 +733,11 @@ mod tests {
     #[test]
     fn evaluate_message_provider_invalid_publisher_name_fails() {
         let node = Arc::new(Node::FieldLeaf {
-            publisher_name: String::default(),
+            source: MessageSource::Publisher {
+                publisher_name: String::default(),
+                message_provider: Arc::new(MockMessageProvider::new()),
+            },
             fields: vec![],
-            message_provider: Arc::new(MockMessageProvider::new()),
         });
 
         let context = Arc::new(create_node_evaluation_context());
@@ -701,9 +751,11 @@ mod tests {
         let message_provider = Arc::new(MockMessageProvider::new());
         message_provider.set_next_result(future::ready(Ok(None)).boxed());
         let node = Arc::new(Node::FieldLeaf {
-            publisher_name: String::default(),
+            source: MessageSource::Publisher {
+                publisher_name: String::default(),
+                message_provider,
+            },
             fields: vec![],
-            message_provider,
         });
 
         let context = Arc::new(create_node_evaluation_context());
@@ -715,9 +767,11 @@ mod tests {
     #[test]
     fn evaluate_uses_message_from_context() {
         let node = Arc::new(Node::FieldLeaf {
-            publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+            source: MessageSource::Publisher {
+                publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+                message_provider: Arc::new(MockMessageProvider::new()),
+            },
             fields: vec![],
-            message_provider: Arc::new(MockMessageProvider::new()),
         });
         let msg = Arc::new(MockDynamicMessage::new(TestMessage::descriptor()));
         let context = Arc::new(NodeEvaluationContext::with_publisher_message(
@@ -738,14 +792,18 @@ mod tests {
         message_provider
             .set_next_result(future::ready(Ok(Some(msg as Arc<dyn DynamicMessage>))).boxed());
         let node1 = Arc::new(Node::FieldLeaf {
-            publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+            source: MessageSource::Publisher {
+                publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+                message_provider: Arc::<MockMessageProvider>::clone(&message_provider),
+            },
             fields: vec![],
-            message_provider: Arc::<MockMessageProvider>::clone(&message_provider),
         });
         let node2 = Arc::new(Node::FieldLeaf {
-            publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+            source: MessageSource::Publisher {
+                publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+                message_provider,
+            },
             fields: vec![],
-            message_provider,
         });
         let node3 = Arc::new(Node::Combination {
             operator: OP_EQ.clone(),
@@ -769,14 +827,18 @@ mod tests {
         message_provider
             .set_next_result(future::ready(Ok(Some(msg as Arc<dyn DynamicMessage>))).boxed());
         let node1 = Arc::new(Node::FieldLeaf {
-            publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+            source: MessageSource::Publisher {
+                publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+                message_provider: Arc::<MockMessageProvider>::clone(&message_provider),
+            },
             fields: vec![],
-            message_provider: Arc::<MockMessageProvider>::clone(&message_provider),
         });
         let node2 = Arc::new(Node::FieldLeaf {
-            publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+            source: MessageSource::Publisher {
+                publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+                message_provider,
+            },
             fields: vec![],
-            message_provider,
         });
         let node3 = Arc::new(Node::Combination {
             operator: OP_EQ.clone(),
@@ -856,9 +918,11 @@ mod tests {
             future::ready(Err(MessageProviderError::InvalidPublisherName)).boxed(),
         );
         let field_node = Arc::new(Node::FieldLeaf {
-            publisher_name: String::default(),
+            source: MessageSource::Publisher {
+                publisher_name: String::default(),
+                message_provider,
+            },
             fields: vec![],
-            message_provider,
         });
         let constant_node = Arc::new(Node::ConstantLeaf { value: NodeValue::None });
         let combination_node = Arc::new(Node::Combination {
@@ -885,9 +949,11 @@ mod tests {
             future::ready(Err(MessageProviderError::InvalidPublisherName)).boxed(),
         );
         let field_node = Arc::new(Node::FieldLeaf {
-            publisher_name: String::default(),
+            source: MessageSource::Publisher {
+                publisher_name: String::default(),
+                message_provider,
+            },
             fields: vec![],
-            message_provider,
         });
         let constant_node = Arc::new(Node::ConstantLeaf { value: NodeValue::Int32(0) });
         let combination_node = Arc::new(Node::Combination {
@@ -915,9 +981,11 @@ mod tests {
                 .boxed(),
         );
         let left_field_node = Arc::new(Node::FieldLeaf {
-            publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+            source: MessageSource::Publisher {
+                publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+                message_provider: left_message_provider,
+            },
             fields: vec![FLOAT_FIELD_NAME.to_owned()],
-            message_provider: left_message_provider,
         });
         let right_message_provider = Arc::new(MockMessageProvider::new());
         right_message_provider.set_next_result(
@@ -925,9 +993,11 @@ mod tests {
                 .boxed(),
         );
         let right_field_node = Arc::new(Node::FieldLeaf {
-            publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+            source: MessageSource::Publisher {
+                publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+                message_provider: right_message_provider,
+            },
             fields: vec![INT_FIELD_NAME.to_owned()],
-            message_provider: right_message_provider,
         });
         let combination_node = Arc::new(Node::Combination {
             operator: OperatorProto::RelationalOperator(RelationalOperator::GT.into()),
@@ -1080,9 +1150,11 @@ mod tests {
             future::ready(Err(MessageProviderError::InvalidPublisherName)).boxed(),
         );
         let failing_node = Arc::new(Node::FieldLeaf {
-            publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+            source: MessageSource::Publisher {
+                publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+                message_provider: mock_mp,
+            },
             fields: vec![FLOAT_FIELD_NAME.to_owned()],
-            message_provider: mock_mp,
         });
         let message_builder_node = Arc::new(Node::MessageBuilder {
             descriptor: TestMessage::descriptor(),
@@ -1129,5 +1201,50 @@ mod tests {
             node_publishers,
             eq(&HashSet::from([publisher_1.as_str(), publisher_2.as_str()]))
         );
+    }
+
+    #[test]
+    fn get_node_publishers_field_leaf_with_expression_success() {
+        const PUBLISHER_NAME: &str = "publisher_from_expr";
+        let expression_node = build_field_leaf(PUBLISHER_NAME.to_owned());
+        let node = Arc::new(Node::FieldLeaf {
+            source: MessageSource::Expression(expression_node),
+            fields: vec!["some_field".to_string()],
+        });
+
+        let mut node_publishers = HashSet::new();
+        node.get_node_publishers(&mut node_publishers);
+
+        assert_eq!(node_publishers, [PUBLISHER_NAME].into_iter().collect());
+    }
+
+    #[test]
+    fn evaluate_field_leaf_with_expression_node_success() {
+        let expression_node = Arc::new(Node::ConstantLeaf {
+            value: NodeValue::Message(Arc::clone(&*TEST_DYNAMIC_MESSAGE) as Arc<dyn DynamicMessage>),
+        });
+        let node = Arc::new(Node::FieldLeaf {
+            source: MessageSource::Expression(expression_node),
+            fields: vec![INT_FIELD_NAME.to_string()],
+        });
+
+        let context = Arc::new(create_node_evaluation_context());
+        let res = node.evaluate(context).now_or_never().unwrap().unwrap();
+
+        assert_eq!(res, NodeValue::Int32(80));
+    }
+
+    #[test]
+    fn evaluate_field_leaf_with_expression_node_yielding_none_returns_none() {
+        let expression_node = Arc::new(Node::ConstantLeaf { value: NodeValue::None });
+        let node = Arc::new(Node::FieldLeaf {
+            source: MessageSource::Expression(expression_node),
+            fields: vec![INT_FIELD_NAME.to_string()],
+        });
+
+        let context = Arc::new(create_node_evaluation_context());
+        let res = node.evaluate(context).now_or_never().unwrap().unwrap();
+
+        assert_eq!(res, NodeValue::None);
     }
 }

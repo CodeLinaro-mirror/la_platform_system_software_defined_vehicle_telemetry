@@ -13,31 +13,36 @@
 // limitations under the License.
 use futures::future::BoxFuture;
 use protobuf::reflect::MessageDescriptor;
+use sdv_telemetry_proto_rust::expression::FunctionLeafNode as FunctionLeafNodeProto;
 use sdv_telemetry_proto_rust::expression::MessageBuilderNode as MessageBuilderNodeProto;
+use sdv_telemetry_proto_rust::expression::Node as NodeProto;
+use sdv_telemetry_proto_rust::expression::function_leaf_node::Function_type as FunctionLeafNodeTypeProto;
+use sdv_telemetry_proto_rust::expression::get_current_timestamp_function::TimeSource as TimeSourceProto;
 use sdv_telemetry_proto_rust::expression::message_builder_node::FieldAssignment as FieldAssignmentProto;
-use sdv_telemetry_proto_rust::expression::{
-    FunctionLeafNode as FunctionLeafNodeProto, Node as NodeProto,
-    function_leaf_node::Function_type as FunctionLeafNodeTypeProto,
-    get_current_timestamp_function::TimeSource as TimeSourceProto,
-    node::Node_type as NodeTypeProto,
-};
+use sdv_telemetry_proto_rust::expression::node::Node_type as NodeTypeProto;
 use sdv_telemetry_utils::descriptor_utils::FileDescriptorsAndWkts;
 use std::collections::HashMap;
-use std::marker::{Send, Sync};
+use std::marker::Send;
+use std::marker::Sync;
 use std::sync::Arc;
 
 use crate::dynamic_message::DynamicMessage;
 use crate::node::DynamicMessageBuilder;
-use crate::node::{FunctionType, Node, TimeSource};
-use crate::node_error::{
-    DescriptorProviderError, FunctionLeafNodeArgumentError,
-    FunctionLeafNodeGetCurrentTimestampArgumentError, MessageProviderError, NodeError,
-    NodeEvaluationError,
-};
+use crate::node::FunctionType;
+use crate::node::MessageSource;
+use crate::node::Node;
+use crate::node::TimeSource;
+use crate::node_error::DescriptorProviderError;
+use crate::node_error::FunctionLeafNodeArgumentError;
+use crate::node_error::FunctionLeafNodeGetCurrentTimestampArgumentError;
+use crate::node_error::MessageProviderError;
+use crate::node_error::NodeError;
+use crate::node_error::NodeEvaluationError;
 use crate::node_value::NodeValue;
-use crate::node_value_type::{
-    FieldLeafNodeExtension, NodeValueType, NodeValueTypeExtension, OperatorProtoExtension,
-};
+use crate::node_value_type::FieldLeafNodeExtension;
+use crate::node_value_type::NodeValueType;
+use crate::node_value_type::NodeValueTypeExtension;
+use crate::node_value_type::OperatorProtoExtension;
 
 /// Creates rust nodes from protobuf expression nodes.
 #[cfg_attr(
@@ -238,20 +243,7 @@ impl NodeFactoryImpl {
                     }))
                 })?
             }
-            // base case 2: field leaf node, can return from match block immediately
-            Some(NodeTypeProto::FieldLeafNode(field_leaf)) => {
-                node_value_types[index] = field_leaf
-                    .get_node_value_type(context.descriptor_provider())
-                    .map_err(|err| NodeError { index, err })?;
-                Self::maybe_create_node(nodes, index, context, |context| {
-                    Ok(Arc::new(Node::FieldLeaf {
-                        publisher_name: field_leaf.source_name.clone(),
-                        fields: field_leaf.field_names.clone(),
-                        message_provider: Arc::clone(&context.message_provider),
-                    }))
-                })?
-            }
-            // base case 3: function leaf node, can return from match block immediately
+            // base case 2: function leaf node, can return from match block immediately
             Some(NodeTypeProto::FunctionLeafNode(function_leaf_node)) => {
                 node_value_types[index] = Some(
                     function_leaf_node
@@ -262,6 +254,63 @@ impl NodeFactoryImpl {
                     .map_err(|err| NodeError { index, err })?;
                 Self::maybe_create_node(nodes, index, context, |_| {
                     Ok(Arc::new(Node::FunctionLeaf { function }))
+                })?
+            }
+            Some(NodeTypeProto::FieldLeafNode(field_leaf)) => {
+                if field_leaf.expression_node_index.is_none() && field_leaf.source_name.is_empty() {
+                    return Err(NodeError {
+                        index,
+                        err: NodeEvaluationError::SourceNameMustBeNonEmpty,
+                    });
+                }
+                if field_leaf.expression_node_index.is_some() && !field_leaf.source_name.is_empty()
+                {
+                    return Err(NodeError {
+                        index,
+                        err: NodeEvaluationError::SourceNameMustBeEmpty,
+                    });
+                }
+
+                let expression_node = field_leaf
+                    .expression_node_index
+                    .map(|node_index| {
+                        Self::visit(
+                            node_index as usize,
+                            Some(index),
+                            proto_nodes,
+                            visit_info,
+                            nodes,
+                            node_value_types,
+                            context,
+                        )
+                    })
+                    .transpose()?
+                    .flatten();
+
+                node_value_types[index] = field_leaf
+                    .get_node_value_type(context.descriptor_provider(), node_value_types)
+                    .map_err(|err| NodeError { index, err })?;
+
+                Self::maybe_create_node(nodes, index, context, move |context| {
+                    let source = if field_leaf.expression_node_index.is_none() {
+                        // base case 3: field leaf node (without expression)
+                        MessageSource::Publisher {
+                            publisher_name: field_leaf.source_name.clone(),
+                            message_provider: Arc::clone(&context.message_provider),
+                        }
+                    } else {
+                        // When creating (as opposed to validating) nodes, `visit` is guaranteed
+                        // to return a `Result<Some<Node>, _>`, which means that `node` is
+                        // definitely set. Combination nodes have similar assertions, but those
+                        // are checked only later in `Node::evaluate_with_state` instead of
+                        // within `visit`.
+                        //
+                        // TODO: It would, of course, be better to encode this invariant in the
+                        // type system (both for combination nodes and message builder nodes).
+                        let expression_node = expression_node.unwrap();
+                        MessageSource::Expression(expression_node)
+                    };
+                    Ok(Arc::new(Node::FieldLeaf { source, fields: field_leaf.field_names.clone() }))
                 })?
             }
             // recursive case: visit left, right, self
@@ -662,6 +711,7 @@ mod tests {
     use googletest::matchers::some;
     use googletest::matchers::unordered_elements_are;
     use protobuf::{EnumOrUnknown, MessageFull};
+    use sdv_telemetry_flags::set_array_subscript_enabled;
     use sdv_telemetry_proto_rust::expression::combination_node::{
         ArithmeticOperator, LogicalOperator, Operator as OperatorProto, RelationalOperator,
         RoundingOperator,
@@ -672,11 +722,13 @@ mod tests {
     };
     use sdv_telemetry_test_proto::test_message::{TestMessage, TestNestedMessage};
     use sdv_telemetry_test_utils::derefs_to;
+    use sdv_telemetry_test_utils::match_unwrap;
     use sdv_telemetry_test_utils::parameterized_test;
     use std::assert_matches;
     use std::sync::LazyLock;
 
     use crate::mock::*;
+    use crate::node::MessageSource;
 
     const BOOL_FIELD_NAME: &str = "bool_field";
     const FLOAT_FIELD_NAME: &str = "float_field";
@@ -1508,6 +1560,123 @@ mod tests {
     }
 
     #[test]
+    fn validate_recursive_field_leaf_node_no_descriptor_success() {
+        let node_factory = NodeFactoryImpl {};
+        let context = make_validate_context();
+
+        // Node 0: yields message with unknown descriptor (UNKNOWN_PUBLISHER, empty fields)
+        let mut node_0 = NodeProto::new();
+        let field_leaf_0 = node_0.mut_field_leaf_node();
+        UNKNOWN_PUBLISHER_NAME.clone_into(&mut field_leaf_0.source_name);
+        field_leaf_0.field_names = vec![];
+
+        // Node 1: child of Node 0, has fields. Should yield None type.
+        let mut node_1 = NodeProto::new();
+        let field_leaf_1 = node_1.mut_field_leaf_node();
+        field_leaf_1.expression_node_index = Some(0);
+        field_leaf_1.field_names = vec!["some_field".to_owned()];
+
+        // Node 2: child of Node 0, no fields. Should yield Message { descriptor: None } type.
+        let mut node_2 = NodeProto::new();
+        let field_leaf_2 = node_2.mut_field_leaf_node();
+        field_leaf_2.expression_node_index = Some(0);
+        field_leaf_2.field_names = vec![];
+
+        let all_proto_nodes = vec![node_0, node_1, node_2];
+
+        // action
+        let res = node_factory.validate(&all_proto_nodes, &context).unwrap();
+
+        // assert
+        assert_eq!(res.len(), 3);
+        assert_matches!(&res[0], Some(NodeValueType::Message { descriptor: None }));
+        assert_eq!(&res[1], &None);
+        assert_matches!(&res[2], Some(NodeValueType::Message { descriptor: None }));
+    }
+
+    #[test]
+    fn validate_field_leaf_node_expression_node_flag_disabled() {
+        set_array_subscript_enabled(false);
+        let node_factory = NodeFactoryImpl {};
+        let context = make_validate_context();
+
+        // Node 0: yields message (KNOWN_PUBLISHER, empty fields)
+        let mut node_0 = NodeProto::new();
+        let field_leaf_0 = node_0.mut_field_leaf_node();
+        KNOWN_PUBLISHER_NAME.clone_into(&mut field_leaf_0.source_name);
+        field_leaf_0.field_names = vec![];
+
+        // Node 1: child of Node 0. If flag is disabled, it should ignore expression_node_index
+        // and fall back to source_name (which is empty).
+        // Since source_name is empty, it should fail to get descriptor (or get None)
+        // and yield None type (since field_names is not empty).
+        let mut node_1 = NodeProto::new();
+        let field_leaf_1 = node_1.mut_field_leaf_node();
+        field_leaf_1.expression_node_index = Some(0);
+        field_leaf_1.field_names = vec![INT_FIELD_NAME.to_owned()];
+
+        let all_proto_nodes = vec![node_0, node_1];
+
+        // action
+        let res = node_factory.validate(&all_proto_nodes, &context).unwrap();
+
+        // assert
+        assert_eq!(res.len(), 2);
+        // Node 0 should still validate fine because it doesn't use expression_node_index
+        assert_matches!(&res[0], Some(NodeValueType::Message { descriptor: Some(_) }));
+        // Node 1 should yield None type because it falls back to empty publisher
+        assert_eq!(&res[1], &None);
+    }
+
+    #[test]
+    fn validate_field_leaf_node_source_name_empty_fails() {
+        let node_factory = NodeFactoryImpl {};
+        let context = make_validate_context();
+
+        let mut node = NodeProto::new();
+        let mut field_leaf = FieldLeafNode::new();
+        // source_name is empty, expression_node_index is None
+        field_leaf.field_names = vec![INT_FIELD_NAME.to_owned()];
+        node.set_field_leaf_node(field_leaf);
+        let all_proto_nodes = vec![node];
+
+        // action
+        let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
+
+        // assert
+        assert_eq!(err.index, 0);
+        assert_matches!(err.err, NodeEvaluationError::SourceNameMustBeNonEmpty);
+    }
+
+    #[test]
+    fn validate_field_leaf_node_expression_and_source_name_set_fails() {
+        let node_factory = NodeFactoryImpl {};
+        let context = make_validate_context();
+
+        // Node 0: yields message (KNOWN_PUBLISHER, empty fields)
+        let mut node_0 = NodeProto::new();
+        let field_leaf_0 = node_0.mut_field_leaf_node();
+        KNOWN_PUBLISHER_NAME.clone_into(&mut field_leaf_0.source_name);
+        field_leaf_0.field_names = vec![];
+
+        // Node 1: child of Node 0. Has expression_node_index AND source_name set.
+        let mut node_1 = NodeProto::new();
+        let field_leaf_1 = node_1.mut_field_leaf_node();
+        field_leaf_1.expression_node_index = Some(0);
+        KNOWN_PUBLISHER_NAME.clone_into(&mut field_leaf_1.source_name); // Invalid! should be empty
+        field_leaf_1.field_names = vec![INT_FIELD_NAME.to_owned()];
+
+        let all_proto_nodes = vec![node_0, node_1];
+
+        // action
+        let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
+
+        // assert
+        assert_eq!(err.index, 1);
+        assert_matches!(err.err, NodeEvaluationError::SourceNameMustBeEmpty);
+    }
+
+    #[test]
     fn validate_field_leaf_node_descriptor_provider_error_fails() {
         let node_factory = NodeFactoryImpl {};
         // make descriptor provider return error
@@ -2164,7 +2333,10 @@ mod tests {
 
         let field_leaf_matcher = || {
             pat!(Node::FieldLeaf {
-                publisher_name: eq("unknown_publisher"),
+                source: pat!(MessageSource::Publisher {
+                    publisher_name: eq("unknown_publisher"),
+                    ..
+                }),
                 fields: elements_are![eq("some_field")],
                 ..
             })
@@ -2238,5 +2410,49 @@ mod tests {
                 }),
             }))
         );
+    }
+
+    #[test]
+    fn create_nodes_field_leaf_with_expression_node_success() -> Result<(), NodeError> {
+        set_array_subscript_enabled(true);
+        let node_factory = NodeFactoryImpl {};
+        let context = make_create_context();
+
+        // Node 0: FieldLeafNode returning the message itself (empty fields)
+        let mut proto_node_0 = NodeProto::new();
+        let field_leaf_0 = proto_node_0.mut_field_leaf_node();
+        KNOWN_PUBLISHER_NAME.clone_into(&mut field_leaf_0.source_name);
+
+        // Node 1: FieldLeafNode with expression_node_index pointing to Node 0,
+        // selecting "int_field"
+        let mut proto_node_1 = NodeProto::new();
+        let field_leaf_1 = proto_node_1.mut_field_leaf_node();
+        field_leaf_1.expression_node_index = Some(0);
+        field_leaf_1.field_names = vec![INT_FIELD_NAME.to_string()];
+
+        let all_proto_nodes = vec![proto_node_0, proto_node_1];
+
+        // action
+        let (nodes, node_types) = node_factory.create_nodes(&all_proto_nodes, &context)?;
+
+        // assert
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(node_types.len(), 2);
+
+        // Assert Node 0 type is Message
+        assert_matches!(node_types[0], Some(NodeValueType::Message { descriptor: Some(_) }));
+
+        // Assert Node 1 type is Int (since int_field is int)
+        assert_eq!(node_types[1], Some(NodeValueType::Int));
+
+        // Assert Node 1 in Rust is FieldLeaf with expression_node pointing to Node 0
+        let expr_node = match_unwrap!(
+            nodes[1].as_ref(),
+            Node::FieldLeaf { source: MessageSource::Expression(expr_node), fields }
+                if fields.len() == 1 && fields[0] == INT_FIELD_NAME => expr_node
+        );
+        assert!(Arc::ptr_eq(expr_node, &nodes[0]));
+
+        Ok(())
     }
 }
