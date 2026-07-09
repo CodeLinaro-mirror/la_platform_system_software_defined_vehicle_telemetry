@@ -451,10 +451,10 @@ mod integration_tests {
         test_bool_value_1::BoolValue as TestBoolValue1,
         test_bool_value_2::BoolValue as TestBoolValue2,
     };
-    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::match_unwrap;
     use sdv_telemetry_test_utils::{oneshot_callback, parameterized_test};
     use sdv_telemetry_utils::conversions::u32_into_usize;
+    use std::assert_matches;
     use std::collections::HashMap;
     use std::pin::pin;
     use std::sync::LazyLock;

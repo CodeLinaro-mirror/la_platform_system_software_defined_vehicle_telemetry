@@ -97,7 +97,7 @@ mod tests {
 
     use protobuf::MessageFull;
     use sdv_telemetry_test_proto::test_message::TestMessage;
-    use sdv_telemetry_test_utils::assert_matches;
+    use std::assert_matches;
     use std::future;
     use tokio::time::Duration;
     use tokio::time::sleep;

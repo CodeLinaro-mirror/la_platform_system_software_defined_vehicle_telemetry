@@ -62,7 +62,7 @@ mod tests {
     use anyhow::anyhow;
     use protobuf::well_known_types::wrappers::Int32Value;
     use sdv_telemetry_service_publisher_accessor::ServicePublisherAccessorError;
-    use sdv_telemetry_test_utils::assert_matches;
+    use std::assert_matches;
     use std::collections::HashMap;
     use std::sync::LazyLock;
 

@@ -391,8 +391,8 @@ mod tests {
     use sdv_telemetry_expr::dynamic_message::DynamicMessage;
     use sdv_telemetry_expr::node_error::NodeEvaluationError;
     use sdv_telemetry_test_proto::test_message::TestMessage;
-    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::oneshot_callback;
+    use std::assert_matches;
     use std::future;
     use std::sync::Arc;
     use std::sync::LazyLock;

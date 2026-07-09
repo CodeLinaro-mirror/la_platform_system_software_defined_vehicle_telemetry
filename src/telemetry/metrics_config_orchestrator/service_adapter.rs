@@ -562,9 +562,9 @@ pub(super) mod tests {
         TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes,
     };
     use protobuf::well_known_types::wrappers::Int32Value;
-    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::match_unwrap;
     use sdv_telemetry_test_utils::oneshot_callback;
+    use std::assert_matches;
     use tokio::sync::mpsc;
 
     use crate::StatusReporterImpl;
@@ -1339,10 +1339,10 @@ mod tests_with_mockall {
     use sdv_telemetry_service_publisher_accessor::{
         MockServicePublisherAccessor, MockServicePublisherSubscription,
     };
-    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::match_unwrap;
     use sdv_telemetry_test_utils::oneshot_callback;
     use sdv_telemetry_test_utils::parameterized_test;
+    use std::assert_matches;
     use std::{sync::LazyLock, time::Duration};
     use tokio::time::sleep;
 
