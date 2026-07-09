@@ -41,7 +41,7 @@ mod tests {
 
     use protobuf::MessageFull;
     use sdv_telemetry_test_proto::test_message::TestMessage;
-    use sdv_telemetry_test_utils::assert_matches;
+    use std::assert_matches;
 
     const PUBLISHER_1: &str = "pub_1";
     const PUBLISHER_2: &str = "pub_2";

@@ -71,8 +71,8 @@ mod tests {
 
     use protobuf::well_known_types::wrappers::Int32Value;
     use protobuf::{Message, MessageFull};
-    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::oneshot_callback;
+    use std::assert_matches;
 
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]

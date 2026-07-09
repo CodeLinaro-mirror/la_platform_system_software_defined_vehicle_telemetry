@@ -427,9 +427,9 @@ mod tests {
     use protobuf::reflect::ReflectValueRef;
     use protobuf::well_known_types::{any::Any, empty::Empty, wrappers::Int32Value, wrappers::Int64Value};
     use protobuf::{Message, MessageFull};
+    use std::assert_matches;
     use std::sync::Arc;
     use sdv_telemetry_binder_utils::MockBinderAdapter;
-    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::parameterized_test;
     use sdv_telemetry_test_utils::match_unwrap;
     use tokio::sync::mpsc;

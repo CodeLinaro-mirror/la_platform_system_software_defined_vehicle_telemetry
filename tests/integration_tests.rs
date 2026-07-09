@@ -48,10 +48,10 @@ use sdv_telemetry_sample_middleware_proto::tire::{
 };
 use sdv_telemetry_test_proto::test_message;
 use sdv_telemetry_test_proto::test_message::TestMessage;
-use sdv_telemetry_test_utils::assert_matches;
 use sdv_telemetry_test_utils::match_unwrap;
 use sdv_telemetry_test_utils::unique_dt_topic_name;
 use sdv_telemetry_utils::logging::{init_logger_for_samples_or_tests, validated_log_tag};
+use std::assert_matches;
 use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::{Arc, Once};

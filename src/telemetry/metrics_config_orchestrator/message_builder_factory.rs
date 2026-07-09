@@ -247,7 +247,7 @@ mod tests {
     use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::{
         FieldAssignment, field_assignment::NoAggregation,
     };
-    use sdv_telemetry_test_utils::assert_matches;
+    use std::assert_matches;
 
     use self::mock::get_test_file_descriptors;
     use crate::metrics_config_orchestrator::message_builder::value_aggregator::pass_through_aggregator::PassThroughAggregator;

@@ -29,7 +29,6 @@ use std::future::Future;
 use std::sync::LazyLock;
 use tokio::sync::oneshot;
 
-pub use matches::assert_matches;
 pub use sdv_telemetry_test_utils_macros::parameterized_test;
 pub use sdv_telemetry_test_utils_macros::timeout;
 

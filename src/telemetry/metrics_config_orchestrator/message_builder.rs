@@ -203,8 +203,8 @@ mod tests {
     use sdv_telemetry_expr::node_value::NodeValue;
     use sdv_telemetry_proto_rust::expression::combination_node::{ArithmeticOperator, Operator};
     use sdv_telemetry_test_proto::test_message::{TestEnum, TestMessage, TestNestedMessage};
-    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::{TEST_MESSAGE, msg_dyn_eq};
+    use std::assert_matches;
     use std::sync::Arc;
     use std::sync::LazyLock;
 

@@ -48,7 +48,7 @@ macro_rules! match_unwrap {
     ($expr:expr_2021, $pat:pat $(if $guard:expr_2021)? => $res:expr_2021 $(,)?) => {{
         // This wrapper function is necessary so that we can apply the `#[must_use]` attribute to
         // the macro.
-        #[must_use = "The return value of `match_unwrap!` must be used. Use `sdv_telemetry_test_utils::assert_matches!` if you don't need to use the value."]
+        #[must_use = "The return value of `match_unwrap!` must be used. Use `std::assert_matches!` if you don't need to use the value."]
         #[inline(always)]
         fn __match_unwrap_must_use<T>(val: T) -> T {
             val

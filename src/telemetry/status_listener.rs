@@ -191,7 +191,9 @@ mod tests {
     };
     use mockall::predicate as m;
     use sdv_telemetry_binder_utils::MockBinderAdapter;
-    use sdv_telemetry_test_utils::{assert_matches, oneshot_callback_opaque};
+    use sdv_telemetry_test_utils::oneshot_callback_opaque;
+
+    use std::assert_matches;
     use std::sync::Arc;
 
     fn create_status_listener(

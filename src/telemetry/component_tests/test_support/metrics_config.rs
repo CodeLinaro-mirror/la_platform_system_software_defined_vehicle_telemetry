@@ -43,7 +43,7 @@ use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::fiel
 use sdv_telemetry_proto_rust::metrics_configuration::source::Source_type;
 use sdv_telemetry_proto_rust::metrics_configuration::trigger::Trigger_type;
 use sdv_telemetry_test_proto::test_message::TestMessage;
-use sdv_telemetry_test_utils::assert_matches;
+use std::assert_matches;
 use std::iter;
 
 pub(crate) fn make_data_source(name: &str) -> Source {

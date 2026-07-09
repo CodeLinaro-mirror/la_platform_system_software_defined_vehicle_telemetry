@@ -69,7 +69,7 @@ impl ValueAggregator for MinAggregator {
 mod tests {
     use super::*;
 
-    use sdv_telemetry_test_utils::assert_matches;
+    use std::assert_matches;
 
     fn get_computed_values_from_aggregator<T>(node_outputs: &[T]) -> Vec<NodeValue>
     where
