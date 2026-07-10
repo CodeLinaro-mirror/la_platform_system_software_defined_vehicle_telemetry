@@ -88,6 +88,10 @@ pub(crate) enum MetricsConfigManagerError {
         #[from]
         error: ConfigOrchestratorError,
     },
+    #[error("Non-file entry found when reading metrics config from disk")]
+    DiskNonFileEntryFound,
+    #[error("Metrics config UUID doesn't match the filename when reading metrics config from disk")]
+    DiskMismatchingUuid,
     #[error("File IO Error: {error}")]
     FileIOError {
         #[from]
@@ -101,8 +105,8 @@ pub(crate) enum MetricsConfigManagerError {
     ConfigReadError { error: io::Error },
     #[error("Error in removing metrics config from memory: {error}")]
     ConfigRemoveError { error: io::Error },
-    #[error("Error in parsing metrics config")]
-    ConfigParseError,
+    #[error("Error in parsing metrics config: {error}")]
+    ConfigParseError { error: protobuf::Error },
     #[error("Error in persisting metrics config to memory: {error}")]
     ConfigWriteError { error: io::Error },
     #[error("Duplicate metrics config identifier: {uuid}")]
@@ -135,13 +139,15 @@ impl MetricsConfigManagerError {
                     StatusCodes::METRICS_CONFIG_INVALID_CONFIG_UUID
                 }
             },
+            Self::DiskNonFileEntryFound
+            | Self::DiskMismatchingUuid
+            | Self::ConfigReadError { .. } => StatusCodes::METRICS_CONFIG_CORRUPTED,
             Self::InvalidConfigUuid { .. } => StatusCodes::METRICS_CONFIG_INVALID_CONFIG_UUID,
             Self::DuplicateMetricsConfigUuid { .. }
             | Self::ConfigWriteError { .. }
             | Self::PersistentStorageLimitExceeded => StatusCodes::ADD_METRICS_CONFIG_FAILED,
-            Self::ConfigReadError { .. } => StatusCodes::METRICS_CONFIG_CORRUPTED,
             Self::ConfigRemoveError { .. } => StatusCodes::REMOVE_METRICS_CONFIG_FAILED,
-            Self::ConfigParseError => StatusCodes::METRICS_CONFIG_PARSE_ERROR,
+            Self::ConfigParseError { .. } => StatusCodes::METRICS_CONFIG_PARSE_ERROR,
             Self::FileIOError { .. } => StatusCodes::FILE_IO_ERROR,
         };
 
@@ -198,21 +204,15 @@ impl MetricsConfigManagerImpl {
                 }
             });
 
-        let error_handler = |code: StatusCodes, msg: &str, path: &Path| {
-            error!("{msg}");
+        info!("Processing metrics configurations stored on disk");
 
-            let details = StatusDetails::FileIOErrorDetails(FileIOErrorDetails {
-                path: path.to_string_lossy().to_string(),
-            });
-            status_reporter.report(code, msg.to_owned(), details);
-        };
-
+        let status_reporter_clone = Arc::clone(&status_reporter);
         let (active_count, active_size) = config_manager
-            .process_configs_directory(&config_manager.active_dir_path, true, &error_handler)
+            .process_configs_directory(&config_manager.active_dir_path, true, status_reporter_clone)
             .await;
 
         let (inactive_count, inactive_size) = config_manager
-            .process_configs_directory(&config_manager.inactive_dir_path, false, &error_handler)
+            .process_configs_directory(&config_manager.inactive_dir_path, false, status_reporter)
             .await;
 
         let total_size = active_size + inactive_size;
@@ -226,69 +226,43 @@ impl MetricsConfigManagerImpl {
         config_manager
     }
 
-    async fn load_metrics_config_from_path(
+    async fn process_config_entry(
         &self,
         path: &Path,
-        error_handler: &impl Fn(StatusCodes, &str, &Path),
-    ) -> Option<(MetricsConfigUuid, MetricsConfig, usize)> {
+        activate_config: bool,
+    ) -> Result<(MetricsConfigUuid, usize), MetricsConfigManagerError> {
+        if !path.is_file() {
+            return Err(MetricsConfigManagerError::DiskNonFileEntryFound);
+        }
+
         let bytes = file_io_utils::read_from_file(path)
             .await
-            .inspect_err(|err| {
-                error_handler(
-                    StatusCodes::FILE_IO_ERROR,
-                    &format!("Error {err} in reading file {} from disk", path.display()),
-                    path,
-                );
-            })
-            .ok()?;
+            .map_err(|error| MetricsConfigManagerError::FileIOError { error })?;
 
         // bytes now contains the contents of the file
         let config = MetricsConfig::parse_from_bytes(&bytes)
-            .inspect_err(|err| {
-                error_handler(
-                    StatusCodes::METRICS_CONFIG_PARSE_ERROR,
-                    &format!(
-                        "Error {err} in parsing metric config {} read from disk",
-                        path.display()
-                    ),
-                    path,
-                );
-            })
-            .ok()?;
+            .map_err(|error| MetricsConfigManagerError::ConfigParseError { error })?;
 
-        let uuid = MetricsConfigUuid::from_str(&config.uuid)
-            .inspect_err(|err| {
-                error_handler(
-                    StatusCodes::METRICS_CONFIG_CORRUPTED,
-                    &format!(
-                        "Error {err} in parsing metric config {} read from disk",
-                        path.display()
-                    ),
-                    path,
-                );
-            })
-            .ok()?;
+        let uuid = MetricsConfigUuid::from_str(&config.uuid).map_err(|_| {
+            MetricsConfigManagerError::InvalidConfigUuid { uuid: config.uuid.clone() }
+        })?;
 
         if Some(uuid.to_os_string().as_os_str()) != path.file_name() {
-            error_handler(
-                StatusCodes::METRICS_CONFIG_CORRUPTED,
-                &format!(
-                    "Error 'Mismatched UUID' in parsing metric config {} read from disk",
-                    path.display()
-                ),
-                path,
-            );
-            return None;
+            return Err(MetricsConfigManagerError::DiskMismatchingUuid);
         }
 
-        Some((uuid, config, bytes.len()))
+        if activate_config {
+            self.metrics_config_orchestrator.initialize_config(&config).await?;
+        }
+
+        Ok((uuid, bytes.len()))
     }
 
     async fn process_configs_directory(
         &self,
         dir_path: &Path,
-        is_active: bool,
-        error_handler: &impl Fn(StatusCodes, &str, &Path),
+        is_active_dir: bool,
+        status_reporter: Arc<dyn StatusReporter>,
     ) -> (usize, usize) {
         if !dir_path.is_dir() {
             match file_io_utils::create_dir(dir_path).await {
@@ -300,7 +274,12 @@ impl MetricsConfigManagerImpl {
                         "Failed to create metrics config directory {}: {err}",
                         dir_path.display(),
                     );
-                    error_handler(StatusCodes::FILE_IO_ERROR, &err, dir_path);
+                    Self::send_error(
+                        Arc::clone(&status_reporter),
+                        StatusCodes::FILE_IO_ERROR,
+                        &err,
+                        dir_path,
+                    );
                 }
             };
             return (0, 0);
@@ -309,51 +288,68 @@ impl MetricsConfigManagerImpl {
         let mut configs_count = 0;
         let mut configs_size = 0;
         for entry in fs::read_dir(dir_path).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-            if !path.is_file() {
-                error_handler(
-                    StatusCodes::METRICS_CONFIG_CORRUPTED,
-                    &format!("Non-file entry found in {}: {entry:?}", dir_path.display()),
-                    &path,
-                );
-
-                file_io_utils::remove_dir(&path).await.unwrap_or_else(|e| {
-                    error!(
-                        "An error occurred in removing directory entry config {}: {e}",
-                        path.display()
-                    )
-                });
-                continue;
-            }
-
-            let Some((config_uuid, config, config_size)) =
-                self.load_metrics_config_from_path(&path, error_handler).await
-            else {
-                continue;
-            };
-
-            if is_active {
-                if let Err(e) = self.metrics_config_orchestrator.initialize_config(&config).await {
-                    let err =
-                        format!("Error {e} in activating metric config {entry:?} read from disk");
-                    error_handler(StatusCodes::ACTIVATE_METRICS_CONFIG_FAILED, &err, &path);
-
-                    file_io_utils::remove_file(&path).await.unwrap_or_else(|e| {
-                        error!("An error occurred in removing corrupt config: {e}")
-                    });
-                    continue;
+            let path = entry.unwrap().path();
+            match self.process_config_entry(&path, is_active_dir).await {
+                Ok((uuid, size)) => {
+                    let mut metric_config_map = self.metrics_configs_store.lock();
+                    metric_config_map.insert(uuid, size);
+                    configs_size += size;
+                    configs_count += 1;
+                }
+                Err(err) => {
+                    Self::handle_invalid_entry(Arc::clone(&status_reporter), err, &path).await;
                 }
             }
-
-            let mut metric_config_map = self.metrics_configs_store.lock();
-            metric_config_map.insert(config_uuid, config_size);
-
-            configs_size += config_size;
-            configs_count += 1;
         }
 
         (configs_count, configs_size)
+    }
+
+    fn send_error(
+        status_reporter: Arc<dyn StatusReporter>,
+        status_code: StatusCodes,
+        error_message: &str,
+        path: &Path,
+    ) {
+        error!("{error_message}");
+        let details = StatusDetails::FileIOErrorDetails(FileIOErrorDetails {
+            path: path.to_string_lossy().to_string(),
+        });
+        status_reporter.report(status_code, error_message.to_owned(), details);
+    }
+
+    async fn handle_invalid_entry(
+        status_reporter: Arc<dyn StatusReporter>,
+        error: MetricsConfigManagerError,
+        entry_path: &Path,
+    ) {
+        let (status_code, error_message) = error.into_error_code_and_message();
+        let error_message = format!(
+            "Failed to process metrics config entry {}: {error_message}",
+            entry_path.display()
+        );
+        Self::send_error(status_reporter, status_code, &error_message, entry_path);
+
+        if status_code == StatusCodes::FILE_IO_ERROR {
+            // We will remove an invalid entry unless there was a file I/O error when reading it.
+            return;
+        }
+
+        if entry_path.is_dir() {
+            file_io_utils::remove_dir(entry_path).await.unwrap_or_else(|e| {
+                error!(
+                    "An error occurred while removing invalid entry {}: {e}",
+                    entry_path.display()
+                )
+            });
+        } else {
+            file_io_utils::remove_file(entry_path).await.unwrap_or_else(|e| {
+                error!(
+                    "An error occurred while removing invalid entry {}: {e}",
+                    entry_path.display()
+                )
+            });
+        }
     }
 }
 
@@ -368,7 +364,7 @@ impl MetricsConfigManager for MetricsConfigManagerImpl {
         metrics_config: &[u8],
     ) -> Result<MetricsConfigUuid, MetricsConfigManagerError> {
         let config: MetricsConfig = protobuf::Message::parse_from_bytes(metrics_config)
-            .map_err(|_| MetricsConfigManagerError::ConfigParseError)?;
+            .map_err(|e| MetricsConfigManagerError::ConfigParseError { error: e })?;
 
         let Ok(uuid) = MetricsConfigUuid::from_str(&config.uuid) else {
             return Err(MetricsConfigManagerError::InvalidConfigUuid { uuid: config.uuid.clone() });
@@ -441,7 +437,7 @@ impl MetricsConfigManager for MetricsConfigManagerImpl {
             .map_err(|e| MetricsConfigManagerError::ConfigReadError { error: e })?;
 
         let config: MetricsConfig = protobuf::Message::parse_from_bytes(&bytes)
-            .map_err(|_| MetricsConfigManagerError::ConfigParseError)?;
+            .map_err(|e| MetricsConfigManagerError::ConfigParseError { error: e })?;
 
         match Arc::clone(&self.metrics_config_orchestrator).initialize_config(&config).await {
             Ok(()) => {
@@ -865,7 +861,7 @@ mod tests {
         assert_eq!(test_environment.get_num_initialize_config_calls(), 1);
 
         let status = test_environment.error_receiver.await;
-        assert_eq!(status.code, StatusCodes::ACTIVATE_METRICS_CONFIG_FAILED);
+        assert_eq!(status.code, StatusCodes::ADD_METRICS_CONFIG_FAILED);
         // Config which can't be activated is removed
         assert!(!file_path.exists());
     }
@@ -875,7 +871,7 @@ mod tests {
         #[tokio::test]
         read_invalid_active_config_from_disk,
 
-        |create_config: Box<dyn FnOnce(PathBuf)>, expected_error_code: Option<StatusCodes>, should_remove: bool| async move {
+        |create_config: Box<dyn FnOnce(PathBuf)>, expected_error_code: Option<StatusCodes>| async move {
             let root_dir = Builder::new().tempdir().unwrap();
             let active_dir_path = root_dir.path().join(ACTIVE_CONFIGS_DATA_DIR);
             let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
@@ -899,7 +895,7 @@ mod tests {
                 }));
             }
             assert_eq!(test_environment.get_num_initialize_config_calls(), 0);
-            assert_eq!(should_remove, !config_path.exists());
+            assert!(!config_path.exists());
         },
 
         directory: (
@@ -908,7 +904,6 @@ mod tests {
                 create_dir(&path).unwrap();
             }),
             None,
-            true,
         ),
         invalid_protobuf: (
             Box::new(|path| {
@@ -924,9 +919,6 @@ mod tests {
                 File::create(&path).unwrap().write_all(&config).unwrap();
             }),
             Some(StatusCodes::METRICS_CONFIG_PARSE_ERROR),
-            // Invalid entry doesn't get removed.
-            // TODO: b/436613605: Reconsider this behavior
-            false,
         ),
         invalid_uuid: (
             Box::new(|path| {
@@ -937,12 +929,9 @@ mod tests {
                 let config = config.write_to_bytes().unwrap();
                 File::create(&path).unwrap().write_all(&config).unwrap();
             }),
-            Some(StatusCodes::METRICS_CONFIG_CORRUPTED),
-            // Invalid entry doesn't get removed.
-            // TODO: b/436613605: Reconsider this behavior
-            false,
+            Some(StatusCodes::METRICS_CONFIG_INVALID_CONFIG_UUID),
         ),
-        incorrect_uuid: (
+        mismatching_uuid: (
             Box::new(|path| {
                 let config = MetricsConfig {
                     uuid: UUID2.to_string(),
@@ -952,9 +941,6 @@ mod tests {
                 File::create(&path).unwrap().write_all(&config).unwrap();
             }),
             Some(StatusCodes::METRICS_CONFIG_CORRUPTED),
-            // Invalid entry doesn't get removed.
-            // TODO: b/436613605: Reconsider this behavior
-            false,
         ),
     );
 
@@ -992,7 +978,7 @@ mod tests {
         #[tokio::test]
         read_invalid_inactive_config_from_disk,
 
-        |create_config: Box<dyn FnOnce(PathBuf)>, expected_error_code: Option<StatusCodes>, should_remove: bool| async move {
+        |create_config: Box<dyn FnOnce(PathBuf)>, expected_error_code: Option<StatusCodes>| async move {
             let root_dir = Builder::new().tempdir().unwrap();
             let active_dir_path = root_dir.path().join(ACTIVE_CONFIGS_DATA_DIR);
             let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
@@ -1016,7 +1002,7 @@ mod tests {
                 }));
             }
             assert_eq!(test_environment.get_num_initialize_config_calls(), 0);
-            assert_eq!(should_remove, !config_path.exists());
+            assert!(!config_path.exists());
         },
 
         directory: (
@@ -1025,7 +1011,6 @@ mod tests {
                 create_dir(&path).unwrap();
             }),
             None,
-            true,
         ),
         invalid_protobuf: (
             Box::new(|path| {
@@ -1041,9 +1026,6 @@ mod tests {
                 File::create(&path).unwrap().write_all(&config).unwrap();
             }),
             Some(StatusCodes::METRICS_CONFIG_PARSE_ERROR),
-            // Invalid entry doesn't get removed.
-            // TODO: b/436613605: Reconsider this behavior
-            false,
         ),
         invalid_uuid: (
             Box::new(|path| {
@@ -1054,12 +1036,9 @@ mod tests {
                 let config = config.write_to_bytes().unwrap();
                 File::create(&path).unwrap().write_all(&config).unwrap();
             }),
-            Some(StatusCodes::METRICS_CONFIG_CORRUPTED),
-            // Invalid entry doesn't get removed.
-            // TODO: b/436613605: Reconsider this behavior
-            false,
+            Some(StatusCodes::METRICS_CONFIG_INVALID_CONFIG_UUID),
         ),
-        incorrect_uuid: (
+        mismatching_uuid: (
             Box::new(|path| {
                 let config = MetricsConfig {
                     uuid: UUID2.to_string(),
@@ -1069,9 +1048,6 @@ mod tests {
                 File::create(&path).unwrap().write_all(&config).unwrap();
             }),
             Some(StatusCodes::METRICS_CONFIG_CORRUPTED),
-            // Invalid entry doesn't get removed.
-            // TODO: b/436613605: Reconsider this behavior
-            false,
         ),
     );
 
