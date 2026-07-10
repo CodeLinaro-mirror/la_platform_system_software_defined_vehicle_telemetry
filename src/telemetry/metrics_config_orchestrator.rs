@@ -314,7 +314,7 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
             .await?;
         let node_factory_context = NodeFactoryCreateContext {
             message_provider: Arc::<MessageProviderImpl>::clone(&message_provider),
-            descriptor_provider,
+            descriptor_provider: descriptor_provider.as_ref(),
         };
 
         let (expression_nodes, node_types) =
@@ -593,7 +593,8 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
             .descriptor_provider_factory
             .create(&file_descriptors, &config_proto.sources, &self.service_publisher_manager)
             .await?;
-        let node_factory_context = NodeFactoryValidateContext { descriptor_provider };
+        let node_factory_context =
+            NodeFactoryValidateContext { descriptor_provider: descriptor_provider.as_ref() };
 
         let node_types = self
             .node_factory
@@ -1360,7 +1361,7 @@ mod tests {
         fn validate(
             &self,
             proto_nodes: &[NodeProto],
-            _context: &NodeFactoryValidateContext,
+            _context: &NodeFactoryValidateContext<'_>,
         ) -> Result<Vec<Option<NodeValueType>>, NodeError> {
             if self.fail_validate {
                 return Err(NodeError {
@@ -1376,7 +1377,7 @@ mod tests {
         fn create_nodes(
             &self,
             proto_nodes: &[NodeProto],
-            context: &NodeFactoryCreateContext,
+            context: &NodeFactoryCreateContext<'_>,
         ) -> Result<(Vec<Arc<Node>>, Vec<Option<NodeValueType>>), NodeError> {
             if self.fail_create_nodes {
                 return Err(NodeError {

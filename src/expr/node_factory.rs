@@ -48,7 +48,7 @@ pub trait NodeFactory: Send + Sync {
     fn create_nodes(
         &self,
         proto_nodes: &[NodeProto],
-        context: &NodeFactoryCreateContext,
+        context: &NodeFactoryCreateContext<'_>,
     ) -> Result<(Vec<Arc<Node>>, Vec<Option<NodeValueType>>), NodeError>;
 
     /// Validate the expression nodes to ensure they do not contain cyclic dependencies
@@ -56,7 +56,7 @@ pub trait NodeFactory: Send + Sync {
     fn validate(
         &self,
         proto_nodes: &[NodeProto],
-        context: &NodeFactoryValidateContext,
+        context: &NodeFactoryValidateContext<'_>,
     ) -> Result<Vec<Option<NodeValueType>>, NodeError>;
 }
 
@@ -64,35 +64,35 @@ pub trait NodeFactory: Send + Sync {
 downcast_rs::impl_downcast!(NodeFactory);
 
 /// Provides necessary information for node validation.
-pub struct NodeFactoryValidateContext {
+pub struct NodeFactoryValidateContext<'a> {
     /// Provides descriptors of published data for AST validation and evaluation.
-    pub descriptor_provider: Box<dyn DescriptorProvider>,
+    pub descriptor_provider: &'a dyn DescriptorProvider,
 }
 
 /// Provides necessary information for node creation.
-pub struct NodeFactoryCreateContext {
+pub struct NodeFactoryCreateContext<'a> {
     /// Provides published data for FieldLeafNodes.
     pub message_provider: Arc<dyn MessageProvider>,
 
     /// Provides descriptors of published data for AST validation and evaluation.
-    pub descriptor_provider: Box<dyn DescriptorProvider>,
+    pub descriptor_provider: &'a dyn DescriptorProvider,
 }
 
 /// Context for node validation or creation.
 #[derive(Copy, Clone)]
 enum NodeFactoryContext<'a> {
     /// Context for validation.
-    Validate(&'a NodeFactoryValidateContext),
+    Validate(&'a NodeFactoryValidateContext<'a>),
     /// Context for creation.
-    Create(&'a NodeFactoryCreateContext),
+    Create(&'a NodeFactoryCreateContext<'a>),
 }
 
 impl<'a> NodeFactoryContext<'a> {
     /// Returns the descriptor provider for type checking and validation.
     pub fn descriptor_provider(&self) -> &'a dyn DescriptorProvider {
         match self {
-            Self::Validate(ctx) => ctx.descriptor_provider.as_ref(),
-            Self::Create(ctx) => ctx.descriptor_provider.as_ref(),
+            Self::Validate(context) => context.descriptor_provider,
+            Self::Create(context) => context.descriptor_provider,
         }
     }
 }
@@ -411,7 +411,7 @@ impl NodeFactory for NodeFactoryImpl {
     fn validate(
         &self,
         proto_nodes: &[NodeProto],
-        context: &NodeFactoryValidateContext,
+        context: &NodeFactoryValidateContext<'_>,
     ) -> Result<Vec<Option<NodeValueType>>, NodeError> {
         let n = proto_nodes.len();
         let mut visit_info =
@@ -434,7 +434,7 @@ impl NodeFactory for NodeFactoryImpl {
     fn create_nodes(
         &self,
         proto_nodes: &[NodeProto],
-        context: &NodeFactoryCreateContext,
+        context: &NodeFactoryCreateContext<'_>,
     ) -> Result<(Vec<Arc<Node>>, Vec<Option<NodeValueType>>), NodeError> {
         let n = proto_nodes.len();
         let mut visit_info =
@@ -489,6 +489,7 @@ mod tests {
     use sdv_telemetry_test_proto::test_message::TestMessage;
     use sdv_telemetry_test_utils::parameterized_test;
     use std::assert_matches;
+    use std::sync::LazyLock;
 
     use crate::mock::*;
 
@@ -500,23 +501,23 @@ mod tests {
     const KNOWN_PUBLISHER_NAME: &str = "publisher_foo";
     const UNKNOWN_PUBLISHER_NAME: &str = "publisher_bar";
 
-    fn make_create_context() -> NodeFactoryCreateContext {
+    static TEST_DESCRIPTOR_PROVIDER: LazyLock<MockDescriptorProvider> = LazyLock::new(|| {
         let mut descriptor_provider = MockDescriptorProvider::new();
         descriptor_provider
             .descriptors
             .insert(KNOWN_PUBLISHER_NAME.to_owned(), TestMessage::descriptor());
+        descriptor_provider
+    });
+
+    fn make_create_context() -> NodeFactoryCreateContext<'static> {
         NodeFactoryCreateContext {
             message_provider: Arc::new(MockMessageProvider::new()),
-            descriptor_provider: Box::new(descriptor_provider),
+            descriptor_provider: &*TEST_DESCRIPTOR_PROVIDER,
         }
     }
 
-    fn make_validate_context() -> NodeFactoryValidateContext {
-        let mut descriptor_provider = MockDescriptorProvider::new();
-        descriptor_provider
-            .descriptors
-            .insert(KNOWN_PUBLISHER_NAME.to_owned(), TestMessage::descriptor());
-        NodeFactoryValidateContext { descriptor_provider: Box::new(descriptor_provider) }
+    fn make_validate_context() -> NodeFactoryValidateContext<'static> {
+        NodeFactoryValidateContext { descriptor_provider: &*TEST_DESCRIPTOR_PROVIDER }
     }
 
     /// Create a combination node with two leaf nodes.
@@ -1294,8 +1295,7 @@ mod tests {
         descriptor_provider
             .error_provider
             .replace(Box::new(|| DescriptorProviderError::InvalidPublisherName));
-        let context =
-            NodeFactoryValidateContext { descriptor_provider: Box::new(descriptor_provider) };
+        let context = NodeFactoryValidateContext { descriptor_provider: &descriptor_provider };
 
         let mut node = NodeProto::new();
         let mut field_leaf = FieldLeafNode::new();
