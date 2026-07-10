@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 mod to_node_value;
 
-use to_node_value::ToNodeValue;
+use self::to_node_value::ToNodeValue;
 
 /// Wrapper for protobuf MessageDyn that implements Telemetry expression evaluation
 /// DynamicMessage trait.

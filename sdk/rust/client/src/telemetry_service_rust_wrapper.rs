@@ -19,7 +19,8 @@ mod managers;
 mod status;
 
 pub use sdv_telemetry_sdk_client_internal_status_codes::TelemetryServiceStatusCodes;
-pub use status::{
+
+pub use crate::status::{
     AggregationPublisherErrorDetails, ConditionalTriggerErrorDetails, FileIOErrorDetails,
     MetricsReportGeneratorErrorDetails, ServiceErrorDetails, ServicePublisherErrorDetails,
     StatusDetails, TelemetryServiceStatus,

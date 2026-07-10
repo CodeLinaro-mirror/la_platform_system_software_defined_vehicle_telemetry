@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// External dependencies.
 use anyhow::Context;
 use async_trait::async_trait;
 use binder::BinderFeatures;
@@ -43,7 +42,6 @@ use std::mem;
 use std::sync::{Arc, Weak};
 use tokio::sync::mpsc;
 
-// Crate dependencies.
 use crate::subscriber_service::SubscriberService;
 
 /// ConfigurablePublisherRegistry that maintains the list of configurable publishers in memory.

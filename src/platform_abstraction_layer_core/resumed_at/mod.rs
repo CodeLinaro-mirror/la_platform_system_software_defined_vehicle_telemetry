@@ -17,13 +17,13 @@ mod vpm;
 
 use futures::StreamExt;
 use log::error;
-use resumed_at_storage::ResumedAtStorageImpl;
 use sdv_telemetry_time_wrapper::Microseconds;
 use tokio::sync::watch;
 use tokio_stream::wrappers::WatchStream;
 use tokio_util::task::AbortOnDropHandle;
 
 use self::resumed_at_storage::ResumedAtStorage;
+use self::resumed_at_storage::ResumedAtStorageImpl;
 use self::vpm::VpmClient;
 
 pub(crate) type ResumedAt = Option<Microseconds>;

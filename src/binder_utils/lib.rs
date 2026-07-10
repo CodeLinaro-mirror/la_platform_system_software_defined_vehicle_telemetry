@@ -16,4 +16,4 @@
 
 mod binder_adapter;
 
-pub use binder_adapter::{BinderAdapter, BinderAdapterImpl, MockBinderAdapter};
+pub use crate::binder_adapter::{BinderAdapter, BinderAdapterImpl, MockBinderAdapter};

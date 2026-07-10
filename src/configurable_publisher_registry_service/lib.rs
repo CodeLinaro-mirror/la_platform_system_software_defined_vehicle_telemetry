@@ -17,7 +17,6 @@
 mod configurable_publisher_registry;
 mod subscriber_service;
 
-// External dependencies.
 use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::{
     ConfigurablePublisherStatusCodes::ConfigurablePublisherStatusCodes as StatusCodes,
     IConfigurablePublisher::IConfigurablePublisher,
@@ -28,9 +27,8 @@ use async_trait::async_trait;
 use log::info;
 use std::sync::Arc;
 
-// Child module dependencies.
-pub use configurable_publisher_registry::ConfigurablePublisherRegistry;
-use configurable_publisher_registry::ConfigurablePublisherRegistryRegisterError;
+pub use crate::configurable_publisher_registry::ConfigurablePublisherRegistry;
+use crate::configurable_publisher_registry::ConfigurablePublisherRegistryRegisterError;
 
 /// Implementation of IConfigurablePublisherRegistryAsyncServer binder interface
 /// that uses ConfigurablePublisherRegistryImpl to maintain the registry in memory.

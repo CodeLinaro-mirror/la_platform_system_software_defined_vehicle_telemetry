@@ -1065,7 +1065,7 @@ mod mock {
     }
 }
 
-use mock::MockTireStatusRpcServer;
+use self::mock::MockTireStatusRpcServer;
 
 #[sdv_telemetry_test_utils::timeout(30_000)]
 #[tokio::test]

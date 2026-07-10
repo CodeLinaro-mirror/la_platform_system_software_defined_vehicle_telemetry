@@ -44,8 +44,9 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use tokio_util::sync::DropGuard;
 use vehicle_hal_property_protos::VehiclePropValue::VehiclePropValue as VehiclePropValueProto;
-use vehicle_property_id::VehiclePropertyId;
-use vhal_client::VhalClient;
+
+use crate::vehicle_property_id::VehiclePropertyId;
+use crate::vhal_client::VhalClient;
 
 /// Accessor for VHAL properties on IVI.
 pub struct VehiclePropertyAccessor<T: VhalClient + 'static> {

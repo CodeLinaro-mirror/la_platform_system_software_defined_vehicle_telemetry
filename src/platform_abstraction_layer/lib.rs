@@ -21,9 +21,9 @@ use sdv_telemetry_time_wrapper::Microseconds;
 use std::fmt::Debug;
 
 #[cfg(feature = "test_utils")]
-pub use MockPlatformAbstractionLayer as MockPal;
+pub use crate::MockPlatformAbstractionLayer as MockPal;
 #[cfg(feature = "test_utils")]
-pub use stub::new_stub_pal;
+pub use crate::stub::new_stub_pal;
 
 /// Objects implementing `PlatformAbstractionLayer` provide platform-specific functionality to
 /// abstract the difference between different platforms (i.e., Core vs. IVI).

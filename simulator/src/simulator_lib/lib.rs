@@ -66,7 +66,7 @@ use crate::{
     },
 };
 
-pub use cli::CliArgs;
+pub use crate::cli::CliArgs;
 
 /// run is the main entrypoint of the simulator.
 pub async fn run(
