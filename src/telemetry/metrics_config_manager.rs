@@ -929,7 +929,7 @@ mod tests {
                 };
 
                 let mut config = config.write_to_bytes().unwrap();
-                let mut rng = rand::thread_rng();
+                let mut rng = rand::rng();
                 config.shuffle(&mut rng);
                 File::create(&path).unwrap().write_all(&config).unwrap();
             }),
@@ -1046,7 +1046,7 @@ mod tests {
                 };
 
                 let mut config = config.write_to_bytes().unwrap();
-                let mut rng = rand::thread_rng();
+                let mut rng = rand::rng();
                 config.shuffle(&mut rng);
                 File::create(&path).unwrap().write_all(&config).unwrap();
             }),

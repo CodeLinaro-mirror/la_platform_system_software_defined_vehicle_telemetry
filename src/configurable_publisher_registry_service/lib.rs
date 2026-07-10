@@ -131,7 +131,7 @@ mod tests {
     use protobuf::MessageFull;
     use protobuf::well_known_types::wrappers::Int64Value;
     use rand::seq::SliceRandom;
-    use rand::thread_rng;
+    use rand::rng;
 
     const SERVICE_NAME: &str = "CONFIGURABLE_PUB_SERVICE";
     const SERVICE_NAME2: &str = "CONFIGURABLE_PUB_SERVICE2";
@@ -218,7 +218,7 @@ mod tests {
 
         let mut invalid_file_descriptor_proto = file_descriptor_proto.write_to_bytes().unwrap();
         let slice = invalid_file_descriptor_proto.as_mut_slice();
-        let mut rng = thread_rng();
+        let mut rng = rng();
         slice.shuffle(&mut rng);
 
         let descriptor = Int64Value::descriptor();
@@ -259,7 +259,7 @@ mod tests {
 
         let mut invalid_file_descriptor_set = file_descriptor_set.write_to_bytes().unwrap();
         let slice = invalid_file_descriptor_set.as_mut_slice();
-        let mut rng = thread_rng();
+        let mut rng = rng();
         slice.shuffle(&mut rng);
 
         let publisher_info = PublisherInfo {
