@@ -888,8 +888,8 @@ mod tests {
     use protobuf::MessageFull;
     use sdv_telemetry_proto_rust::expression::ConstantLeafNode;
     use sdv_telemetry_test_proto::test_message::TestMessage;
-    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::parameterized_test;
+    use std::assert_matches;
     use std::f32::consts::PI as PIf32;
     use std::f64::consts::PI as PIf64;
 

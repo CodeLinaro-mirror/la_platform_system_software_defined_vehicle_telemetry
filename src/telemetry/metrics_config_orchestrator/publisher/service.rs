@@ -756,8 +756,8 @@ mod tests {
     use protobuf::reflect::ReflectEqMode;
     use protobuf::well_known_types::{empty::Empty, wrappers::Int32Value};
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
-    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::{msg_dyn_eq, oneshot_callback};
+    use std::assert_matches;
     use std::sync::Arc;
     use std::sync::LazyLock;
 

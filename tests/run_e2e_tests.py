@@ -17,18 +17,21 @@ import argparse
 from contextlib import contextmanager
 from enum import Enum
 import fcntl
+import getpass
 import json
 import os
 from pathlib import Path
 import pty
 import re
 import select
+import shutil
 import signal
 import struct
 import subprocess
 import sys
 import termios
 from typing import Dict, List, Optional, Tuple
+import uuid
 import xml.etree.ElementTree as ET
 
 # ANSI color codes
@@ -45,6 +48,48 @@ class TestRunner(Enum):
 
     def __str__(self):
         return self.value
+
+
+class DeviceManager(Enum):
+    CVD = "cvd"
+    PODCVD = "podcvd"
+
+    def __str__(self):
+        return self.value
+
+
+def check_podcvd_setup() -> None:
+    """Checks if podcvd is installed and properly initialized."""
+    if shutil.which("podcvd") is None:
+        print_large(
+            "Error: 'podcvd' binary not found.\n"
+            "Please install the cuttlefish-podcvd package:\b"
+            "  sudo apt install -y cuttlefish-podcvd",
+            color=RED,
+        )
+        sys.exit(1)
+
+    user_config = Path("/etc/podcvd.users")
+    username = getpass.getuser()
+    initialized = False
+    if user_config.exists():
+        try:
+            with open(user_config, "r") as f:
+                for line in f:
+                    if line.strip().startswith(f"{username}:"):
+                        initialized = True
+                        break
+        except Exception:
+            pass
+
+    if not initialized:
+        print_large(
+            "Error: podcvd is not initialized for user '{username}'.\n"
+            "Please run podcvd-setup at least once after installation:\n"
+            "  podcvd-setup",
+            color=RED,
+        )
+        sys.exit(1)
 
 
 class TestResult:
@@ -109,14 +154,25 @@ def print_large(text: str, color: str = YELLOW) -> None:
 
 def run_command(
     command: List[str],
+    *,
     check: bool = True,
     env: Optional[Dict[str, str]] = None,
     capture_output: bool = False,
     stdin: Optional[int] = None,
+    cwd: Optional[str] = None,
 ) -> subprocess.CompletedProcess:
     """Runs a shell command.
 
-    If `check` is `False`, its returncode will be ignored.
+    Args:
+        command: The command to run.
+        check: Whether to raise an exception if the command fails (default:
+          True).
+        env: The environment variables to use.
+        capture_output: Whether to capture the output.
+        stdin: The standard input to use.
+
+    Returns:
+        The result of the command execution.
     """
     print(f"{CYAN}Executing: {' '.join(command)}{NC}")
     try:
@@ -127,6 +183,7 @@ def run_command(
             text=True,
             capture_output=capture_output,
             stdin=stdin,
+            cwd=cwd,
         )
     except FileNotFoundError:
         print(f"{RED}Error: Command not found: {command[0]}{NC}")
@@ -134,15 +191,44 @@ def run_command(
 
 
 def setup_devices(
-    cvd_config_dir: Path, device_count: int, is_ivi: bool
+    *,
+    cvd_config_dir: Path,
+    device_count: int,
+    is_ivi: bool,
+    device_manager: DeviceManager,
 ) -> List[str]:
-    """Sets up `device_count` Cuttlefish virtual devices."""
-    print(f"Setting up {device_count} device(s)...")
+    """Sets up `device_count` Cuttlefish virtual devices.
+
+    Args:
+        cvd_config_dir: The directory containing the CVD config files.
+        device_count: The number of devices to set up.
+        is_ivi: Whether to set up IVI devices.
+        device_manager: The device manager to use.
+
+    Returns:
+        A list of ADB serials of the set up devices.
+    """
+    print(f"Setting up {device_count} device(s) using {device_manager}...")
+
+    device_manager_cmd = str(device_manager)
+    # When using mount namespaces (such as those used by
+    # http://go/android-fast-dev), `podcvd` doesn't work when executed inside of
+    # a mount namespace. Therefore, we set the `cwd` to a non-mount-namespaced
+    # directory like `tempfile.gettempdir()` when using `podcvd`.
+    device_manager_cwd = (
+        tempfile.gettempdir()
+        if device_manager == DeviceManager.PODCVD
+        else None
+    )
 
     # Ensure a clean state before starting (these commands may fail if the state
     # is already clean, hence `check=False`)
-    run_command(["cvd", "reset", "-y"], check=False)
-    run_command(["cvd", "clear"], check=False)
+    run_command(
+        [device_manager_cmd, "reset", "-y"], check=False, cwd=device_manager_cwd
+    )
+    run_command(
+        [device_manager_cmd, "clear"], check=False, cwd=device_manager_cwd
+    )
 
     adb_serials: List[str] = list()
     for i in range(1, device_count + 1):
@@ -170,13 +256,15 @@ def setup_devices(
 
         result = run_command(
             [
-                "cvd",
+                device_manager_cmd,
                 "create",
                 f"--config={config}",
                 f"--extra_bootconfig_args={extra_args}",
+                "--report_anonymous_usage_stats=n",
             ],
             capture_output=True,
             stdin=subprocess.DEVNULL,
+            cwd=device_manager_cwd,
         )
         result = json.loads(result.stdout)
         adb_serials.append(result["instances"][0]["adb_serial"])
@@ -332,6 +420,7 @@ def stream_and_parse_command(
 
 
 def run_test_with_catbox(
+    *,
     test_name: str,
     device_count: int,
     adb_serials: List[str],
@@ -392,6 +481,7 @@ def run_test_with_catbox(
 
 
 def run_test_with_atest(
+    *,
     atest_test_name: str,
     device_count: int,
     adb_serials: List[str],
@@ -411,6 +501,7 @@ def run_test_with_atest(
 
 
 def run_test_batch(
+    *,
     device_count: int,
     test_names: List[str],
     test_runner: TestRunner,
@@ -419,6 +510,7 @@ def run_test_batch(
     catbox_dir: Path,
     sdv_catbox_config_dir: Path,
     is_ivi: bool,
+    device_manager: DeviceManager,
 ) -> TestResults:
     """Runs a batch of tests that require the same number of devices."""
     results = TestResults()
@@ -426,7 +518,12 @@ def run_test_batch(
     if not test_names:
         return results
 
-    adb_serials = setup_devices(cvd_config_dir, device_count, is_ivi)
+    adb_serials = setup_devices(
+        cvd_config_dir=cvd_config_dir,
+        device_count=device_count,
+        is_ivi=is_ivi,
+        device_manager=device_manager,
+    )
 
     for test_num, test_name in enumerate(test_names):
         print_large(f"Running test: {test_name}")
@@ -472,7 +569,10 @@ def run_test_batch(
             if test_num < len(test_names) - 1:
                 print("Resetting devices due to test failure...")
                 adb_serials = setup_devices(
-                    cvd_config_dir, device_count, is_ivi
+                    cvd_config_dir=cvd_config_dir,
+                    device_count=device_count,
+                    is_ivi=is_ivi,
+                    device_manager=device_manager,
                 )
 
     return results
@@ -528,6 +628,7 @@ def get_atest_name_for_test(test_name: str, sdv_catbox_config_dir: Path) -> str:
 
 
 def run_all_tests(
+    *,
     test_names: List[str],
     test_runner: TestRunner,
     cvd_config_dir: Path,
@@ -535,6 +636,7 @@ def run_all_tests(
     catbox_binary: Path,
     sdv_catbox_config_dir: Path,
     is_ivi: bool,
+    device_manager: DeviceManager,
 ) -> None:
     """Categorizes and runs all specified tests."""
     # Build necessary targets
@@ -554,14 +656,15 @@ def run_all_tests(
     # Run tests
     for device_count, test_names in test_batches.items():
         batch_results = run_test_batch(
-            device_count,
-            test_names,
-            test_runner,
-            cvd_config_dir,
-            catbox_binary,
-            catbox_dir,
-            sdv_catbox_config_dir,
-            is_ivi,
+            device_count=device_count,
+            test_names=test_names,
+            test_runner=test_runner,
+            cvd_config_dir=cvd_config_dir,
+            catbox_binary=catbox_binary,
+            catbox_dir=catbox_dir,
+            sdv_catbox_config_dir=sdv_catbox_config_dir,
+            is_ivi=is_ivi,
+            device_manager=device_manager,
         )
         all_results.extend(batch_results)
 
@@ -586,6 +689,7 @@ def run_all_tests(
                     catbox_binary=catbox_binary,
                     sdv_catbox_config_dir=sdv_catbox_config_dir,
                     is_ivi=is_ivi,
+                    device_manager=device_manager,
                 )
         except (EOFError, KeyboardInterrupt):
             # Handle cases where stdin is not available or user interrupts
@@ -613,6 +717,13 @@ def parse_args() -> argparse.Namespace:
         choices=list(TestRunner),
         default=TestRunner.CATBOX,
         help="The test runner to use.",
+    )
+    parser_run.add_argument(
+        "--device-manager",
+        type=DeviceManager,
+        choices=list(DeviceManager),
+        default=DeviceManager.CVD,
+        help="The device manager to use.",
     )
     parser_run.add_argument(
         "test_names",
@@ -664,6 +775,21 @@ def main() -> None:
 
     args = parse_args()
     if args.sub_command == "run":
+        if args.device_manager == DeviceManager.PODCVD:
+            check_podcvd_setup()
+            # Isolate the VMs managed by `podcvd` from other runs by setting the
+            # environment variable `PODCVD_CLIENT_ID` to a random value, if it
+            # isn't already set.
+            if "PODCVD_CLIENT_ID" not in os.environ:
+                os.environ["PODCVD_CLIENT_ID"] = (
+                    f"telemetry_run_e2e_tests_py_{uuid.uuid4().hex}"
+                )
+                print_large(
+                    "PODCVD_CLIENT_ID is not set. Setting it to\n"
+                    f"  {os.environ['PODCVD_CLIENT_ID']}",
+                    color=YELLOW,
+                )
+
         if args.test_names:
             test_names: List[str] = args.test_names
         else:
@@ -678,6 +804,7 @@ def main() -> None:
             catbox_binary=catbox_binary,
             sdv_catbox_config_dir=sdv_catbox_config_dir,
             is_ivi=is_ivi,
+            device_manager=args.device_manager,
         )
         return
     elif args.sub_command == "list":

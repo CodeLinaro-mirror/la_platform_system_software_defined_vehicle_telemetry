@@ -223,9 +223,9 @@ mod tests {
     use sdv_telemetry_proto_rust::metrics_configuration::{
         MetricsConfig as MetricsConfigProto, ProtoMessageBuilder,
     };
-    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::oneshot_callback;
     use sdv_telemetry_utils::collection_extension::VecExtension;
+    use std::assert_matches;
     use std::sync::LazyLock;
     use std::time::Duration;
 

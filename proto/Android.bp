@@ -33,7 +33,10 @@ cc_library {
     srcs: [":sdv_telemetry_proto_srcs"],
     proto: {
         export_proto_headers: true,
-        include_dirs: ["external/protobuf/src"],
+        include_dirs: [
+            "external/protobuf/src",
+            "system/software_defined_vehicle/telemetry",
+        ],
         type: "full",
     },
     shared_libs: ["libprotobuf-cpp-full"],

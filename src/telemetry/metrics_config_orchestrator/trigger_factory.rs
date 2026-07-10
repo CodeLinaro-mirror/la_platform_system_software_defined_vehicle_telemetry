@@ -620,12 +620,12 @@ mod tests {
         conditional_trigger::Condition_type as ConditionTypeProto,
     };
     use sdv_telemetry_service_publisher_accessor::SubSamplingInterval;
-    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::match_unwrap;
     use sdv_telemetry_test_utils::parameterized_test;
     use sdv_telemetry_utils::collection_extension::VecExtension;
     use sdv_telemetry_utils::countdown_latch::MultiLevelCountdownLatch;
     use sdv_telemetry_utils::duration_utils::try_into_proto_duration;
+    use std::assert_matches;
     use std::collections::HashMap;
     use std::sync::LazyLock;
     use std::sync::OnceLock;

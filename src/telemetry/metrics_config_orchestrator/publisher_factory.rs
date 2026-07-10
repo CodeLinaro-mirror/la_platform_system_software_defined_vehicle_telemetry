@@ -334,9 +334,9 @@ mod tests {
     use sdv_telemetry_service_publisher_accessor::{
         AvailabilityCallbackRegistration, CancellationCallback, ServicePublisherAccessorError,
     };
-    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::parameterized_test;
     use sdv_telemetry_utils::collection_extension::VecExtension;
+    use std::assert_matches;
     use std::collections::HashMap;
     use std::sync::LazyLock;
     use std::sync::OnceLock;

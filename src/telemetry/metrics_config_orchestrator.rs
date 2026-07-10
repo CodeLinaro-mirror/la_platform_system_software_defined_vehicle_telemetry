@@ -1194,9 +1194,9 @@ mod tests {
         Trigger as TriggerProto, proto_message_builder,
     };
     use sdv_telemetry_test_proto::test_message;
-    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::match_unwrap;
     use sdv_telemetry_test_utils::{msg_dyn_eq, oneshot_callback, parameterized_test};
+    use std::assert_matches;
     use std::collections::HashMap;
     use std::sync::LazyLock;
     use std::sync::atomic::{AtomicU32, Ordering};

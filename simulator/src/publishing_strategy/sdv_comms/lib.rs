@@ -118,7 +118,7 @@ mod tests {
     use mockall::mock;
     use protobuf::MessageFull;
     use protobuf::well_known_types::empty::Empty;
-    use rand::RngCore;
+    use rand::prelude::*;
     use sdv_comms::sd::{ServiceDiscoveryManager, ServiceUnitDefinition, UnitRegistrationArgs};
     use sdv_telemetry_test_utils::match_unwrap;
     use sdv_telemetry_test_utils::{downcast_ref, parameterized_test};

@@ -114,7 +114,7 @@ mod tests {
         source::Source_type as SourceTypeProto,
     };
     use sdv_telemetry_test_proto::test_message::{TestMessage, TestNestedMessage};
-    use sdv_telemetry_test_utils::assert_matches;
+    use std::assert_matches;
 
     use crate::metrics_config_orchestrator::message_builder_factory::mock::get_test_file_descriptors;
     use crate::mock_service_publisher_accessor::MockServicePublisherAccessor;

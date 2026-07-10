@@ -170,7 +170,7 @@ pub(crate) mod tests {
     use google_sdv_telemetry::aidl::google::sdv::telemetry::ITelemetryReportReadyListener::BnTelemetryReportReadyListener;
     use parking_lot::Mutex;
     use sdv_telemetry_proto_rust::metrics_configuration::MetricsReport;
-    use sdv_telemetry_test_utils::assert_matches;
+    use std::assert_matches;
     use uuid::Uuid;
 
     #[derive(Clone)]

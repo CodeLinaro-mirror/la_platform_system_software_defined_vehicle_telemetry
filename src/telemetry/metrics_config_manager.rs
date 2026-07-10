@@ -618,8 +618,8 @@ mod tests {
     use rand::seq::SliceRandom;
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
     use sdv_telemetry_proto_rust::metrics_configuration::MetricsConfig as MetricsConfigProto;
-    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::{oneshot_callback, parameterized_test};
+    use std::assert_matches;
     use std::fs::{File, create_dir, create_dir_all};
     use std::io::Write;
     use std::path::Path;
@@ -929,7 +929,7 @@ mod tests {
                 };
 
                 let mut config = config.write_to_bytes().unwrap();
-                let mut rng = rand::thread_rng();
+                let mut rng = rand::rng();
                 config.shuffle(&mut rng);
                 File::create(&path).unwrap().write_all(&config).unwrap();
             }),
@@ -1046,7 +1046,7 @@ mod tests {
                 };
 
                 let mut config = config.write_to_bytes().unwrap();
-                let mut rng = rand::thread_rng();
+                let mut rng = rand::rng();
                 config.shuffle(&mut rng);
                 File::create(&path).unwrap().write_all(&config).unwrap();
             }),

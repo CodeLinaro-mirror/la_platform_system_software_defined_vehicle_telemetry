@@ -464,8 +464,8 @@ mod tests {
         CombinationNode, ConstantLeafNode, FieldLeafNode, Node as NodeProto,
     };
     use sdv_telemetry_test_proto::test_message::TestMessage;
-    use sdv_telemetry_test_utils::assert_matches;
     use sdv_telemetry_test_utils::parameterized_test;
+    use std::assert_matches;
 
     use crate::mock::*;
 
