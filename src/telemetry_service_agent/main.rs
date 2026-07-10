@@ -29,6 +29,7 @@ use sdv_telemetry_configurable_publisher::ConfigurablePublisherRegistryService;
 use sdv_telemetry_service_publisher_accessor::ServicePublisherAccessor;
 use sdv_telemetry_utils::logging::validated_log_tag;
 use std::sync::Arc;
+use sdv_debug_utils::well_known_reporters::TokioRuntimeReporter;
 
 const LOG_TAG: &str = validated_log_tag("SdvTelemetryService");
 const STARTED_SUCCESSFULLY: &str = "sdv_telemetry_service_agent has started successfully";
@@ -79,6 +80,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let dump_manager = Arc::new(sdv_debug_utils::DebugManager::new(DUMP_REPORT_TITLE));
     dump_manager.set_agent_state("Initializing...");
+
+    let tokio_reporter = Arc::new(TokioRuntimeReporter::new(tokio::runtime::Handle::current()));
+    dump_manager.add_reporter("Tokio Runtime", Arc::downgrade(&tokio_reporter));
 
     // Create Configurable Publishers
     let configurable_publisher_registry = Arc::new(ConfigurablePublisherRegistry::new());
