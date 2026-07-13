@@ -111,6 +111,44 @@ pub(crate) enum MetricsConfigManagerError {
     PersistentStorageLimitExceeded,
 }
 
+impl MetricsConfigManagerError {
+    pub fn into_error_code_and_message(self) -> (StatusCodes, String) {
+        let err_code = match self {
+            Self::ConfigOrchestratorError { ref error } => match error {
+                ConfigOrchestratorError::CycledSourcesTriggers
+                | ConfigOrchestratorError::DuplicateSourceDefinition { .. }
+                | ConfigOrchestratorError::DuplicateTriggerDefinition { .. }
+                | ConfigOrchestratorError::DuplicateMetricsConfigUuid { .. }
+                | ConfigOrchestratorError::DuplicateMetricsReportConfigName { .. }
+                | ConfigOrchestratorError::InvalidExpressionNodes { .. }
+                | ConfigOrchestratorError::InvalidDependency { .. }
+                | ConfigOrchestratorError::InvalidDescriptorProtos { .. }
+                | ConfigOrchestratorError::InvalidMetricsReportConfig { .. }
+                | ConfigOrchestratorError::InvalidSourceAndDescriptorCombination { .. }
+                | ConfigOrchestratorError::InvalidSourceDefinition { .. }
+                | ConfigOrchestratorError::InvalidTriggerDefinition { .. }
+                | ConfigOrchestratorError::NoStartTriggerDefined => {
+                    StatusCodes::ADD_METRICS_CONFIG_FAILED
+                }
+                ConfigOrchestratorError::InvalidMetricsConfigUuid { .. }
+                | ConfigOrchestratorError::MetricsConfigNotFound { .. } => {
+                    StatusCodes::METRICS_CONFIG_INVALID_CONFIG_UUID
+                }
+            },
+            Self::InvalidConfigUuid { .. } => StatusCodes::METRICS_CONFIG_INVALID_CONFIG_UUID,
+            Self::DuplicateMetricsConfigUuid { .. }
+            | Self::ConfigWriteError { .. }
+            | Self::PersistentStorageLimitExceeded => StatusCodes::ADD_METRICS_CONFIG_FAILED,
+            Self::ConfigReadError { .. } => StatusCodes::METRICS_CONFIG_CORRUPTED,
+            Self::ConfigRemoveError { .. } => StatusCodes::REMOVE_METRICS_CONFIG_FAILED,
+            Self::ConfigParseError => StatusCodes::METRICS_CONFIG_PARSE_ERROR,
+            Self::FileIOError { .. } => StatusCodes::FILE_IO_ERROR,
+        };
+
+        (err_code, self.to_string())
+    }
+}
+
 pub(super) struct MetricsConfigManagerImpl {
     active_dir_path: PathBuf,
     inactive_dir_path: PathBuf,
