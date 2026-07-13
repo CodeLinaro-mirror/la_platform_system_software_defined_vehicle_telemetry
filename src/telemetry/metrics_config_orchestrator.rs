@@ -450,7 +450,7 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
             finish_trigger: finish_trigger.cloned(),
             retain_aggregations_on_stop: config_proto.retain_aggregations_on_stop,
         });
-        self.dump_manager.add_reporter("MetricsConfig", &config);
+        self.dump_manager.add_reporter("MetricsConfig", Arc::downgrade(&config));
 
         // Store MetricsConfig with encapsulated objects.
         {
