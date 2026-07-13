@@ -48,7 +48,7 @@ pub trait NodeFactory: Send + Sync {
     fn create_nodes(
         &self,
         proto_nodes: &[NodeProto],
-        context: &NodeFactoryContext,
+        context: &NodeFactoryCreateContext<'_>,
     ) -> Result<(Vec<Arc<Node>>, Vec<Option<NodeValueType>>), NodeError>;
 
     /// Validate the expression nodes to ensure they do not contain cyclic dependencies
@@ -56,20 +56,45 @@ pub trait NodeFactory: Send + Sync {
     fn validate(
         &self,
         proto_nodes: &[NodeProto],
-        context: &NodeFactoryContext,
+        context: &NodeFactoryValidateContext<'_>,
     ) -> Result<Vec<Option<NodeValueType>>, NodeError>;
 }
 
 #[cfg(any(test, feature = "test_utils"))]
 downcast_rs::impl_downcast!(NodeFactory);
 
-/// Provides necessary information for node validation and creation.
-pub struct NodeFactoryContext {
+/// Provides necessary information for node validation.
+pub struct NodeFactoryValidateContext<'a> {
+    /// Provides descriptors of published data for AST validation and evaluation.
+    pub descriptor_provider: &'a dyn DescriptorProvider,
+}
+
+/// Provides necessary information for node creation.
+pub struct NodeFactoryCreateContext<'a> {
     /// Provides published data for FieldLeafNodes.
-    pub message_provider: Option<Arc<dyn MessageProvider>>,
+    pub message_provider: Arc<dyn MessageProvider>,
 
     /// Provides descriptors of published data for AST validation and evaluation.
-    pub descriptor_provider: Box<dyn DescriptorProvider>,
+    pub descriptor_provider: &'a dyn DescriptorProvider,
+}
+
+/// Context for node validation or creation.
+#[derive(Copy, Clone)]
+enum NodeFactoryContext<'a> {
+    /// Context for validation.
+    Validate(&'a NodeFactoryValidateContext<'a>),
+    /// Context for creation.
+    Create(&'a NodeFactoryCreateContext<'a>),
+}
+
+impl<'a> NodeFactoryContext<'a> {
+    /// Returns the descriptor provider for type checking and validation.
+    pub fn descriptor_provider(&self) -> &'a dyn DescriptorProvider {
+        match self {
+            Self::Validate(context) => context.descriptor_provider,
+            Self::Create(context) => context.descriptor_provider,
+        }
+    }
 }
 
 /// Provides published messages.
@@ -125,13 +150,12 @@ impl NodeFactoryImpl {
     /// * `proto_nodes` - The list of expression nodes in the MetricsConfig.
     /// * `visit_info` - Tracks if a node has been visited by index, together with tracking node's parent.
     ///   This information is used to detect and restore cyclic dependencies.
-    /// * `nodes` - If non-empty, this function will create Rust node with
-    ///   1-1 correspondence with the protobuf node, put the Rust node at
-    ///   the given `index` and return the Node. If `nodes` is empty, this
-    ///   function only validate the tree rooted at the given `index`.
+    /// * `nodes` - When creating nodes, it must be filled with `None`s, have the same length as `proto_nodes`
+    ///   and will store the created Rust nodes with 1-1 correspondence with the protobuf nodes.
+    ///   When validating nodes, it must be empty.
     /// * `node_value_types` - Tracks the output type of the node by index. Allows
     ///   analysis on operator-operand compatibility as the tree
-    ///   is built.
+    ///   is built. It must be filled with `None`s and have the same length as `proto_nodes`.
     /// * `context` - Provides information for AST traversal, such as getter functions
     ///   for messages and descriptors for type-checking.
     fn visit(
@@ -141,7 +165,7 @@ impl NodeFactoryImpl {
         visit_info: &mut [VisitInfo],
         nodes: &mut [Option<Arc<Node>>],
         node_value_types: &mut [Option<NodeValueType>],
-        context: &NodeFactoryContext,
+        context: NodeFactoryContext,
     ) -> Result<Option<Arc<Node>>, NodeError> {
         let status = &visit_info
             .get(index)
@@ -163,13 +187,10 @@ impl NodeFactoryImpl {
                     ),
                 },
             }),
-            VisitStatus::Visited => {
-                if nodes.is_empty() {
-                    Ok(None)
-                } else {
-                    Ok(nodes[index].clone())
-                }
-            }
+            VisitStatus::Visited => match context {
+                NodeFactoryContext::Validate(_) => Ok(None),
+                NodeFactoryContext::Create(_) => Ok(nodes[index].clone()),
+            },
             VisitStatus::NotVisited => {
                 // mark index as "visiting", if visit() comes back to this index, there is a cycle
                 visit_info[index].visit_status = VisitStatus::Visiting;
@@ -184,7 +205,7 @@ impl NodeFactoryImpl {
                                 .get_node_value_type()
                                 .map_err(|err| NodeError { index, err })?,
                         );
-                        Self::maybe_create_node(nodes, index, || {
+                        Self::maybe_create_node(nodes, index, context, |_| {
                             Ok(Arc::new(Node::ConstantLeaf {
                                 value: NodeValue::from_constant_leaf_node(constant_leaf)?,
                             }))
@@ -193,15 +214,13 @@ impl NodeFactoryImpl {
                     // base case 2: field leaf node, can return from match block immediately
                     Some(NodeTypeProto::FieldLeafNode(field_leaf)) => {
                         node_value_types[index] = field_leaf
-                            .get_node_value_type(context.descriptor_provider.as_ref())
+                            .get_node_value_type(context.descriptor_provider())
                             .map_err(|err| NodeError { index, err })?;
-                        Self::maybe_create_node(nodes, index, || {
+                        Self::maybe_create_node(nodes, index, context, |context| {
                             Ok(Arc::new(Node::FieldLeaf {
                                 publisher_name: field_leaf.source_name.clone(),
                                 fields: field_leaf.field_names.clone(),
-                                message_provider: Arc::clone(
-                                    context.message_provider.as_ref().unwrap(),
-                                ),
+                                message_provider: Arc::clone(&context.message_provider),
                             }))
                         })?
                     }
@@ -214,7 +233,7 @@ impl NodeFactoryImpl {
                         );
                         let function = Self::to_function_type(function_leaf_node)
                             .map_err(|err| NodeError { index, err })?;
-                        Self::maybe_create_node(nodes, index, move || {
+                        Self::maybe_create_node(nodes, index, context, |_| {
                             Ok(Arc::new(Node::FunctionLeaf { function }))
                         })?
                     }
@@ -268,7 +287,7 @@ impl NodeFactoryImpl {
                             .map_err(|err| NodeError { index, err })?;
 
                         // visit self
-                        Self::maybe_create_node(nodes, index, move || {
+                        Self::maybe_create_node(nodes, index, context, |_| {
                             Ok(Arc::new(Node::Combination { operator: op.clone(), left, right }))
                         })?
                     } // match arm `Some(CombinationNode)`
@@ -328,24 +347,28 @@ impl NodeFactoryImpl {
         }
     }
 
-    /// If the `nodes` vector is non-empty, it will call the `create_node_func` to create
-    /// a Rust Node, put the node into the vector at the `index`, and return that node.
-    /// Otherwise it will return a success status containing nothing.
+    /// If `context` is `Create`, calls `create_node_func` to create a Rust Node,
+    /// puts the node into `nodes` at `index`, and returns that node.
+    /// If `context` is `Validate`, returns a success status containing `None`.
     fn maybe_create_node(
         nodes: &mut [Option<Arc<Node>>],
         index: usize,
-        create_node_func: impl FnOnce() -> Result<Arc<Node>, NodeEvaluationError>,
+        context: NodeFactoryContext,
+        create_node_func: impl FnOnce(
+            &NodeFactoryCreateContext,
+        ) -> Result<Arc<Node>, NodeEvaluationError>,
     ) -> Result<Option<Arc<Node>>, NodeError> {
-        if nodes.is_empty() {
-            return Ok(None);
-        }
+        let context = match context {
+            NodeFactoryContext::Validate(_) => return Ok(None),
+            NodeFactoryContext::Create(context) => context,
+        };
         if index >= nodes.len() {
             return Err(NodeError {
                 index,
                 err: NodeEvaluationError::IndexOutOfBound { n: nodes.len() },
             });
         }
-        match create_node_func() {
+        match create_node_func(context) {
             Ok(node) => {
                 nodes[index] = Some(node);
                 Ok(nodes[index].clone())
@@ -388,7 +411,7 @@ impl NodeFactory for NodeFactoryImpl {
     fn validate(
         &self,
         proto_nodes: &[NodeProto],
-        context: &NodeFactoryContext,
+        context: &NodeFactoryValidateContext<'_>,
     ) -> Result<Vec<Option<NodeValueType>>, NodeError> {
         let n = proto_nodes.len();
         let mut visit_info =
@@ -402,7 +425,7 @@ impl NodeFactory for NodeFactoryImpl {
                 &mut visit_info,
                 &mut [],
                 &mut node_value_types,
-                context,
+                NodeFactoryContext::Validate(context),
             )?;
         }
         Ok(node_value_types)
@@ -411,7 +434,7 @@ impl NodeFactory for NodeFactoryImpl {
     fn create_nodes(
         &self,
         proto_nodes: &[NodeProto],
-        context: &NodeFactoryContext,
+        context: &NodeFactoryCreateContext<'_>,
     ) -> Result<(Vec<Arc<Node>>, Vec<Option<NodeValueType>>), NodeError> {
         let n = proto_nodes.len();
         let mut visit_info =
@@ -427,7 +450,7 @@ impl NodeFactory for NodeFactoryImpl {
                 &mut visit_info,
                 &mut rust_nodes,
                 &mut node_value_types,
-                context,
+                NodeFactoryContext::Create(context),
             )?;
         }
         // flatten Vec<Option<T>> into Vec<T>, ignoring None values.
@@ -466,6 +489,7 @@ mod tests {
     use sdv_telemetry_test_proto::test_message::TestMessage;
     use sdv_telemetry_test_utils::parameterized_test;
     use std::assert_matches;
+    use std::sync::LazyLock;
 
     use crate::mock::*;
 
@@ -477,15 +501,23 @@ mod tests {
     const KNOWN_PUBLISHER_NAME: &str = "publisher_foo";
     const UNKNOWN_PUBLISHER_NAME: &str = "publisher_bar";
 
-    fn create_factory_context() -> NodeFactoryContext {
+    static TEST_DESCRIPTOR_PROVIDER: LazyLock<MockDescriptorProvider> = LazyLock::new(|| {
         let mut descriptor_provider = MockDescriptorProvider::new();
         descriptor_provider
             .descriptors
             .insert(KNOWN_PUBLISHER_NAME.to_owned(), TestMessage::descriptor());
-        NodeFactoryContext {
-            message_provider: Some(Arc::new(MockMessageProvider::new())),
-            descriptor_provider: Box::new(descriptor_provider),
+        descriptor_provider
+    });
+
+    fn make_create_context() -> NodeFactoryCreateContext<'static> {
+        NodeFactoryCreateContext {
+            message_provider: Arc::new(MockMessageProvider::new()),
+            descriptor_provider: &*TEST_DESCRIPTOR_PROVIDER,
         }
+    }
+
+    fn make_validate_context() -> NodeFactoryValidateContext<'static> {
+        NodeFactoryValidateContext { descriptor_provider: &*TEST_DESCRIPTOR_PROVIDER }
     }
 
     /// Create a combination node with two leaf nodes.
@@ -576,7 +608,7 @@ mod tests {
         // setup
         let op = LogicalOperator::AND;
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_create_context();
         let all_proto_nodes = create_true_false_branch(op);
 
         // action
@@ -624,7 +656,7 @@ mod tests {
         // setup - root node has 2 child nodes but unary operator (NOT)
         let all_proto_nodes = create_true_false_branch(LogicalOperator::NOT);
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_create_context();
 
         // action
         let err = node_factory.create_nodes(&all_proto_nodes, &context).unwrap_err();
@@ -640,7 +672,7 @@ mod tests {
     fn create_nodes_unary_operator_success() {
         // setup
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_create_context();
         let mut leaf_true = NodeProto::new();
         let mut root_node = NodeProto::new();
 
@@ -667,7 +699,7 @@ mod tests {
     fn create_nodes_binary_operator_no_right_child_fails() {
         // setup
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_create_context();
         let mut leaf_true = NodeProto::new();
         let mut root_node = NodeProto::new();
 
@@ -700,7 +732,7 @@ mod tests {
     fn create_nodes_index_out_of_bounds_fails() {
         // setup root node with children at index 10 and 20 (out of bound)
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_create_context();
         let mut proto_node = NodeProto::new();
         let mut combination_node = CombinationNode::new();
         combination_node.left_index = Some(10);
@@ -733,7 +765,7 @@ mod tests {
         node_1.set_combination_node(combination_node);
         let all_proto_nodes = vec![node_0, node_1];
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_create_context();
 
         // action
         let err = node_factory.create_nodes(&all_proto_nodes, &context).unwrap_err();
@@ -753,7 +785,7 @@ mod tests {
     fn validate_node_type_not_set_fails() {
         let all_proto_nodes = vec![NodeProto::new()];
         let node_factory = NodeFactoryImpl::new();
-        let context = create_factory_context();
+        let context = make_validate_context();
 
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
@@ -768,7 +800,7 @@ mod tests {
         node.set_constant_leaf_node(ConstantLeafNode::new());
         let all_proto_nodes = vec![node];
         let node_factory = NodeFactoryImpl::new();
-        let context = create_factory_context();
+        let context = make_validate_context();
 
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
@@ -783,7 +815,7 @@ mod tests {
         node.set_combination_node(CombinationNode::new());
         let all_proto_nodes = vec![node];
         let node_factory = NodeFactoryImpl::new();
-        let context = create_factory_context();
+        let context = make_validate_context();
 
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
@@ -812,7 +844,7 @@ mod tests {
 
         let all_proto_nodes = vec![node_0, node_1, node_2];
         let node_factory = NodeFactoryImpl::new();
-        let context = create_factory_context();
+        let context = make_validate_context();
 
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
@@ -838,7 +870,7 @@ mod tests {
         node_0.set_field_leaf_node(leaf);
         let all_proto_nodes = vec![node_0];
         let node_factory = NodeFactoryImpl::new();
-        let context = create_factory_context();
+        let context = make_validate_context();
 
         // action
         let nodes = node_factory.validate(&all_proto_nodes, &context);
@@ -857,7 +889,7 @@ mod tests {
         node_0.set_combination_node(combination_node);
         let all_proto_nodes = vec![node_0];
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_validate_context();
 
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
@@ -883,7 +915,7 @@ mod tests {
         node_1.set_combination_node(combination_node);
         let all_proto_nodes = vec![node_0, node_1];
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_validate_context();
 
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
@@ -906,7 +938,7 @@ mod tests {
         node_0.set_combination_node(combination_node);
         let all_proto_nodes = vec![node_0];
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_validate_context();
 
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
@@ -924,7 +956,7 @@ mod tests {
         node_0.set_combination_node(CombinationNode::new());
         let all_proto_nodes = vec![node_0];
         let node_factory = NodeFactoryImpl::new();
-        let context = create_factory_context();
+        let context = make_validate_context();
 
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
@@ -942,7 +974,7 @@ mod tests {
         node_0.set_combination_node(combination_node);
         let all_proto_nodes = vec![node_0];
         let node_factory = NodeFactoryImpl::new();
-        let context = create_factory_context();
+        let context = make_validate_context();
 
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
@@ -966,7 +998,7 @@ mod tests {
 
         let all_proto_nodes = vec![node_0, node_1];
         let node_factory = NodeFactoryImpl::new();
-        let context = create_factory_context();
+        let context = make_validate_context();
 
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
@@ -983,7 +1015,7 @@ mod tests {
         // setup - root node has 2 child nodes but unary operator (NOT)
         let all_proto_nodes = create_true_false_branch(LogicalOperator::NOT);
         let node_factory = NodeFactoryImpl::new();
-        let context = create_factory_context();
+        let context = make_validate_context();
 
         // action
         let err = node_factory.validate(&all_proto_nodes, &context).unwrap_err();
@@ -999,7 +1031,7 @@ mod tests {
     fn validate_unary_operator_no_right_child_ok() {
         // setup
         let node_factory = NodeFactoryImpl::new();
-        let context = create_factory_context();
+        let context = make_validate_context();
         let mut leaf_true = NodeProto::new();
         let mut root_node = NodeProto::new();
 
@@ -1029,7 +1061,7 @@ mod tests {
     fn validate_unary_arithmetic_operator_no_right_child_ok() {
         // setup
         let node_factory = NodeFactoryImpl::new();
-        let context = create_factory_context();
+        let context = make_validate_context();
         let mut leaf_num = NodeProto::new();
         let mut root_node = NodeProto::new();
 
@@ -1058,7 +1090,7 @@ mod tests {
     #[test]
     fn validate_arithmetic_operator_incompatible_types_fails() {
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_validate_context();
         let mut node_0 = NodeProto::new();
         let mut node_1 = NodeProto::new();
 
@@ -1089,7 +1121,7 @@ mod tests {
     #[test]
     fn validate_relational_operator_incompatible_types_fails() {
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_validate_context();
         let all_proto_nodes = create_contains_message_node(&[MESSAGE_FIELD_NAME, "repeated_i32s"]);
 
         // action
@@ -1104,7 +1136,7 @@ mod tests {
     #[test]
     fn validate_relational_operator_incompatible_message_types_fails() {
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_validate_context();
         let all_proto_nodes = create_contains_message_node(&["repeated_empty"]);
 
         // action
@@ -1119,7 +1151,7 @@ mod tests {
     #[test]
     fn validate_relational_operator_message_types_success() {
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_validate_context();
         let all_proto_nodes = create_contains_message_node(&["repeated_messages"]);
 
         // action
@@ -1129,7 +1161,7 @@ mod tests {
     #[test]
     fn validate_logical_operator_incompatible_types_fails() {
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_validate_context();
         let mut node_0 = NodeProto::new();
         let mut node_1 = NodeProto::new();
 
@@ -1157,7 +1189,7 @@ mod tests {
     #[test]
     fn validate_rounding_operator_incompatible_types_fails() {
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_validate_context();
         let mut node_0 = NodeProto::new();
         let mut node_1 = NodeProto::new();
 
@@ -1184,7 +1216,7 @@ mod tests {
     #[test]
     fn validate_rounding_operator_has_two_children_fails() {
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_validate_context();
         let mut node_0 = NodeProto::new();
         let mut node_1 = NodeProto::new();
 
@@ -1213,7 +1245,7 @@ mod tests {
     fn validate_rounding_operator_no_right_child_ok() {
         // setup
         let node_factory = NodeFactoryImpl::new();
-        let context = create_factory_context();
+        let context = make_validate_context();
         let mut node_0 = NodeProto::new();
         let mut node_1 = NodeProto::new();
 
@@ -1242,7 +1274,7 @@ mod tests {
     #[test]
     fn validate_field_leaf_node_no_descriptor_success() {
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_validate_context();
 
         let mut node = NodeProto::new();
         let field_leaf = node.mut_field_leaf_node();
@@ -1263,10 +1295,7 @@ mod tests {
         descriptor_provider
             .error_provider
             .replace(Box::new(|| DescriptorProviderError::InvalidPublisherName));
-        let context = NodeFactoryContext {
-            message_provider: None,
-            descriptor_provider: Box::new(descriptor_provider),
-        };
+        let context = NodeFactoryValidateContext { descriptor_provider: &descriptor_provider };
 
         let mut node = NodeProto::new();
         let mut field_leaf = FieldLeafNode::new();
@@ -1291,7 +1320,7 @@ mod tests {
 
         |operator: RelationalOperator, is_left_known, is_right_known, is_list| {
             let node_factory = NodeFactoryImpl {};
-            let context = create_factory_context();
+            let context = make_validate_context();
             let all_proto_nodes = create_combination_node(
                 OperatorProto::RelationalOperator(operator.into()),
                 is_left_known,
@@ -1334,7 +1363,7 @@ mod tests {
 
         |operator: LogicalOperator, is_left_known, is_right_known| {
             let node_factory = NodeFactoryImpl {};
-            let context = create_factory_context();
+            let context = make_validate_context();
             let all_proto_nodes = create_combination_node(
                 OperatorProto::LogicalOperator(operator.into()),
                 is_left_known,
@@ -1361,7 +1390,7 @@ mod tests {
     #[test]
     fn validate_combination_node_not_unknown_type_success() {
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_validate_context();
 
         let mut left_node = NodeProto::new();
         let left_field_node = left_node.mut_field_leaf_node();
@@ -1387,7 +1416,7 @@ mod tests {
 
         |operator: ArithmeticOperator, are_float_operands, is_left_known, is_right_known, expected_result| {
             let node_factory = NodeFactoryImpl {};
-            let context = create_factory_context();
+            let context = make_validate_context();
             let all_proto_nodes = create_combination_node(
                 OperatorProto::ArithmeticOperator(operator.into()),
                 is_left_known,
@@ -1435,7 +1464,7 @@ mod tests {
     #[test]
     fn validate_combination_node_rounding_unknown_type_success() {
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_validate_context();
 
         let mut left_node = NodeProto::new();
         let left_field_node = left_node.mut_field_leaf_node();
@@ -1457,7 +1486,7 @@ mod tests {
     #[test]
     fn validate_function_node_timestamp_time_source_not_set_fails() {
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_validate_context();
 
         let mut node = NodeProto::new();
         node.mut_function_leaf_node().mut_get_current_timestamp();
@@ -1480,7 +1509,7 @@ mod tests {
     #[test]
     fn validate_function_node_timestamp_time_source_not_supported_fails() {
         let node_factory = NodeFactoryImpl {};
-        let context = create_factory_context();
+        let context = make_validate_context();
 
         let mut node = NodeProto::new();
         let timestamp_node = node.mut_function_leaf_node().mut_get_current_timestamp();
@@ -1506,7 +1535,7 @@ mod tests {
         validate_function_node_timestamp_time_source,
         |time_source: TimeSourceProto| {
             let node_factory = NodeFactoryImpl {};
-            let context = create_factory_context();
+            let context = make_validate_context();
 
             let mut node = NodeProto::new();
             let timestamp_node = node.mut_function_leaf_node().mut_get_current_timestamp();
@@ -1525,7 +1554,7 @@ mod tests {
     #[test]
     fn validate_success() {
         let node_factory = NodeFactoryImpl::new();
-        let context = create_factory_context();
+        let context = make_validate_context();
         // setup tree containing all 4 types of operators
         //                    index 4 (NOT)
         //                    /

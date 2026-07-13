@@ -38,7 +38,10 @@ use log::debug;
 use parking_lot::Mutex;
 use protobuf::well_known_types::timestamp::Timestamp;
 use sdv_debug_utils::DumpStateReporter;
-use sdv_telemetry_expr::node_factory::{NodeFactory, NodeFactoryContext, NodeFactoryImpl};
+use sdv_telemetry_expr::node_factory::NodeFactory;
+use sdv_telemetry_expr::node_factory::NodeFactoryCreateContext;
+use sdv_telemetry_expr::node_factory::NodeFactoryImpl;
+use sdv_telemetry_expr::node_factory::NodeFactoryValidateContext;
 use sdv_telemetry_expr::{
     node::Node, node_error::NodeError, node_evaluation_context::NodeEvaluationContext,
     node_value_type::NodeValueType,
@@ -309,9 +312,9 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
             .descriptor_provider_factory
             .create(&file_descriptors, &config_proto.sources, &self.service_publisher_manager)
             .await?;
-        let node_factory_context = NodeFactoryContext {
-            message_provider: Some(Arc::<MessageProviderImpl>::clone(&message_provider)),
-            descriptor_provider,
+        let node_factory_context = NodeFactoryCreateContext {
+            message_provider: Arc::<MessageProviderImpl>::clone(&message_provider),
+            descriptor_provider: descriptor_provider.as_ref(),
         };
 
         let (expression_nodes, node_types) =
@@ -450,7 +453,7 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
             finish_trigger: finish_trigger.cloned(),
             retain_aggregations_on_stop: config_proto.retain_aggregations_on_stop,
         });
-        self.dump_manager.add_reporter("MetricsConfig", &config);
+        self.dump_manager.add_reporter("MetricsConfig", Arc::downgrade(&config));
 
         // Store MetricsConfig with encapsulated objects.
         {
@@ -591,7 +594,7 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
             .create(&file_descriptors, &config_proto.sources, &self.service_publisher_manager)
             .await?;
         let node_factory_context =
-            NodeFactoryContext { message_provider: None, descriptor_provider };
+            NodeFactoryValidateContext { descriptor_provider: descriptor_provider.as_ref() };
 
         let node_types = self
             .node_factory
@@ -712,7 +715,7 @@ impl MetricsConfigOrchestratorImpl {
     fn create_expression_nodes(
         &self,
         config_proto: &MetricsConfigProto,
-        context: &NodeFactoryContext,
+        context: &NodeFactoryCreateContext,
     ) -> Result<(Vec<Arc<Node>>, Vec<Option<NodeValueType>>), MetricsConfigOrchestratorError> {
         self.node_factory
             .create_nodes(&config_proto.expression_nodes, context)
@@ -1358,7 +1361,7 @@ mod tests {
         fn validate(
             &self,
             proto_nodes: &[NodeProto],
-            _context: &NodeFactoryContext,
+            _context: &NodeFactoryValidateContext<'_>,
         ) -> Result<Vec<Option<NodeValueType>>, NodeError> {
             if self.fail_validate {
                 return Err(NodeError {
@@ -1374,7 +1377,7 @@ mod tests {
         fn create_nodes(
             &self,
             proto_nodes: &[NodeProto],
-            context: &NodeFactoryContext,
+            context: &NodeFactoryCreateContext<'_>,
         ) -> Result<(Vec<Arc<Node>>, Vec<Option<NodeValueType>>), NodeError> {
             if self.fail_create_nodes {
                 return Err(NodeError {
@@ -1386,9 +1389,7 @@ mod tests {
             }
 
             *self.num_nodes.lock() = proto_nodes.len();
-            self.message_providers
-                .lock()
-                .push(Arc::clone(context.message_provider.as_ref().unwrap()));
+            self.message_providers.lock().push(Arc::clone(&context.message_provider));
 
             let size = proto_nodes.len();
             let empty_node = Arc::new(Node::ConstantLeaf { value: NodeValue::None });

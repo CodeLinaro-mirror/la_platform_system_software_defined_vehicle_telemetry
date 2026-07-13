@@ -14,9 +14,11 @@
 
 //! Helper functions used for AST tree validation.
 
+use protobuf::MessageFull;
 use protobuf::reflect::MessageDescriptor;
 use protobuf::reflect::RuntimeFieldType;
 use protobuf::reflect::RuntimeType;
+use protobuf::well_known_types::any::Any;
 use sdv_telemetry_proto_rust::expression::ConstantLeafNode;
 use sdv_telemetry_proto_rust::expression::FieldLeafNode;
 use sdv_telemetry_proto_rust::expression::FunctionLeafNode;
@@ -28,6 +30,7 @@ use sdv_telemetry_proto_rust::expression::combination_node::RelationalOperator;
 use sdv_telemetry_proto_rust::expression::combination_node::RoundingOperator;
 use sdv_telemetry_proto_rust::expression::constant_leaf_node::Node_value as NodeValueProto;
 use sdv_telemetry_proto_rust::expression::function_leaf_node::Function_type as FunctionLeafNodeTypeProto;
+use sdv_telemetry_utils::descriptor_utils::message_descriptor_eq;
 use std::fmt;
 
 use crate::node_error::NodeEvaluationError;
@@ -145,6 +148,40 @@ impl NodeValueType {
                 })
             }
             _ => false,
+        }
+    }
+
+    pub fn is_compatible(&self, actual: &NodeValueType) -> bool {
+        match (self, actual) {
+            // MessageBuilder can convert integers to floating points, so assigning an
+            // integer to a float field is valid. But the reverse is not true.
+            (NodeValueType::Float, NodeValueType::Int)
+            | (NodeValueType::FloatList, NodeValueType::IntList) => true,
+
+            (
+                NodeValueType::Message { descriptor: expected_descriptor },
+                NodeValueType::Message { descriptor: actual_descriptor },
+            )
+            | (
+                NodeValueType::MessageList { descriptor: expected_descriptor },
+                NodeValueType::MessageList { descriptor: actual_descriptor },
+            ) => match (expected_descriptor, actual_descriptor) {
+                (_, None) => {
+                    // If the actual descriptor is not known yet, it's valid to assign it to any
+                    // message field.
+                    true
+                }
+                (Some(expected_descriptor), Some(actual_descriptor)) => {
+                    // Either the message descriptors must be equal...
+                    message_descriptor_eq(expected_descriptor, actual_descriptor)
+                    // ... or the expected descriptor must be Any, which allows assignment of any
+                    // actual descriptor.
+                    || message_descriptor_eq(expected_descriptor, &Any::descriptor())
+                }
+                (None, Some(_)) => false,
+            },
+
+            _ => self == actual,
         }
     }
 }
@@ -575,17 +612,130 @@ mod tests {
     use super::*;
 
     use googletest::assert_that;
+    use googletest::expect_that;
     use googletest::matchers::eq;
     use googletest::matchers::err;
     use googletest::matchers::none;
     use googletest::matchers::ok;
     use googletest::matchers::pat;
     use googletest::matchers::some;
+    use protobuf::Message;
     use protobuf::MessageFull;
+    use protobuf::reflect::FileDescriptor;
+    use protobuf::well_known_types::timestamp::Timestamp;
+    use protobuf::well_known_types::wrappers::BoolValue;
     use protobuf::well_known_types::wrappers::FloatValue;
     use protobuf::well_known_types::wrappers::Int32Value;
     use sdv_telemetry_proto_rust::expression::combination_node::RoundingOperator;
+    use sdv_telemetry_test_proto::test_message::TestMessage;
+    use sdv_telemetry_test_proto_bool_value::test_bool_value_1::BoolValue as TestBoolValue1;
+    use sdv_telemetry_test_proto_bool_value::test_bool_value_2::BoolValue as TestBoolValue2;
     use sdv_telemetry_test_utils::parameterized_test;
+    use std::sync::LazyLock;
+
+    // A copy of the `Any` message descriptor, but with slightly adjusted source code info of its
+    // file descriptor.
+    static ANY_DESCRIPTOR_CLONE: LazyLock<MessageDescriptor> = LazyLock::new(|| {
+        let mut file_descriptor_proto = Any::descriptor().file_descriptor_proto().clone();
+        file_descriptor_proto.source_code_info.as_mut().unwrap().location.push(
+            protobuf::descriptor::source_code_info::Location {
+                leading_comments: Some("bla bla".to_owned()),
+                ..Default::default()
+            },
+        );
+
+        let file_descriptor = FileDescriptor::new_dynamic(file_descriptor_proto, &[]).unwrap();
+        file_descriptor.message_by_package_relative_name(Any::NAME).unwrap()
+    });
+
+    parameterized_test!(
+        #[googletest::test]
+        is_compatible,
+
+        |base: &NodeValueType, actual: &NodeValueType, expected: bool| {
+            let is_compatible = base.is_compatible(actual);
+
+            expect_that!(is_compatible, eq(expected));
+        },
+
+        bool_bool: (&NodeValueType::Bool, &NodeValueType::Bool, true),
+        int_int: (&NodeValueType::Int, &NodeValueType::Int, true),
+        float_float: (&NodeValueType::Float, &NodeValueType::Float, true),
+        string_string: (&NodeValueType::String, &NodeValueType::String, true),
+        byte_list_byte_list: (&NodeValueType::ByteList, &NodeValueType::ByteList, true),
+        bool_list_bool_list: (&NodeValueType::BoolList, &NodeValueType::BoolList, true),
+        int_list_int_list: (&NodeValueType::IntList, &NodeValueType::IntList, true),
+        float_list_float_list: (&NodeValueType::FloatList, &NodeValueType::FloatList, true),
+
+        // Compatible numeric conversions
+        float_int: (&NodeValueType::Float, &NodeValueType::Int, true),
+        float_list_int_list: (&NodeValueType::FloatList, &NodeValueType::IntList, true),
+
+        // Incompatible numeric conversions
+        int_float: (&NodeValueType::Int, &NodeValueType::Float, false),
+        int_list_float_list: (&NodeValueType::IntList, &NodeValueType::FloatList, false),
+
+        // Incompatible mixed types
+        int_bool: (&NodeValueType::Int, &NodeValueType::Bool, false),
+        bool_int: (&NodeValueType::Bool, &NodeValueType::Int, false),
+        float_string: (&NodeValueType::Float, &NodeValueType::String, false),
+        string_float: (&NodeValueType::String, &NodeValueType::Float, false),
+        bool_string: (&NodeValueType::Bool, &NodeValueType::String, false),
+        string_bool: (&NodeValueType::String, &NodeValueType::Bool, false),
+
+        // List vs. single
+        int_list_int: (&NodeValueType::IntList, &NodeValueType::Int, false),
+        int_int_list: (&NodeValueType::Int, &NodeValueType::IntList, false),
+        float_list_float: (&NodeValueType::FloatList, &NodeValueType::Float, false),
+        float_float_list: (&NodeValueType::Float, &NodeValueType::FloatList, false),
+        bool_list_bool: (&NodeValueType::BoolList, &NodeValueType::Bool, false),
+        bool_bool_list: (&NodeValueType::Bool, &NodeValueType::BoolList, false),
+        message_message_list: (&NodeValueType::Message { descriptor: None }, &NodeValueType::MessageList { descriptor: None }, false),
+        message_list_message: (&NodeValueType::MessageList { descriptor: None }, &NodeValueType::Message { descriptor: None }, false),
+
+        // Message types
+        message_message_none: (&NodeValueType::Message { descriptor: None }, &NodeValueType::Message { descriptor: None }, true),
+        message_message_same: (&NodeValueType::Message { descriptor: Some(Timestamp::descriptor()) }, &NodeValueType::Message { descriptor: Some(Timestamp::descriptor()) }, true),
+        message_message_different: (&NodeValueType::Message { descriptor: Some(Timestamp::descriptor()) }, &NodeValueType::Message { descriptor: Some(TestMessage::descriptor()) }, false),
+
+        // Check that assigning works, even if the messages are defined in different proto files, as
+        // long as they are compatible.
+        message_same_definition_but_different_file: (&NodeValueType::Message { descriptor: Some(TestBoolValue1::descriptor()) }, &NodeValueType::Message { descriptor: Some(TestBoolValue2::descriptor()) }, true),
+        message_same_definition_but_different_file_different_package: (&NodeValueType::Message { descriptor: Some(BoolValue::descriptor()) }, &NodeValueType::Message { descriptor: Some(TestBoolValue2::descriptor()) }, false),
+
+        message_any_message: (&NodeValueType::Message { descriptor: Some(Any::descriptor()) }, &NodeValueType::Message { descriptor: Some(Timestamp::descriptor()) }, true),
+        // You can assign whatever message you want to an Any message.
+        message_any_message_any: (&NodeValueType::Message { descriptor: Some(Any::descriptor()) }, &NodeValueType::Message { descriptor: Some(Any::descriptor()) }, true),
+        message_any_message_none: (&NodeValueType::Message { descriptor: Some(Any::descriptor()) }, &NodeValueType::Message { descriptor: None }, true),
+
+        message_any_message2: (&NodeValueType::Message { descriptor: Some(ANY_DESCRIPTOR_CLONE.to_owned()) }, &NodeValueType::Message { descriptor: Some(Timestamp::descriptor()) }, true),
+        // You can assign whatever message you want to an Any message.
+        message_any_message_any2: (&NodeValueType::Message { descriptor: Some(ANY_DESCRIPTOR_CLONE.to_owned()) }, &NodeValueType::Message { descriptor: Some(ANY_DESCRIPTOR_CLONE.to_owned()) }, true),
+        message_any_message_none2: (&NodeValueType::Message { descriptor: Some(ANY_DESCRIPTOR_CLONE.to_owned()) }, &NodeValueType::Message { descriptor: None }, true),
+
+        // You cannot assign Any to a field that is not Any itself.
+        message_message_any2: (&NodeValueType::Message { descriptor: Some(Timestamp::descriptor()) }, &NodeValueType::Message { descriptor: Some(Any::descriptor()) }, false),
+
+        message_any_message_any3: (&NodeValueType::Message { descriptor: Some(ANY_DESCRIPTOR_CLONE.to_owned()) }, &NodeValueType::Message { descriptor: Some(Any::descriptor()) }, true),
+        message_any_message_any4: (&NodeValueType::Message { descriptor: Some(Any::descriptor()) }, &NodeValueType::Message { descriptor: Some(ANY_DESCRIPTOR_CLONE.to_owned()) }, true),
+
+        message_list_message_list_none: (&NodeValueType::MessageList { descriptor: None }, &NodeValueType::MessageList { descriptor: None }, true),
+        message_list_message_list_same: (&NodeValueType::MessageList { descriptor: Some(Timestamp::descriptor()) }, &NodeValueType::MessageList { descriptor: Some(Timestamp::descriptor()) }, true),
+        message_list_message_list_different: (&NodeValueType::MessageList { descriptor: Some(Timestamp::descriptor()) }, &NodeValueType::MessageList { descriptor: Some(TestMessage::descriptor()) }, false),
+
+        // Check that assigning works, even if the messages are defined in different proto files, as
+        // long as they are compatible.
+        message_list_same_definition_but_different_file: (&NodeValueType::MessageList { descriptor: Some(TestBoolValue1::descriptor()) }, &NodeValueType::MessageList { descriptor: Some(TestBoolValue2::descriptor()) }, true),
+        message_list_same_definition_but_different_file_different_package: (&NodeValueType::MessageList { descriptor: Some(BoolValue::descriptor()) }, &NodeValueType::MessageList { descriptor: Some(TestBoolValue2::descriptor()) }, false),
+
+        message_list_any_message_list: (&NodeValueType::MessageList { descriptor: Some(Any::descriptor()) }, &NodeValueType::MessageList { descriptor: Some(Timestamp::descriptor()) }, true),
+        // You can assign whatever message you want to an Any message.
+        message_list_any_message_list_any: (&NodeValueType::MessageList { descriptor: Some(Any::descriptor()) }, &NodeValueType::MessageList { descriptor: Some(Any::descriptor()) }, true),
+        message_list_any_message_list_none: (&NodeValueType::MessageList { descriptor: Some(Any::descriptor()) }, &NodeValueType::MessageList { descriptor: None }, true),
+
+        // You cannot assign Any to a field that is not Any itself.
+        message_list_message_list_any: (&NodeValueType::MessageList { descriptor: Some(Timestamp::descriptor()) }, &NodeValueType::MessageList { descriptor: Some(Any::descriptor()) }, false),
+    );
 
     parameterized_test!(
         #[test]
