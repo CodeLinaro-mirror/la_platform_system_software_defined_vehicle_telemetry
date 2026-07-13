@@ -18,9 +18,10 @@ use futures::StreamExt;
 use log::error;
 use parking_lot::Mutex;
 use std::sync::Arc;
+use async_trait::async_trait;
 use binder::Interface;
 use binder::Strong;
-use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::IConfigurablePublisher::IConfigurablePublisher;
+use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::IConfigurablePublisher::IConfigurablePublisherAsyncServer;
 use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::ISubscriber::ISubscriber;
 use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::IConfigurablePublisherSubscription::IConfigurablePublisherSubscription;
 use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::IConfigurablePublisherSubscription::BnConfigurablePublisherSubscription;
@@ -75,8 +76,9 @@ impl<P: Publisher> PublisherBinder<P> {
 
 impl<P: Publisher> Interface for PublisherBinder<P> {}
 
-impl<P: Publisher> IConfigurablePublisher for PublisherBinder<P> {
-    fn createSubscription(
+#[async_trait]
+impl<P: Publisher> IConfigurablePublisherAsyncServer for PublisherBinder<P> {
+    async fn createSubscription(
         &self,
         subscriber: &Strong<dyn ISubscriber>,
         config: Option<&[u8]>,
@@ -132,7 +134,7 @@ impl<P: Publisher> IConfigurablePublisher for PublisherBinder<P> {
         ))
     }
 
-    fn getLatestMessage(&self, config: Option<&[u8]>) -> binder::Result<Option<Vec<u8>>> {
+    async fn getLatestMessage(&self, config: Option<&[u8]>) -> binder::Result<Option<Vec<u8>>> {
         let config = config
             .map(P::ConfigCodec::decode)
             .transpose()
@@ -209,7 +211,7 @@ mod tests {
 
         let publisher = PublisherBinder::new(publisher);
 
-        let result = publisher.getLatestMessage(None);
+        let result = publisher.getLatestMessage(None).await;
 
         expect_that!(result, ok(some(container_eq(b"\x0a\x04test".to_owned()))));
     }
@@ -253,7 +255,7 @@ mod tests {
         let publisher = PublisherBinder::new(publisher);
         let subscriber = BnSubscriber::new_binder(subscriber, BinderFeatures::default());
 
-        let subscription = publisher.createSubscription(&subscriber, None);
+        let subscription = publisher.createSubscription(&subscriber, None).await;
         expect_that!(&subscription, ok(googletest::matchers::anything()));
 
         // Give it some time to process the message stream.
@@ -343,20 +345,30 @@ mod tests {
                     .return_once(|_message| Ok(()));
             }
             let subscriber = BnSubscriber::new_binder(subscriber, BinderFeatures::default());
-            let _subscription = publisher_binder.createSubscription(
-                &subscriber,
-                config.map(|config| ProtobufCodec::encode(config).unwrap()).as_deref(),
-            );
+            let publisher_binder = Strong::clone(&publisher_binder);
+            let _subscription = tokio::task::spawn_blocking(move || {
+                publisher_binder.createSubscription(
+                    &subscriber,
+                    config.map(|config| ProtobufCodec::encode(config).unwrap()).as_deref(),
+                )
+            })
+            .await
+            .unwrap();
         }
 
         for (config, message) in on_demand_calls {
-            let result = publisher_binder
-                .getLatestMessage(
-                    config.map(|config| ProtobufCodec::encode(config).unwrap()).as_deref(),
-                )
-                .map(|maybe_message| {
-                    maybe_message.map(|message| ProtobufCodec::decode(&message).unwrap())
-                });
+            let publisher_binder = Strong::clone(&publisher_binder);
+            let result = tokio::task::spawn_blocking(move || {
+                publisher_binder
+                    .getLatestMessage(
+                        config.map(|config| ProtobufCodec::encode(config).unwrap()).as_deref(),
+                    )
+                    .map(|maybe_message| {
+                        maybe_message.map(|message| ProtobufCodec::decode(&message).unwrap())
+                    })
+            })
+            .await
+            .unwrap();
             expect_that!(result, ok(eq(&message)));
         }
 

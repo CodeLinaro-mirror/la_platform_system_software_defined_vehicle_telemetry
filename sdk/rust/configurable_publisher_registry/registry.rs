@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use binder_tokio::TokioRuntime;
 use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::IConfigurablePublisher::BnConfigurablePublisher;
 use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::IConfigurablePublisherRegistry::IConfigurablePublisherRegistry;
 #[cfg(test)]
@@ -52,8 +53,9 @@ impl Registry {
     /// Registers the publisher with the registry.
     pub fn register(&mut self, mut publisher: impl Publisher) -> binder::Result<Registration> {
         let metadata = publisher.get_metadata();
-        let publisher = BnConfigurablePublisher::new_binder(
+        let publisher = BnConfigurablePublisher::new_async_binder(
             PublisherBinder::new(publisher),
+            TokioRuntime(tokio::runtime::Handle::current()),
             BinderFeatures::default(),
         );
 
@@ -112,8 +114,10 @@ mod tests {
         }
     }
 
+    #[sdv_telemetry_test_utils::timeout]
     #[googletest::test]
-    fn register_calls_register_on_registry_binder() {
+    #[tokio::test]
+    async fn register_calls_register_on_registry_binder() {
         let mut registry_binder_mock = MockIConfigurablePublisherRegistry::new();
         registry_binder_mock
             .expect_registerPublisher()
