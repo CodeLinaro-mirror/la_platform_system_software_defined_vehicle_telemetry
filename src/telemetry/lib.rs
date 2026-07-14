@@ -136,7 +136,7 @@ impl SdvTelemetryService {
         service_publisher_manager: Arc<dyn ServicePublisherAccessor>,
         pal: Arc<dyn PlatformAbstractionLayer>,
         dump_manager: Arc<sdv_debug_utils::DebugManager>,
-    ) -> Option<Self> {
+    ) -> Self {
         let (active_dir_path, inactive_dir_path) = if !root_path.is_empty() {
             (
                 Path::new(root_path).join(ACTIVE_CONFIGS_DATA_DIR),
@@ -160,7 +160,7 @@ impl SdvTelemetryService {
             status_listener_clone.send_misc_status(status);
         }));
 
-        let config_manager_res = MetricsConfigManagerImpl::new(
+        let config_manager = MetricsConfigManagerImpl::new(
             active_dir_path,
             inactive_dir_path,
             config_store_size,
@@ -173,23 +173,15 @@ impl SdvTelemetryService {
         )
         .await;
 
-        let config_manager = match config_manager_res {
-            Ok(config_manager) => config_manager,
-            Err(e) => {
-                error!("Error in initializing config manager: {e:?}");
-                return None;
-            }
-        };
-
         dump_manager.set_agent_state("Initialized.");
-        Some(SdvTelemetryService {
+        Self {
             data: Arc::new(SdvTelemetryServiceData {
                 metrics_config_manager: config_manager,
                 metrics_report_listener: report_listener_clone,
                 status_listener,
             }),
             dump_manager,
-        })
+        }
     }
 }
 
@@ -898,8 +890,7 @@ mod tests {
                 new_stub_pal(),
                 Arc::new(sdv_debug_utils::DebugManager::new("Test Dump Manager")),
             )
-            .await
-            .unwrap();
+            .await;
 
             let metrics_config_manager = Arc::new(MockMetricsConfigManager::new(
                 Arc::clone(&num_add_metrics_config_calls),
