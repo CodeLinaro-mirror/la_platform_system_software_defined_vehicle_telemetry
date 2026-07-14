@@ -102,7 +102,8 @@ mod tests {
     use sdv_telemetry_test_utils::parameterized_test;
     use std::{fs, path::Path, time::Duration};
     use tempfile::tempdir;
-    use test_support::{CsvRow, into_csv_bytes};
+
+    use crate::test_support::{CsvRow, into_csv_bytes};
 
     const SERVICE_NAME: &str = "com.google.sdv.telemetry.tests.simulator.SomeService|unit-name";
 

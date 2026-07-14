@@ -32,7 +32,6 @@ mod subscription_manager;
 mod trigger;
 mod trigger_factory;
 
-// External dependencies.
 use async_trait::async_trait;
 use log::debug;
 use parking_lot::Mutex;
@@ -65,36 +64,33 @@ use std::marker::Sync;
 use std::sync::Arc;
 use tokio::sync::Mutex as AsyncMutex;
 
-// Crate dependencies.
-use crate::metrics_config_uuid::MetricsConfigUuid;
-use crate::status_reporter::StatusReporter;
-
-// Child module dependencies.
-use descriptor_provider_factory::{
+use self::descriptor_provider_factory::{
     DescriptorProviderFactory, DescriptorProviderFactoryError, DescriptorProviderFactoryImpl,
 };
-use message_builder_factory::MessageBuilderFactoryImpl;
-use message_provider::MessageProviderImpl;
-use metrics_report_generator::{MetricsReportGenerator, MetricsReportGeneratorImpl};
-use metrics_report_generator_factory::{
+use self::message_builder_factory::MessageBuilderFactoryImpl;
+use self::message_provider::MessageProviderImpl;
+use self::metrics_report_generator::{MetricsReportGenerator, MetricsReportGeneratorImpl};
+use self::metrics_report_generator_factory::{
     MetricsReportGeneratorFactory, MetricsReportGeneratorFactoryCreateContext,
     MetricsReportGeneratorFactoryError, MetricsReportGeneratorFactoryImpl,
     MetricsReportGeneratorFactoryValidateContext,
 };
-use node_evaluation_context_factory::{
+use self::node_evaluation_context_factory::{
     NodeEvaluationContextFactory, NodeEvaluationContextFactoryImpl,
 };
-use publisher::Publisher;
-use publisher_factory::{
+use self::publisher::Publisher;
+use self::publisher_factory::{
     PublisherFactory, PublisherFactoryCreateContext, PublisherFactoryError, PublisherFactoryImpl,
     PublisherFactoryValidateContext,
 };
-use service_adapter::ServiceAdapterImpl;
-use trigger::{Trigger, TriggerSubscriber};
-use trigger_factory::{
+use self::service_adapter::ServiceAdapterImpl;
+use self::trigger::{Trigger, TriggerSubscriber};
+use self::trigger_factory::{
     TriggerFactory, TriggerFactoryCreateContext, TriggerFactoryError, TriggerFactoryImpl,
     TriggerFactoryValidateContext,
 };
+use crate::metrics_config_uuid::MetricsConfigUuid;
+use crate::status_reporter::StatusReporter;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, strum_macros::Display)]
 pub(crate) enum Dependency {
@@ -1184,7 +1180,6 @@ mod tests {
     use protobuf::reflect::ReflectEqMode;
     use protobuf::well_known_types::{empty::Empty, wrappers::Int32Value};
     use protobuf::{MessageFull, well_known_types};
-    use protobuf_dynamic_message::ProtobufDynamicMessage;
     use sdv_telemetry_expr::{
         node_error::NodeEvaluationError, node_factory::MessageProvider, node_value::NodeValue,
         node_value_type::NodeValueType,
@@ -1211,6 +1206,7 @@ mod tests {
     use crate::metrics_config_orchestrator::descriptor_provider_factory::mock::MockDescriptorProviderFactory;
     use crate::metrics_config_orchestrator::message_builder::mock::MockMessageBuilder;
     use crate::metrics_config_orchestrator::message_builder_factory::mock::MockMessageBuilderFactory;
+    use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
     use crate::metrics_config_orchestrator::publisher::mock::MockPublisher;
     use crate::metrics_config_orchestrator::publisher_factory::{
         PublisherFactory, PublisherFactoryError,

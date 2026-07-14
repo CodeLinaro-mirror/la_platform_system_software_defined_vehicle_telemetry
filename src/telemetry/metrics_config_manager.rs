@@ -37,7 +37,6 @@ use std::sync::{Arc, Weak};
 use std::time::SystemTime;
 use tokio::io;
 
-// Crate module dependencies.
 use crate::metrics_config_orchestrator::{
     MetricsConfigOrchestrator, MetricsConfigOrchestratorError as ConfigOrchestratorError,
 };

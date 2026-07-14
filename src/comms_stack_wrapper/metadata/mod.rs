@@ -23,13 +23,13 @@ mod fetch;
 mod generation;
 mod generations;
 
-pub(crate) use cache::MetadataCache;
-pub(crate) use fetch::fetch_metadata;
-pub(crate) use generation::MetadataGeneration;
-pub(crate) use generation::MetadataGenerationId;
-pub(crate) use generation::MetadataServiceType;
-pub(crate) use generations::CurrentMetadataGenerations;
-pub(crate) use generations::MetadataGenerationEvent;
+pub(crate) use self::cache::MetadataCache;
+pub(crate) use self::fetch::fetch_metadata;
+pub(crate) use self::generation::MetadataGeneration;
+pub(crate) use self::generation::MetadataGenerationId;
+pub(crate) use self::generation::MetadataServiceType;
+pub(crate) use self::generations::CurrentMetadataGenerations;
+pub(crate) use self::generations::MetadataGenerationEvent;
 
 /// The metadata retrieved for a service, containing the necessary descriptors.
 #[derive(Clone, Debug)]

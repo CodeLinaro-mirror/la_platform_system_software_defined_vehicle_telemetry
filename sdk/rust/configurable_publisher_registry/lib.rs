@@ -22,9 +22,9 @@ mod registry;
 
 pub mod codec;
 
-pub use publisher::Publisher;
-pub use publisher_metadata::PublisherMetadata;
-pub use publisher_name::PublisherName;
-pub use publisher_name::PublisherNameError;
-pub use registration::Registration;
-pub use registry::Registry;
+pub use crate::publisher::Publisher;
+pub use crate::publisher_metadata::PublisherMetadata;
+pub use crate::publisher_name::PublisherName;
+pub use crate::publisher_name::PublisherNameError;
+pub use crate::registration::Registration;
+pub use crate::registry::Registry;

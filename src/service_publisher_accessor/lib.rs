@@ -16,7 +16,7 @@
 
 mod sub_sampling_interval;
 
-pub use sub_sampling_interval::SubSamplingInterval;
+pub use crate::sub_sampling_interval::SubSamplingInterval;
 
 use async_trait::async_trait;
 use protobuf::MessageDyn;

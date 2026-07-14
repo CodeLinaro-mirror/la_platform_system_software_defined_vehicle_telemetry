@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use aggregation::AggregationPublisher;
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use sdv_debug_utils::DumpStateReporter;
@@ -22,6 +21,7 @@ use sdv_telemetry_service_publisher_accessor::ServicePublisherAccessorError;
 use std::marker::{Send, Sync};
 use std::sync::Arc;
 
+use self::aggregation::AggregationPublisher;
 use crate::metrics_config_uuid::MetricsConfigUuid;
 
 mod base;

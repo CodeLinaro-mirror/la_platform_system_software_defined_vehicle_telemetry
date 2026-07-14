@@ -29,7 +29,6 @@ mod component_tests;
 #[cfg(test)]
 mod mock_service_publisher_accessor;
 
-// External dependencies.
 use async_trait::async_trait;
 use google_sdv_telemetry::aidl::google::sdv::telemetry::{
     ITelemetryApiStatusListener::ITelemetryApiStatusListener,
@@ -51,15 +50,14 @@ use std::path::Path;
 use std::sync::Arc;
 use tracing::instrument;
 
-// Child module dependencies.
-use metrics_config_manager::{
+use crate::metrics_config_manager::{
     MetricsConfigManager, MetricsConfigManagerError as ConfigManagerError, MetricsConfigManagerImpl,
 };
-use metrics_config_orchestrator::MetricsConfigOrchestratorError as ConfigOrchestratorError;
-use metrics_config_orchestrator_factory::MetricsConfigOrchestratorFactoryImpl;
-use metrics_report_listener::MetricsReportListener;
-use status_listener::{StatusListener, StatusListenerImpl};
-use status_reporter::StatusReporterImpl;
+use crate::metrics_config_orchestrator::MetricsConfigOrchestratorError as ConfigOrchestratorError;
+use crate::metrics_config_orchestrator_factory::MetricsConfigOrchestratorFactoryImpl;
+use crate::metrics_report_listener::MetricsReportListener;
+use crate::status_listener::{StatusListener, StatusListenerImpl};
+use crate::status_reporter::StatusReporterImpl;
 
 const ACTIVE_CONFIGS_DATA_DIR: &str = "telemetry/active_configs";
 const INACTIVE_CONFIGS_DATA_DIR: &str = "telemetry/inactive_configs";

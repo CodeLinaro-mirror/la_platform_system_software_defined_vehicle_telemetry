@@ -22,7 +22,6 @@ use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::c
 use google_sdv_telemetry_configurable_publisher::aidl::google::sdv::telemetry::configurable_publisher::IConfigurablePublisherRegistry::IConfigurablePublisherRegistry;
 use log::error;
 use log::info;
-use register_services::register_services;
 use sdv_telemetry::service_publisher_manager::ServicePublisherManager;
 use sdv_telemetry_configurable_publisher::ConfigurablePublisherRegistry;
 use sdv_telemetry_configurable_publisher::ConfigurablePublisherRegistryService;
@@ -30,6 +29,8 @@ use sdv_telemetry_service_publisher_accessor::ServicePublisherAccessor;
 use sdv_telemetry_utils::logging::validated_log_tag;
 use std::sync::Arc;
 use sdv_debug_utils::well_known_reporters::TokioRuntimeReporter;
+
+use crate::register_services::register_services;
 
 const LOG_TAG: &str = validated_log_tag("SdvTelemetryService");
 const STARTED_SUCCESSFULLY: &str = "sdv_telemetry_service_agent has started successfully";

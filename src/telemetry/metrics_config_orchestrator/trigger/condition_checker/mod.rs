@@ -16,9 +16,9 @@ mod constant;
 mod edge;
 mod previous_value_relational;
 
-pub(crate) use constant::ConstantConditionChecker;
-pub(crate) use edge::EdgeConditionChecker;
-pub(crate) use previous_value_relational::PreviousValueRelationalConditionChecker;
+pub(crate) use self::constant::ConstantConditionChecker;
+pub(crate) use self::edge::EdgeConditionChecker;
+pub(crate) use self::previous_value_relational::PreviousValueRelationalConditionChecker;
 
 use anyhow::{Context, bail};
 use sdv_telemetry_expr::node_value::NodeValue;
