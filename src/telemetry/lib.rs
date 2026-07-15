@@ -158,11 +158,15 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
     ) -> binder::Result<()> {
         let metrics_config = metrics_config.to_owned();
         let data_reference = Arc::downgrade(&self.data);
+        let owner_uid = binder::ThreadState::get_calling_uid();
         tokio::spawn(async move {
             // Add metrics config and report any errors to client
             let Some(data) = data_reference.upgrade() else { return };
-            let (status_code, status_message) =
-                data.metrics_config_manager.add_metrics_config(&metrics_config).await.map_or_else(
+            let (status_code, status_message) = data
+                .metrics_config_manager
+                .add_metrics_config(&metrics_config, owner_uid)
+                .await
+                .map_or_else(
                     |e| {
                         error!("Unable to add Metrics Config: {e:?}");
                         e.into_error_code_and_message()

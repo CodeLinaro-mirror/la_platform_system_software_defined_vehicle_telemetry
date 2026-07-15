@@ -79,6 +79,7 @@ impl MetricsConfigManager for MockMetricsConfigManager {
     async fn add_metrics_config(
         &self,
         metrics_config: &[u8],
+        _owner_uid: u32,
     ) -> Result<MetricsConfigUuid, ConfigManagerError> {
         let config: MetricsConfig = protobuf::Message::parse_from_bytes(metrics_config)
             .map_err(|error| ConfigManagerError::ConfigParseError { error })?;

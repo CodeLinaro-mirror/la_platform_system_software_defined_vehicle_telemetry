@@ -308,7 +308,7 @@ async fn test_journey_start() {
     let (manager, metrics_report_rx, _status_rx, _temp_dirs) =
         super::create_manager(vec![Arc::new(service_publisher_accessor)]).await;
 
-    manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref()).await.unwrap();
+    manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref(), 0).await.unwrap();
     manager.activate_metrics_config(&config.uuid).await.unwrap();
 
     for val in [false, true, false, true, false, false, true, true, false] {

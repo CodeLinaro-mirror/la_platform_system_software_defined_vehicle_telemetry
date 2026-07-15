@@ -49,6 +49,7 @@ pub trait MetricsConfigManager {
     async fn add_metrics_config(
         &self,
         metrics_config: &[u8],
+        owner_uid: u32,
     ) -> Result<MetricsConfigUuid, MetricsConfigManagerError>;
 
     /// Changes the given inactive metrics config to active
@@ -153,15 +154,19 @@ impl MetricsConfigManagerError {
     }
 }
 
+struct MetricsConfigMetadata {
+    size: usize,
+    owner_uid: Option<u32>,
+}
+
 pub(super) struct MetricsConfigManagerImpl {
     active_dir_path: PathBuf,
     inactive_dir_path: PathBuf,
     cur_persistent_config_store_size: AtomicUsize,
     max_persistent_config_store_size: usize,
-    /// Instance of Metrics Configuration Orchestrator.
     metrics_config_orchestrator: Arc<dyn MetricsConfigOrchestrator + Send + Sync>,
-    /// Hashmap to store the metricsConfigs's size passed by the client.
-    metrics_configs_store: Mutex<HashMap<MetricsConfigUuid, usize>>,
+    /// Hashmap to store the metrics config size and the UID of the owner.
+    metrics_configs_store: Mutex<HashMap<MetricsConfigUuid, MetricsConfigMetadata>>,
 }
 
 /// Subscriber struct impl that encapsulates the data required for reading messages.
@@ -237,7 +242,7 @@ impl MetricsConfigManagerImpl {
         }
 
         if activate_config {
-            self.metrics_config_orchestrator.initialize_config(&config).await?;
+            self.metrics_config_orchestrator.initialize_config(&config, None).await?;
         }
 
         Ok((uuid, bytes.len()))
@@ -272,7 +277,7 @@ impl MetricsConfigManagerImpl {
             match self.process_config_entry(&path, is_active_dir).await {
                 Ok((uuid, size)) => {
                     let mut metric_config_map = self.metrics_configs_store.lock();
-                    metric_config_map.insert(uuid, size);
+                    metric_config_map.insert(uuid, MetricsConfigMetadata { size, owner_uid: None });
                     configs_size += size;
                     configs_count += 1;
                 }
@@ -342,6 +347,7 @@ impl MetricsConfigManager for MetricsConfigManagerImpl {
     async fn add_metrics_config(
         &self,
         metrics_config: &[u8],
+        owner_uid: u32,
     ) -> Result<MetricsConfigUuid, MetricsConfigManagerError> {
         let config: MetricsConfig = protobuf::Message::parse_from_bytes(metrics_config)
             .map_err(|e| MetricsConfigManagerError::ConfigParseError { error: e })?;
@@ -369,7 +375,10 @@ impl MetricsConfigManager for MetricsConfigManagerImpl {
                 return Err(MetricsConfigManagerError::DuplicateMetricsConfigUuid { uuid });
             }
             Entry::Vacant(v) => {
-                v.insert(metrics_config.len());
+                v.insert(MetricsConfigMetadata {
+                    size: metrics_config.len(),
+                    owner_uid: Some(owner_uid),
+                });
             }
         }
 
@@ -419,7 +428,20 @@ impl MetricsConfigManager for MetricsConfigManagerImpl {
         let config: MetricsConfig = protobuf::Message::parse_from_bytes(&bytes)
             .map_err(|e| MetricsConfigManagerError::ConfigParseError { error: e })?;
 
-        match Arc::clone(&self.metrics_config_orchestrator).initialize_config(&config).await {
+        let owner_uid = {
+            let store = self.metrics_configs_store.lock();
+            store
+                .get(&uuid)
+                .ok_or_else(|| MetricsConfigManagerError::InvalidConfigUuid {
+                    uuid: uuid.to_string(),
+                })?
+                .owner_uid
+        };
+
+        match Arc::clone(&self.metrics_config_orchestrator)
+            .initialize_config(&config, owner_uid)
+            .await
+        {
             Ok(()) => {
                 info!("Successfully initialized config {uuid}");
                 let new_path = self.active_dir_path.join(uuid.to_string());
@@ -488,7 +510,7 @@ impl MetricsConfigManager for MetricsConfigManagerImpl {
         info!("remove_metrics_config: {uuid}");
         let config_size = {
             let mut metric_config_map = self.metrics_configs_store.lock();
-            metric_config_map.remove(&uuid).ok_or_else(|| {
+            metric_config_map.remove(&uuid).map(|metadata| metadata.size).ok_or_else(|| {
                 MetricsConfigManagerError::InvalidConfigUuid { uuid: uuid.to_string() }
             })?
         };
@@ -649,6 +671,7 @@ mod tests {
         async fn initialize_config(
             &self,
             config: &MetricsConfigProto,
+            _owner_uid: Option<u32>,
         ) -> Result<(), ConfigOrchestratorError> {
             *self.num_initialize_config_calls.lock() += 1;
 
@@ -1078,7 +1101,7 @@ mod tests {
         info!("Serializing metric config");
         let serialized_config = create_serialized_config(&UUID.to_string());
 
-        let res = test_environment.manager.add_metrics_config(&serialized_config).await;
+        let res = test_environment.manager.add_metrics_config(&serialized_config, 0).await;
         assert_that!(res, ok(anything()));
         assert!(file_path.is_file());
         assert_eq!(1, test_environment.get_num_validate_config_calls());
@@ -1102,9 +1125,9 @@ mod tests {
         info!("Serializing metric config");
         let serialized_config = create_serialized_config(&UUID.to_string());
 
-        let res = test_environment.manager.add_metrics_config(&serialized_config).await;
+        let res = test_environment.manager.add_metrics_config(&serialized_config, 0).await;
         let err =
-            test_environment.manager.add_metrics_config(&serialized_config).await.unwrap_err();
+            test_environment.manager.add_metrics_config(&serialized_config, 0).await.unwrap_err();
 
         assert_that!(res, ok(anything()));
         assert!(file_path.is_file());
@@ -1141,7 +1164,7 @@ mod tests {
         info!("Serializing metric config");
         let serialized_config = create_serialized_config(INVALID_UUID);
 
-        let result = manager.add_metrics_config(&serialized_config).await;
+        let result = manager.add_metrics_config(&serialized_config, 0).await;
 
         assert_that!(
             result,
@@ -1173,7 +1196,7 @@ mod tests {
         let serialized_config = create_serialized_config(&UUID.to_string());
 
         let err =
-            test_environment.manager.add_metrics_config(&serialized_config).await.unwrap_err();
+            test_environment.manager.add_metrics_config(&serialized_config, 0).await.unwrap_err();
         assert_matches!(&err, MetricsConfigManagerError::ConfigOrchestratorError { .. });
         assert_eq!(1, test_environment.get_num_validate_config_calls());
     }
@@ -1191,7 +1214,7 @@ mod tests {
         let serialized_config = create_serialized_config(&UUID.to_string());
 
         let err =
-            test_environment.manager.add_metrics_config(&serialized_config).await.unwrap_err();
+            test_environment.manager.add_metrics_config(&serialized_config, 0).await.unwrap_err();
         assert_matches!(&err, MetricsConfigManagerError::PersistentStorageLimitExceeded);
         assert_eq!(0, test_environment.get_num_validate_config_calls());
     }
@@ -1217,7 +1240,7 @@ mod tests {
         });
 
         let serialized_config = create_serialized_config(&UUID.to_string());
-        let result = test_environment.manager.add_metrics_config(&serialized_config).await;
+        let result = test_environment.manager.add_metrics_config(&serialized_config, 0).await;
 
         assert_that!(result, err(pat!(MetricsConfigManagerError::ConfigWriteError { .. })));
         // TODO: b/436613605: Reconsider this behavior
@@ -1242,7 +1265,7 @@ mod tests {
         .await;
 
         let serialized_config = create_serialized_config(&UUID.to_string());
-        test_environment.manager.add_metrics_config(&serialized_config).await.unwrap();
+        test_environment.manager.add_metrics_config(&serialized_config, 0).await.unwrap();
         assert!(old_file_path.is_file());
         assert_eq!(1, test_environment.get_num_validate_config_calls());
 
@@ -1268,7 +1291,7 @@ mod tests {
         .await;
 
         let serialized_config = create_serialized_config(&UUID.to_string());
-        test_environment.manager.add_metrics_config(&serialized_config).await.unwrap();
+        test_environment.manager.add_metrics_config(&serialized_config, 0).await.unwrap();
         assert!(old_file_path.is_file());
         assert_eq!(1, test_environment.get_num_validate_config_calls());
 
@@ -1326,7 +1349,7 @@ mod tests {
         .await;
 
         let serialized_config = create_serialized_config(&UUID.to_string());
-        test_environment.manager.add_metrics_config(&serialized_config).await.unwrap();
+        test_environment.manager.add_metrics_config(&serialized_config, 0).await.unwrap();
         assert!(old_file_path.is_file());
         assert_eq!(1, test_environment.get_num_validate_config_calls());
 
@@ -1357,7 +1380,7 @@ mod tests {
         .await;
 
         let serialized_config = create_serialized_config(&UUID.to_string());
-        test_environment.manager.add_metrics_config(&serialized_config).await.unwrap();
+        test_environment.manager.add_metrics_config(&serialized_config, 0).await.unwrap();
         assert!(old_file_path.is_file());
         assert_eq!(1, test_environment.get_num_validate_config_calls());
 
@@ -1399,7 +1422,7 @@ mod tests {
         .await;
 
         let serialized_config = create_serialized_config(&UUID.to_string());
-        test_environment.manager.add_metrics_config(&serialized_config).await.unwrap();
+        test_environment.manager.add_metrics_config(&serialized_config, 0).await.unwrap();
         assert!(old_file_path.is_file());
         assert_eq!(1, test_environment.get_num_validate_config_calls());
 
@@ -1430,7 +1453,7 @@ mod tests {
         .await;
 
         let serialized_config = create_serialized_config(&UUID.to_string());
-        test_environment.manager.add_metrics_config(&serialized_config).await.unwrap();
+        test_environment.manager.add_metrics_config(&serialized_config, 0).await.unwrap();
         assert!(file_path.is_file());
         assert_eq!(test_environment.get_num_validate_config_calls(), 1);
 
@@ -1454,7 +1477,7 @@ mod tests {
         .await;
 
         let serialized_config = create_serialized_config(&UUID.to_string());
-        test_environment.manager.add_metrics_config(&serialized_config).await.unwrap();
+        test_environment.manager.add_metrics_config(&serialized_config, 0).await.unwrap();
         assert_eq!(test_environment.get_num_validate_config_calls(), 1);
 
         test_environment.manager.remove_metrics_config(&UUID.to_string()).await.unwrap();
@@ -1507,8 +1530,8 @@ mod tests {
         let serialized_config2 = create_serialized_config(&UUID2.to_string());
 
         // Add configs
-        test_environment.manager.add_metrics_config(&serialized_config1).await.unwrap();
-        test_environment.manager.add_metrics_config(&serialized_config2).await.unwrap();
+        test_environment.manager.add_metrics_config(&serialized_config1, 0).await.unwrap();
+        test_environment.manager.add_metrics_config(&serialized_config2, 0).await.unwrap();
         assert!(old_file_path1.is_file());
         assert!(old_file_path2.is_file());
         assert_eq!(2, test_environment.get_num_validate_config_calls());
@@ -1543,7 +1566,7 @@ mod tests {
 
         let serialized_config = create_serialized_config(&UUID.to_string());
 
-        test_environment.manager.add_metrics_config(&serialized_config).await.unwrap();
+        test_environment.manager.add_metrics_config(&serialized_config, 0).await.unwrap();
         let active_configs = test_environment.manager.get_active_metrics_config_uuids().await;
         let inactive_configs = test_environment.manager.get_inactive_metrics_config_uuids().await;
 
