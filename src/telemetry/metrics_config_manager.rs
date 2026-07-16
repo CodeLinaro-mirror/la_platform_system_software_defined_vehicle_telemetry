@@ -111,6 +111,44 @@ pub(crate) enum MetricsConfigManagerError {
     PersistentStorageLimitExceeded,
 }
 
+impl MetricsConfigManagerError {
+    pub fn into_error_code_and_message(self) -> (StatusCodes, String) {
+        let err_code = match self {
+            Self::ConfigOrchestratorError { ref error } => match error {
+                ConfigOrchestratorError::CycledSourcesTriggers
+                | ConfigOrchestratorError::DuplicateSourceDefinition { .. }
+                | ConfigOrchestratorError::DuplicateTriggerDefinition { .. }
+                | ConfigOrchestratorError::DuplicateMetricsConfigUuid { .. }
+                | ConfigOrchestratorError::DuplicateMetricsReportConfigName { .. }
+                | ConfigOrchestratorError::InvalidExpressionNodes { .. }
+                | ConfigOrchestratorError::InvalidDependency { .. }
+                | ConfigOrchestratorError::InvalidDescriptorProtos { .. }
+                | ConfigOrchestratorError::InvalidMetricsReportConfig { .. }
+                | ConfigOrchestratorError::InvalidSourceAndDescriptorCombination { .. }
+                | ConfigOrchestratorError::InvalidSourceDefinition { .. }
+                | ConfigOrchestratorError::InvalidTriggerDefinition { .. }
+                | ConfigOrchestratorError::NoStartTriggerDefined => {
+                    StatusCodes::ADD_METRICS_CONFIG_FAILED
+                }
+                ConfigOrchestratorError::InvalidMetricsConfigUuid { .. }
+                | ConfigOrchestratorError::MetricsConfigNotFound { .. } => {
+                    StatusCodes::METRICS_CONFIG_INVALID_CONFIG_UUID
+                }
+            },
+            Self::InvalidConfigUuid { .. } => StatusCodes::METRICS_CONFIG_INVALID_CONFIG_UUID,
+            Self::DuplicateMetricsConfigUuid { .. }
+            | Self::ConfigWriteError { .. }
+            | Self::PersistentStorageLimitExceeded => StatusCodes::ADD_METRICS_CONFIG_FAILED,
+            Self::ConfigReadError { .. } => StatusCodes::METRICS_CONFIG_CORRUPTED,
+            Self::ConfigRemoveError { .. } => StatusCodes::REMOVE_METRICS_CONFIG_FAILED,
+            Self::ConfigParseError => StatusCodes::METRICS_CONFIG_PARSE_ERROR,
+            Self::FileIOError { .. } => StatusCodes::FILE_IO_ERROR,
+        };
+
+        (err_code, self.to_string())
+    }
+}
+
 pub(super) struct MetricsConfigManagerImpl {
     active_dir_path: PathBuf,
     inactive_dir_path: PathBuf,
@@ -169,11 +207,13 @@ impl MetricsConfigManagerImpl {
             status_reporter.report(code, msg.to_owned(), details);
         };
 
-        let (active_count, active_size) =
-            config_manager.process_active_directory(error_handler).await;
+        let (active_count, active_size) = config_manager
+            .process_configs_directory(&config_manager.active_dir_path, true, &error_handler)
+            .await;
 
-        let (inactive_count, inactive_size) =
-            config_manager.process_inactive_directory(error_handler).await;
+        let (inactive_count, inactive_size) = config_manager
+            .process_configs_directory(&config_manager.inactive_dir_path, false, &error_handler)
+            .await;
 
         let total_size = active_size + inactive_size;
         config_manager.cur_persistent_config_store_size.store(total_size, Ordering::Release);
@@ -244,23 +284,23 @@ impl MetricsConfigManagerImpl {
         Some((uuid, config, bytes.len()))
     }
 
-    /// Activates config stored in active directory and returns their number and total size in bytes
-    async fn process_active_directory(
+    async fn process_configs_directory(
         &self,
-        error_handler: impl Fn(StatusCodes, &str, &Path),
+        dir_path: &Path,
+        is_active: bool,
+        error_handler: &impl Fn(StatusCodes, &str, &Path),
     ) -> (usize, usize) {
-        if !self.active_dir_path.is_dir() {
-            match file_io_utils::create_dir(&self.active_dir_path).await {
+        if !dir_path.is_dir() {
+            match file_io_utils::create_dir(dir_path).await {
                 Ok(_) => {
-                    // Success, directory was created or already exists
-                    info!("Active config telemetry directory created");
+                    info!("Metrics config telemetry directory created: {}", dir_path.display());
                 }
                 Err(err) => {
                     let err = format!(
-                        "Failed to create active metrics config directory '{}': {err}",
-                        self.active_dir_path.display()
+                        "Failed to create metrics config directory {}: {err}",
+                        dir_path.display(),
                     );
-                    error_handler(StatusCodes::FILE_IO_ERROR, &err, &self.active_dir_path);
+                    error_handler(StatusCodes::FILE_IO_ERROR, &err, dir_path);
                 }
             };
             return (0, 0);
@@ -268,89 +308,43 @@ impl MetricsConfigManagerImpl {
 
         let mut configs_count = 0;
         let mut configs_size = 0;
-        // Read the contents of each file in the directory into a byte array
-        for entry in fs::read_dir(&self.active_dir_path).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-
-            let Some((config_uuid, config, config_size)) =
-                self.load_metrics_config_from_path(&path, &error_handler).await
-            else {
-                continue;
-            };
-
-            // Validates and initializes metrics config
-            match self.metrics_config_orchestrator.initialize_config(&config).await {
-                Ok(()) => {
-                    let mut metric_config_map = self.metrics_configs_store.lock();
-                    metric_config_map.insert(config_uuid, config_size);
-                    configs_count += 1;
-                    configs_size += config_size;
-                }
-                Err(e) => {
-                    let err =
-                        format!("Error {e} in initializing metric config {entry:?} read from disk");
-                    error_handler(StatusCodes::ACTIVATE_METRICS_CONFIG_FAILED, &err, &path);
-
-                    file_io_utils::remove_file(&path).await.unwrap_or_else(|e| {
-                        error!("An error occurred in removing corrupt config: {e}")
-                    });
-                }
-            }
-        }
-
-        (configs_count, configs_size)
-    }
-
-    /// Returns number of inactive configs stored and their total size in bytes
-    async fn process_inactive_directory(
-        &self,
-        error_handler: impl Fn(StatusCodes, &str, &Path),
-    ) -> (usize, usize) {
-        if !self.inactive_dir_path.is_dir() {
-            match file_io_utils::create_dir(&self.inactive_dir_path).await {
-                Ok(_) => {
-                    // Success, directory was created or already exists
-                    info!("Inactive config telemetry directory created");
-                }
-                Err(err) => {
-                    let err = format!(
-                        "Failed to create inactive metrics config directory '{}': {err}",
-                        self.inactive_dir_path.display()
-                    );
-                    error_handler(StatusCodes::FILE_IO_ERROR, &err, &self.inactive_dir_path);
-                }
-            };
-            return (0, 0);
-        }
-
-        let mut configs_count = 0;
-        let mut configs_size = 0;
-        for entry in fs::read_dir(&self.inactive_dir_path).unwrap() {
+        for entry in fs::read_dir(dir_path).unwrap() {
             let entry = entry.unwrap();
             let path = entry.path();
             if !path.is_file() {
                 error_handler(
                     StatusCodes::METRICS_CONFIG_CORRUPTED,
-                    &format!("Non-file entry found in inactive config directory: {entry:?}"),
+                    &format!("Non-file entry found in {}: {entry:?}", dir_path.display()),
                     &path,
                 );
 
-                // remove corrupt entry
                 file_io_utils::remove_dir(&path).await.unwrap_or_else(|e| {
-                    error!("An error occurred in removing directory entry config: {e}")
+                    error!(
+                        "An error occurred in removing directory entry config {}: {e}",
+                        path.display()
+                    )
                 });
                 continue;
             }
 
-            let Some((config_uuid, _, config_size)) =
-                self.load_metrics_config_from_path(&path, &error_handler).await
+            let Some((config_uuid, config, config_size)) =
+                self.load_metrics_config_from_path(&path, error_handler).await
             else {
                 continue;
             };
+
+            if is_active {
+                if let Err(e) = self.metrics_config_orchestrator.initialize_config(&config).await {
+                    let err =
+                        format!("Error {e} in activating metric config {entry:?} read from disk");
+                    error_handler(StatusCodes::ACTIVATE_METRICS_CONFIG_FAILED, &err, &path);
+
+                    file_io_utils::remove_file(&path).await.unwrap_or_else(|e| {
+                        error!("An error occurred in removing corrupt config: {e}")
+                    });
+                    continue;
+                }
+            }
 
             let mut metric_config_map = self.metrics_configs_store.lock();
             metric_config_map.insert(config_uuid, config_size);
@@ -915,9 +909,7 @@ mod tests {
                 create_dir(&path).unwrap();
             }),
             None,
-            // Invalid entry doesn't get removed.
-            // TODO: b/436613605: Reconsider this behavior
-            false,
+            true,
         ),
         invalid_protobuf: (
             Box::new(|path| {
