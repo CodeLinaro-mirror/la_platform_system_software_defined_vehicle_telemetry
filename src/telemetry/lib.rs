@@ -50,10 +50,8 @@ use std::path::Path;
 use std::sync::Arc;
 use tracing::instrument;
 
-use crate::metrics_config_manager::{
-    MetricsConfigManager, MetricsConfigManagerError as ConfigManagerError, MetricsConfigManagerImpl,
-};
-use crate::metrics_config_orchestrator::MetricsConfigOrchestratorError as ConfigOrchestratorError;
+use crate::metrics_config_manager::MetricsConfigManager;
+use crate::metrics_config_manager::MetricsConfigManagerImpl;
 use crate::metrics_config_orchestrator_factory::MetricsConfigOrchestratorFactoryImpl;
 use crate::metrics_report_listener::MetricsReportListener;
 use crate::status_listener::{StatusListener, StatusListenerImpl};
@@ -61,46 +59,6 @@ use crate::status_reporter::StatusReporterImpl;
 
 const ACTIVE_CONFIGS_DATA_DIR: &str = "telemetry/active_configs";
 const INACTIVE_CONFIGS_DATA_DIR: &str = "telemetry/inactive_configs";
-
-fn get_error_code_and_message(err: ConfigManagerError) -> (StatusCodes, String) {
-    let err_code = match err {
-        ConfigManagerError::ConfigOrchestratorError { ref error } => match error {
-            ConfigOrchestratorError::CycledSourcesTriggers
-            | ConfigOrchestratorError::DuplicateSourceDefinition { .. }
-            | ConfigOrchestratorError::DuplicateTriggerDefinition { .. }
-            | ConfigOrchestratorError::DuplicateMetricsConfigUuid { .. }
-            | ConfigOrchestratorError::DuplicateMetricsReportConfigName { .. }
-            | ConfigOrchestratorError::InvalidExpressionNodes { .. }
-            | ConfigOrchestratorError::InvalidDependency { .. }
-            | ConfigOrchestratorError::InvalidDescriptorProtos { .. }
-            | ConfigOrchestratorError::InvalidMetricsReportConfig { .. }
-            | ConfigOrchestratorError::InvalidSourceAndDescriptorCombination { .. }
-            | ConfigOrchestratorError::InvalidSourceDefinition { .. }
-            | ConfigOrchestratorError::InvalidTriggerDefinition { .. }
-            | ConfigOrchestratorError::NoStartTriggerDefined => {
-                StatusCodes::ADD_METRICS_CONFIG_FAILED
-            }
-            ConfigOrchestratorError::InvalidMetricsConfigUuid { .. }
-            | ConfigOrchestratorError::MetricsConfigNotFound { .. } => {
-                StatusCodes::METRICS_CONFIG_INVALID_CONFIG_UUID
-            }
-        },
-        ConfigManagerError::InvalidConfigUuid { .. } => {
-            StatusCodes::METRICS_CONFIG_INVALID_CONFIG_UUID
-        }
-        ConfigManagerError::DuplicateMetricsConfigUuid { .. }
-        | ConfigManagerError::ConfigWriteError { .. }
-        | ConfigManagerError::PersistentStorageLimitExceeded => {
-            StatusCodes::ADD_METRICS_CONFIG_FAILED
-        }
-        ConfigManagerError::ConfigReadError { .. } => StatusCodes::METRICS_CONFIG_CORRUPTED,
-        ConfigManagerError::ConfigRemoveError { .. } => StatusCodes::REMOVE_METRICS_CONFIG_FAILED,
-        ConfigManagerError::ConfigParseError => StatusCodes::METRICS_CONFIG_PARSE_ERROR,
-        ConfigManagerError::FileIOError { .. } => StatusCodes::FILE_IO_ERROR,
-    };
-
-    (err_code, err.to_string())
-}
 
 /// This struct is defined to implement ITelemetryService AIDL interface.
 pub struct SdvTelemetryService {
@@ -210,7 +168,7 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
                 data.metrics_config_manager.add_metrics_config(&metrics_config).await.map_or_else(
                     |e| {
                         error!("Unable to add Metrics Config: {e:?}");
-                        get_error_code_and_message(e)
+                        e.into_error_code_and_message()
                     },
                     |config_uuid| {
                         (StatusCodes::TELEMETRY_SERVICE_API_CALL_SUCCESS, config_uuid.to_string())
@@ -241,7 +199,7 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
                 .map_or_else(
                     |e| {
                         error!("Unable to activate Metrics Config: {e:?}");
-                        get_error_code_and_message(e)
+                        e.into_error_code_and_message()
                     },
                     |()| (StatusCodes::TELEMETRY_SERVICE_API_CALL_SUCCESS, metrics_config_uuid),
                 );
@@ -270,7 +228,7 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
                 .map_or_else(
                     |e| {
                         error!("Unable to deactivate Metrics Config: {e:?}");
-                        get_error_code_and_message(e)
+                        e.into_error_code_and_message()
                     },
                     |()| (StatusCodes::TELEMETRY_SERVICE_API_CALL_SUCCESS, metrics_config_uuid),
                 );
@@ -299,7 +257,7 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
                 .map_or_else(
                     |e| {
                         error!("Unable to remove Metrics Config: {e:?}");
-                        get_error_code_and_message(e)
+                        e.into_error_code_and_message()
                     },
                     |()| (StatusCodes::TELEMETRY_SERVICE_API_CALL_SUCCESS, metrics_config_uuid),
                 );
@@ -320,7 +278,7 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
                 data.metrics_config_manager.remove_all_metrics_configs().await.map_or_else(
                     |e| {
                         error!("Unable to remove all Metrics Configs: {e:?}");
-                        let (code, message) = get_error_code_and_message(e);
+                        let (code, message) = e.into_error_code_and_message();
                         (code, Cow::from(message))
                     },
                     |()| {
