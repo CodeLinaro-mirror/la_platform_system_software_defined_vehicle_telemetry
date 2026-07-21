@@ -14,6 +14,7 @@
 
 //! Utility functions for unit tests.
 
+mod derefs_to_matcher;
 mod downcast_matcher;
 mod match_unwrap;
 mod msg_dyn_matcher;
@@ -32,6 +33,7 @@ use tokio::sync::oneshot;
 pub use sdv_telemetry_test_utils_macros::parameterized_test;
 pub use sdv_telemetry_test_utils_macros::timeout;
 
+pub use crate::derefs_to_matcher::derefs_to;
 pub use crate::downcast_matcher::downcast_ref;
 pub use crate::msg_dyn_matcher::msg_dyn_eq;
 

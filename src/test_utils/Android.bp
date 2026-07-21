@@ -51,6 +51,7 @@ rust_defaults {
     crate_root: "lib.rs",
     srcs: [
         // keep-sorted start
+        "derefs_to_matcher.rs",
         "downcast_matcher.rs",
         "lib.rs",
         "match_unwrap.rs",

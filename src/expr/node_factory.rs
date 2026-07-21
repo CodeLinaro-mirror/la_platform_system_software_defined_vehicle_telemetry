@@ -177,136 +177,136 @@ impl NodeFactoryImpl {
 
         // detect cycles using visit status, and visit the node
         match status {
-            VisitStatus::Visiting => Err(NodeError {
-                index,
-                err: NodeEvaluationError::CyclicDependency {
-                    cycle: Self::restore_cycle(
-                        parent_index.expect("parent index should be set in order to restore cycle"),
-                        index,
-                        visit_info,
-                    ),
-                },
-            }),
-            VisitStatus::Visited => match context {
-                NodeFactoryContext::Validate(_) => Ok(None),
-                NodeFactoryContext::Create(_) => Ok(nodes[index].clone()),
-            },
-            VisitStatus::NotVisited => {
-                // mark index as "visiting", if visit() comes back to this index, there is a cycle
-                visit_info[index].visit_status = VisitStatus::Visiting;
-                visit_info[index].parent_index = parent_index;
-
-                // match on the node type and capture value returned by match block
-                let rust_node = match &proto_nodes[index].node_type {
-                    // base case 1: constant leaf node, can return from match block immediately
-                    Some(NodeTypeProto::ConstantLeafNode(constant_leaf)) => {
-                        node_value_types[index] = Some(
-                            constant_leaf
-                                .get_node_value_type()
-                                .map_err(|err| NodeError { index, err })?,
-                        );
-                        Self::maybe_create_node(nodes, index, context, |_| {
-                            Ok(Arc::new(Node::ConstantLeaf {
-                                value: NodeValue::from_constant_leaf_node(constant_leaf)?,
-                            }))
-                        })?
-                    }
-                    // base case 2: field leaf node, can return from match block immediately
-                    Some(NodeTypeProto::FieldLeafNode(field_leaf)) => {
-                        node_value_types[index] = field_leaf
-                            .get_node_value_type(context.descriptor_provider())
-                            .map_err(|err| NodeError { index, err })?;
-                        Self::maybe_create_node(nodes, index, context, |context| {
-                            Ok(Arc::new(Node::FieldLeaf {
-                                publisher_name: field_leaf.source_name.clone(),
-                                fields: field_leaf.field_names.clone(),
-                                message_provider: Arc::clone(&context.message_provider),
-                            }))
-                        })?
-                    }
-                    // base case 3: function leaf node, can return from match block immediately
-                    Some(NodeTypeProto::FunctionLeafNode(function_leaf_node)) => {
-                        node_value_types[index] = Some(
-                            function_leaf_node
-                                .get_node_value_type()
-                                .map_err(|err| NodeError { index, err })?,
-                        );
-                        let function = Self::to_function_type(function_leaf_node)
-                            .map_err(|err| NodeError { index, err })?;
-                        Self::maybe_create_node(nodes, index, context, |_| {
-                            Ok(Arc::new(Node::FunctionLeaf { function }))
-                        })?
-                    }
-                    // recursive case: visit left, right, self
-                    Some(NodeTypeProto::CombinationNode(combination_node)) => {
-                        let op = combination_node
-                            .operator
-                            .as_ref()
-                            .ok_or(NodeError { index, err: NodeEvaluationError::OperatorNotSet })?;
-                        // before recursion, check if the child node is set up correctly
-                        op.check_right_child(combination_node.right_index)
-                            .map_err(|err| NodeError { index, err })?;
-
-                        // visit left child
-                        let left_child_index = combination_node
-                            .left_index
-                            .ok_or(NodeError { index, err: NodeEvaluationError::LeftChildNotSet })?
-                            as usize;
-                        let left = Self::visit(
-                            left_child_index,
-                            Some(index),
-                            proto_nodes,
-                            visit_info,
-                            nodes,
-                            node_value_types,
-                            context,
-                        )?;
-
-                        // visit right child if right child is specified
-                        let right = if let Some(right_child_index) = combination_node.right_index {
-                            Self::visit(
-                                right_child_index as usize,
-                                Some(index),
-                                proto_nodes,
-                                visit_info,
-                                nodes,
-                                node_value_types,
-                                context,
-                            )?
-                        } else {
-                            None
-                        };
-
-                        // check if right operand is compatible with operator and assign type
-                        node_value_types[index] = op
-                            .get_node_value_type(
-                                node_value_types,
-                                left_child_index,
-                                combination_node.right_index,
-                            )
-                            .map_err(|err| NodeError { index, err })?;
-
-                        // visit self
-                        Self::maybe_create_node(nodes, index, context, |_| {
-                            Ok(Arc::new(Node::Combination { operator: op.clone(), left, right }))
-                        })?
-                    } // match arm `Some(CombinationNode)`
-                    Some(_) => {
-                        return Err(NodeError {
+            VisitStatus::Visiting => {
+                return Err(NodeError {
+                    index,
+                    err: NodeEvaluationError::CyclicDependency {
+                        cycle: Self::restore_cycle(
+                            parent_index
+                                .expect("parent index should be set in order to restore cycle"),
                             index,
-                            err: NodeEvaluationError::NodeTypeNotSupported,
-                        });
-                    }
-                    None => {
-                        return Err(NodeError { index, err: NodeEvaluationError::NodeTypeNotSet });
-                    }
+                            visit_info,
+                        ),
+                    },
+                });
+            }
+            VisitStatus::Visited => {
+                return match context {
+                    NodeFactoryContext::Validate(_) => Ok(None),
+                    NodeFactoryContext::Create(_) => Ok(nodes[index].clone()),
+                };
+            }
+            VisitStatus::NotVisited => {}
+        };
+
+        // mark index as "visiting", if visit() comes back to this index, there is a cycle
+        visit_info[index].visit_status = VisitStatus::Visiting;
+        visit_info[index].parent_index = parent_index;
+
+        // match on the node type and capture value returned by match block
+        let rust_node = match &proto_nodes[index].node_type {
+            // base case 1: constant leaf node, can return from match block immediately
+            Some(NodeTypeProto::ConstantLeafNode(constant_leaf)) => {
+                node_value_types[index] = Some(
+                    constant_leaf.get_node_value_type().map_err(|err| NodeError { index, err })?,
+                );
+                Self::maybe_create_node(nodes, index, context, |_| {
+                    Ok(Arc::new(Node::ConstantLeaf {
+                        value: NodeValue::from_constant_leaf_node(constant_leaf)?,
+                    }))
+                })?
+            }
+            // base case 2: field leaf node, can return from match block immediately
+            Some(NodeTypeProto::FieldLeafNode(field_leaf)) => {
+                node_value_types[index] = field_leaf
+                    .get_node_value_type(context.descriptor_provider())
+                    .map_err(|err| NodeError { index, err })?;
+                Self::maybe_create_node(nodes, index, context, |context| {
+                    Ok(Arc::new(Node::FieldLeaf {
+                        publisher_name: field_leaf.source_name.clone(),
+                        fields: field_leaf.field_names.clone(),
+                        message_provider: Arc::clone(&context.message_provider),
+                    }))
+                })?
+            }
+            // base case 3: function leaf node, can return from match block immediately
+            Some(NodeTypeProto::FunctionLeafNode(function_leaf_node)) => {
+                node_value_types[index] = Some(
+                    function_leaf_node
+                        .get_node_value_type()
+                        .map_err(|err| NodeError { index, err })?,
+                );
+                let function = Self::to_function_type(function_leaf_node)
+                    .map_err(|err| NodeError { index, err })?;
+                Self::maybe_create_node(nodes, index, context, |_| {
+                    Ok(Arc::new(Node::FunctionLeaf { function }))
+                })?
+            }
+            // recursive case: visit left, right, self
+            Some(NodeTypeProto::CombinationNode(combination_node)) => {
+                let op = combination_node
+                    .operator
+                    .as_ref()
+                    .ok_or(NodeError { index, err: NodeEvaluationError::OperatorNotSet })?;
+                // before recursion, check if the child node is set up correctly
+                op.check_right_child(combination_node.right_index)
+                    .map_err(|err| NodeError { index, err })?;
+
+                // visit left child
+                let left_child_index = combination_node
+                    .left_index
+                    .ok_or(NodeError { index, err: NodeEvaluationError::LeftChildNotSet })?
+                    as usize;
+                let left = Self::visit(
+                    left_child_index,
+                    Some(index),
+                    proto_nodes,
+                    visit_info,
+                    nodes,
+                    node_value_types,
+                    context,
+                )?;
+
+                // visit right child if right child is specified
+                let right = if let Some(right_child_index) = combination_node.right_index {
+                    Self::visit(
+                        right_child_index as usize,
+                        Some(index),
+                        proto_nodes,
+                        visit_info,
+                        nodes,
+                        node_value_types,
+                        context,
+                    )?
+                } else {
+                    None
                 };
 
-                // mark index as visited and return Ok
-                visit_info[index].visit_status = VisitStatus::Visited;
-                Ok(rust_node)
-            } // match arm `VisitStatus::NotVisited`
-        } // `match` block
+                // check if right operand is compatible with operator and assign type
+                node_value_types[index] = op
+                    .get_node_value_type(
+                        node_value_types,
+                        left_child_index,
+                        combination_node.right_index,
+                    )
+                    .map_err(|err| NodeError { index, err })?;
+
+                // visit self
+                Self::maybe_create_node(nodes, index, context, |_| {
+                    Ok(Arc::new(Node::Combination { operator: op.clone(), left, right }))
+                })?
+            } // match arm `Some(CombinationNode)`
+            Some(_) => {
+                return Err(NodeError { index, err: NodeEvaluationError::NodeTypeNotSupported });
+            }
+            None => {
+                return Err(NodeError { index, err: NodeEvaluationError::NodeTypeNotSet });
+            }
+        };
+
+        // mark index as visited and return Ok
+        visit_info[index].visit_status = VisitStatus::Visited;
+        Ok(rust_node)
     }
 
     fn to_function_type(
