@@ -41,17 +41,14 @@ pub async fn register_services(
 
     info!("Creating telemetry service with {config_store_size_mb}MB metrics config store size.");
 
-    let Some(telemetry_service) = SdvTelemetryService::new(
+    let telemetry_service = SdvTelemetryService::new(
         ROOT_DIR,
         config_store_size_mb * 1024 * 1024,
         service_publisher_manager_impl,
         pal,
         dump_manager,
     )
-    .await
-    else {
-        return Err("Error in initialization telemetry service. Aborting.".into());
-    };
+    .await;
 
     let telemetry_descriptor =
         format!("{}/default", <BpTelemetryService as ITelemetryService>::get_descriptor());

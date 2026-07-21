@@ -174,7 +174,7 @@ impl MetricsConfigManagerImpl {
         status_reporter: Arc<dyn StatusReporter>,
         orchestrator_factory: Box<dyn MetricsConfigOrchestratorFactory>,
         dump_manager: Arc<sdv_debug_utils::DebugManager>,
-    ) -> Result<Arc<Self>, MetricsConfigManagerError> {
+    ) -> Arc<Self> {
         let report_ready_callback = Box::new(report_ready_callback);
 
         let config_manager =
@@ -223,7 +223,7 @@ impl MetricsConfigManagerImpl {
             and {inactive_count} inactive configs occupying {total_size} memory",
         );
 
-        Ok(config_manager)
+        config_manager
     }
 
     async fn load_metrics_config_from_path(
@@ -770,8 +770,7 @@ mod tests {
                 }),
                 Arc::new(sdv_debug_utils::DebugManager::new("Test Dump Manager")),
             )
-            .await
-            .unwrap();
+            .await;
 
             TestEnvironment {
                 manager,
@@ -1185,8 +1184,7 @@ mod tests {
             Box::new(MetricsConfigOrchestratorFactoryImpl {}),
             Arc::new(sdv_debug_utils::DebugManager::new("Test Dump Manager")),
         )
-        .await
-        .unwrap();
+        .await;
 
         info!("Serializing metric config");
         let serialized_config = create_serialized_config(INVALID_UUID);
