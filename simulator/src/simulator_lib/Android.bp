@@ -72,7 +72,6 @@ rust_defaults {
         "libstrum_macros",
         // keep-sorted end
     ],
-    vendor: true,
 }
 
 rust_library {

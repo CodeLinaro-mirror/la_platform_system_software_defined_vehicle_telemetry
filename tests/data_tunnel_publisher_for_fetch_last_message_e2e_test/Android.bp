@@ -47,7 +47,6 @@ rust_binary {
         "libtokio",
         // keep-sorted end
     ],
-    vendor: true,
 }
 
 rust_protobuf {
@@ -62,5 +61,4 @@ rust_protobuf {
         "-I .",
     ],
     source_stem: "publisher_source",
-    vendor_available: true,
 }

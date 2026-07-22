@@ -28,7 +28,6 @@ rust_protobuf {
     ],
     source_stem: "sdv_telemetry_test_proto",
     product_available: true,
-    vendor_available: true,
 }
 
 rust_protobuf {
@@ -41,7 +40,6 @@ rust_protobuf {
     ],
     source_stem: "sdv_telemetry_test_proto_bool_value",
     product_available: true,
-    vendor_available: true,
 }
 
 rust_defaults {
@@ -77,7 +75,6 @@ rust_defaults {
         // keep-sorted end
     ],
     product_available: true,
-    vendor_available: true,
 }
 
 rust_library {

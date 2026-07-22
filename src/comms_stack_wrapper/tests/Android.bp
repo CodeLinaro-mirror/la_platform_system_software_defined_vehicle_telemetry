@@ -40,7 +40,6 @@ rust_binary {
         // keep-sorted end
     ],
     system_ext_specific: true,
-    vendor_available: false,
     product_available: false,
     compile_multilib: "both",
     installable: false,
