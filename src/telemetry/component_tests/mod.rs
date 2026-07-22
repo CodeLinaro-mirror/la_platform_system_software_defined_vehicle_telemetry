@@ -35,6 +35,7 @@ use tokio::{
 };
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
+use crate::status_reporter::StatusReporter;
 use crate::{
     MetricsConfigManagerImpl, MetricsConfigOrchestratorFactoryImpl, StatusReporterImpl,
     metrics_config_manager::MetricsConfigManager, metrics_config_uuid::MetricsConfigUuid,
@@ -84,18 +85,22 @@ async fn create_manager(
     let status_reporter = Arc::new(StatusReporterImpl::new(move |status| {
         eprintln!("Status: {status:?}");
         status_tx.send(status).unwrap();
-    }));
+    })) as Arc<dyn StatusReporter>;
+
+    let orchestrator_factory = Box::new(MetricsConfigOrchestratorFactoryImpl::new(
+        service_publisher_manager,
+        pal,
+        report_ready_callback,
+        Arc::clone(&status_reporter),
+        Arc::new(sdv_debug_utils::DebugManager::new("Component Tests Dump Manager")),
+    ));
 
     let manager = MetricsConfigManagerImpl::new(
         active_configs_dir.path().to_owned(),
         inactive_configs_dir.path().to_owned(),
         CONFIG_STORE_SIZE,
-        service_publisher_manager,
-        pal,
-        report_ready_callback,
         status_reporter,
-        Box::new(MetricsConfigOrchestratorFactoryImpl),
-        Arc::new(sdv_debug_utils::DebugManager::new("Component Tests Dump Manager")),
+        orchestrator_factory,
     )
     .await;
 

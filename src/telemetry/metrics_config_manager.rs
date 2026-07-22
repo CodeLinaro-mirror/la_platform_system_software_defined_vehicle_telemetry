@@ -21,9 +21,7 @@ use log::trace;
 use log::{error, info};
 use parking_lot::Mutex;
 use protobuf::Message;
-use sdv_telemetry_platform_abstraction_layer::PlatformAbstractionLayer;
-use sdv_telemetry_proto_rust::metrics_configuration::{MetricsConfig, MetricsReport};
-use sdv_telemetry_service_publisher_accessor::ServicePublisherAccessor;
+use sdv_telemetry_proto_rust::metrics_configuration::MetricsConfig;
 use sdv_telemetry_utils::file_io_utils;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -169,30 +167,18 @@ pub(super) struct MetricsConfigManagerImpl {
 /// Subscriber struct impl that encapsulates the data required for reading messages.
 impl MetricsConfigManagerImpl {
     /// Creates a new instance of the struct.
-    #[expect(clippy::too_many_arguments)]
     pub async fn new(
         active_dir_path: PathBuf,
         inactive_dir_path: PathBuf,
         config_store_size: usize,
-        service_publisher_manager: Arc<dyn ServicePublisherAccessor>,
-        pal: Arc<dyn PlatformAbstractionLayer>,
-        report_ready_callback: impl Fn(MetricsReport) + Send + Sync + 'static,
         status_reporter: Arc<dyn StatusReporter>,
         orchestrator_factory: Box<dyn MetricsConfigOrchestratorFactory>,
-        dump_manager: Arc<sdv_debug_utils::DebugManager>,
     ) -> Arc<Self> {
-        let report_ready_callback = Box::new(report_ready_callback);
-
         let config_manager =
             Arc::new_cyclic(|manager_reference: &Weak<MetricsConfigManagerImpl>| {
-                let config_orchestrator = orchestrator_factory.create(
-                    Weak::clone(manager_reference) as Weak<dyn MetricsConfigManager + Send + Sync>,
-                    Arc::clone(&service_publisher_manager),
-                    pal,
-                    report_ready_callback,
-                    Arc::clone(&status_reporter),
-                    dump_manager,
-                );
+                let config_orchestrator = orchestrator_factory
+                    .create(Weak::clone(manager_reference)
+                        as Weak<dyn MetricsConfigManager + Send + Sync>);
 
                 MetricsConfigManagerImpl {
                     active_dir_path: active_dir_path.clone(),
@@ -636,11 +622,6 @@ mod tests {
         fn create(
             &self,
             _manager_reference: Weak<dyn MetricsConfigManager + Send + Sync>,
-            _service_publisher_manager: Arc<dyn ServicePublisherAccessor>,
-            _pal: Arc<dyn PlatformAbstractionLayer>,
-            _report_ready_callback: Box<dyn Fn(MetricsReport) + Send + Sync + 'static>,
-            _status_reporter: Arc<dyn StatusReporter>,
-            _dump_manager: Arc<sdv_debug_utils::DebugManager>,
         ) -> Arc<dyn MetricsConfigOrchestrator + Send + Sync> {
             Arc::clone(&self.orchestrator) as Arc<dyn MetricsConfigOrchestrator + Send + Sync>
         }
@@ -755,16 +736,12 @@ mod tests {
                 active_dir_path.to_path_buf(),
                 inactive_dir_path.to_path_buf(),
                 max_persistent_config_store_size,
-                Arc::new(MockServicePublisherAccessor::new()),
-                new_stub_pal(),
-                |_| {},
                 Arc::new(StatusReporterImpl::new(move |status| {
                     tx(status.into());
                 })),
                 Box::new(MockMetricsConfigOrchestratorFactory {
                     orchestrator: Arc::clone(&metrics_config_orchestrator),
                 }),
-                Arc::new(sdv_debug_utils::DebugManager::new("Test Dump Manager")),
             )
             .await;
 
@@ -1149,16 +1126,22 @@ mod tests {
         let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
         let file_path = inactive_dir_path.join(INVALID_UUID);
 
+        let status_reporter =
+            Arc::new(StatusReporterImpl::new(move |_| {})) as Arc<dyn StatusReporter>;
+        let orchestrator_factory = Box::new(MetricsConfigOrchestratorFactoryImpl::new(
+            Arc::new(MockServicePublisherAccessor::new()),
+            new_stub_pal(),
+            move |_| {},
+            Arc::clone(&status_reporter),
+            Arc::new(sdv_debug_utils::DebugManager::new("Test Dump Manager")),
+        ));
+
         let manager = MetricsConfigManagerImpl::new(
             active_dir_path.to_path_buf(),
             inactive_dir_path.to_path_buf(),
             MAX_PERSISTENT_CONFIGURATION_SIZE_MB,
-            Arc::new(MockServicePublisherAccessor::new()),
-            new_stub_pal(),
-            |_| {},
-            Arc::new(StatusReporterImpl::new(move |_| {})),
-            Box::new(MetricsConfigOrchestratorFactoryImpl {}),
-            Arc::new(sdv_debug_utils::DebugManager::new("Test Dump Manager")),
+            status_reporter,
+            orchestrator_factory,
         )
         .await;
 

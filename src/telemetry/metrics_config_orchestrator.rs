@@ -667,7 +667,7 @@ impl MetricsConfigOrchestratorImpl {
         ) + Send
         + Sync
         + 'static,
-        report_ready_callback: impl Fn(MetricsReport) + Send + Sync + 'static,
+        report_ready_callback: Arc<dyn Fn(MetricsReport) + Send + Sync>,
         status_reporter: Arc<dyn StatusReporter>,
         dump_manager: Arc<sdv_debug_utils::DebugManager>,
     ) -> Self {
@@ -699,7 +699,7 @@ impl MetricsConfigOrchestratorImpl {
             )),
             dump_manager,
             finish_trigger_fired_callback: Arc::new(finish_trigger_fired_callback),
-            report_ready_callback: Arc::new(report_ready_callback),
+            report_ready_callback,
             service_publisher_manager,
         }
     }
