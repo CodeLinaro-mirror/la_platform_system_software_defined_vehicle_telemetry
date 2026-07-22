@@ -15,6 +15,7 @@
 #![cfg(test)]
 
 use protobuf::EnumOrUnknown;
+use protobuf::MessageField;
 use protobuf::MessageFull;
 use protobuf::reflect::MessageDescriptor;
 use sdv_telemetry_proto_rust::expression::CombinationNode;
@@ -34,6 +35,7 @@ use sdv_telemetry_proto_rust::metrics_configuration::DataSource;
 use sdv_telemetry_proto_rust::metrics_configuration::DataTrigger;
 use sdv_telemetry_proto_rust::metrics_configuration::MetricsConfig;
 use sdv_telemetry_proto_rust::metrics_configuration::MetricsReportConfig;
+use sdv_telemetry_proto_rust::metrics_configuration::PeriodicTrigger;
 use sdv_telemetry_proto_rust::metrics_configuration::ProtoMessageBuilder;
 use sdv_telemetry_proto_rust::metrics_configuration::Source;
 use sdv_telemetry_proto_rust::metrics_configuration::Trigger;
@@ -42,11 +44,14 @@ use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::Fiel
 use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::field_assignment::Aggregated_field_value;
 use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::field_assignment::CountAggregation;
 use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::field_assignment::NoAggregation;
+use sdv_telemetry_proto_rust::metrics_configuration::proto_message_builder::field_assignment::VectorAggregation;
 use sdv_telemetry_proto_rust::metrics_configuration::source::Source_type;
 use sdv_telemetry_proto_rust::metrics_configuration::trigger::Trigger_type;
 use sdv_telemetry_test_proto::test_message::TestMessage;
+use sdv_telemetry_utils::duration_utils::try_into_proto_duration;
 use std::assert_matches;
 use std::iter;
+use std::time::Duration;
 
 pub(crate) fn make_data_source(name: &str) -> Source {
     Source {
@@ -63,17 +68,14 @@ pub(crate) fn make_data_source(name: &str) -> Source {
 
 pub(crate) fn make_aggregator(
     name: &str,
-    trigger_sources: &[&str],
+    trigger_names: &[&str],
     reset_on_get: bool,
     message_builder: ProtoMessageBuilder,
 ) -> Source {
     Source {
         name: name.to_owned(),
         source_type: Some(Source_type::Aggregator(Aggregator {
-            trigger_names: trigger_sources
-                .iter()
-                .map(|source_name| make_data_trigger_name(source_name))
-                .collect::<Vec<_>>(),
+            trigger_names: trigger_names.iter().map(|n| (*n).to_owned()).collect(),
             message_builder: Some(message_builder).into(),
             reset_on_get,
             ..Default::default()
@@ -97,6 +99,18 @@ pub(crate) fn make_data_trigger(source_name: &str) -> Trigger {
     }
 }
 
+pub(crate) fn make_periodic_trigger(name: &str, interval: Duration, count: Option<u32>) -> Trigger {
+    Trigger {
+        name: name.to_owned(),
+        trigger_type: Some(Trigger_type::PeriodicTrigger(PeriodicTrigger {
+            interval: MessageField::some(try_into_proto_duration(&interval).unwrap()),
+            count,
+            ..Default::default()
+        })),
+        ..Default::default()
+    }
+}
+
 pub(crate) fn make_field_leaf_expression_node(source_name: &str, field_name: &str) -> Node {
     Node {
         node_type: Some(Node_type::FieldLeafNode(FieldLeafNode {
@@ -109,12 +123,12 @@ pub(crate) fn make_field_leaf_expression_node(source_name: &str, field_name: &st
 }
 
 pub(crate) fn make_message_builder_expression_node(
-    message_type: &str,
+    message_descriptor: MessageDescriptor,
     field_assignments: &[(&str, u32)],
 ) -> Node {
     Node {
         node_type: Some(Node_type::MessageBuilderNode(MessageBuilderNode {
-            message_type: Some(message_type.to_owned()),
+            message_type: Some(format!(".{}", message_descriptor.full_name())),
             field_assignments: field_assignments
                 .iter()
                 .map(|(field_name, index)| MessageBuilderFieldAssignment {
@@ -190,6 +204,7 @@ pub(crate) fn make_arithmetic_combination_node(
 pub(crate) enum Aggregation {
     Count,
     Passthrough(u32),
+    Vector { node_index: u32, max_length: Option<u32> },
 }
 
 pub(crate) fn make_message_builder(
@@ -219,6 +234,13 @@ pub(crate) fn make_message_builder(
                             ..Default::default()
                         })
                     }
+                    Aggregation::Vector { node_index, max_length } => {
+                        Aggregated_field_value::VectorAggregation(VectorAggregation {
+                            expression_node_index: Some(*node_index),
+                            max_length: *max_length,
+                            ..Default::default()
+                        })
+                    }
                 }),
                 ..Default::default()
             })
@@ -229,15 +251,12 @@ pub(crate) fn make_message_builder(
 
 pub(crate) fn make_report_config(
     name: &str,
-    trigger_sources: &[&str],
+    trigger_names: &[&str],
     message_builder: ProtoMessageBuilder,
 ) -> MetricsReportConfig {
     MetricsReportConfig {
         name: name.to_owned(),
-        trigger_names: trigger_sources
-            .iter()
-            .map(|trigger_source| make_data_trigger_name(trigger_source))
-            .collect::<Vec<_>>(),
+        trigger_names: trigger_names.iter().map(|n| (*n).to_owned()).collect(),
         message_builder: Some(message_builder).into(),
         ..Default::default()
     }

@@ -22,7 +22,10 @@ rust_protobuf {
     name: "libsdv_telemetry_test_proto",
     visibility: ["//system/software_defined_vehicle/telemetry:__subpackages__"],
     crate_name: "sdv_telemetry_test_proto",
-    protos: ["test_message.proto"],
+    protos: [
+        "nested_array_test_message.proto",
+        "test_message.proto",
+    ],
     proto_flags: [
         "-I external/protobuf/src",
     ],
