@@ -17,6 +17,7 @@ import argparse
 from contextlib import contextmanager
 from enum import Enum
 import fcntl
+from functools import lru_cache
 import getpass
 import json
 import os
@@ -29,17 +30,14 @@ import signal
 import struct
 import subprocess
 import sys
+import tempfile
 import termios
 from typing import Dict, List, Optional, Tuple
 import uuid
 import xml.etree.ElementTree as ET
 
-# ANSI color codes
-RED = "\033[0;31m"
-GREEN = "\033[0;32m"
-CYAN = "\033[0;36m"
-YELLOW = "\033[0;33m"
-NC = "\033[0m"
+from run_e2e_test_utils.colors import CYAN, GREEN, NC, RED, YELLOW
+from run_e2e_test_utils.mount import diff_paths, get_unnamespaced_path
 
 
 class TestRunner(Enum):
@@ -56,6 +54,63 @@ class DeviceManager(Enum):
 
     def __str__(self):
         return self.value
+
+    @lru_cache(maxsize=1)
+    def get_cwd_and_env(
+        self,
+    ) -> Tuple[Optional[str], Optional[Dict[str, str]]]:
+        """Resolves working directory and environment variables for podcvd/cvd."""
+        if self != DeviceManager.PODCVD:
+            return None, None
+
+        android_build_top = Path(os.environ["ANDROID_BUILD_TOP"])
+
+        # When using mount namespaces (such as repo_spread or http://go/android-fast-dev),
+        # `podcvd` internally delegates subcommands to the host `podman` engine running
+        # outside the mount namespace.
+        # Therefore:
+        # 1. `cwd` must be set to an unnamespaced host path (such as unnamespaced ANDROID_BUILD_TOP)
+        #    so podman does not fail trying to `chdir` into a namespaced CWD that does not
+        #    exist on the host filesystem.
+        # 2. Build output environment variables (`ANDROID_HOST_OUT`, `ANDROID_PRODUCT_OUT`,
+        #    etc.) must be resolved to their canonical host paths so podman can locate and
+        #    bind-mount the output directories into the Cuttlefish container.
+        cwd = str(get_unnamespaced_path(android_build_top))
+        env = os.environ.copy()
+        for var in [
+            "ANDROID_HOST_OUT",
+            "ANDROID_SOONG_HOST_OUT",
+            "ANDROID_PRODUCT_OUT",
+            "OUT_DIR",
+        ]:
+            if var in env:
+                orig_path = Path(env[var])
+                resolved_path = get_unnamespaced_path(orig_path)
+                if resolved_path != orig_path:
+                    old_str, new_str = diff_paths(orig_path, resolved_path)
+                    print(
+                        f"Updated {CYAN}{var}{NC} for podcvd:\n"
+                        f"  from: {old_str}\n"
+                        f"  to:   {new_str}"
+                    )
+                    env[var] = str(resolved_path)
+
+        return cwd, env
+
+    def run(self, args: List[str], **kwargs) -> subprocess.CompletedProcess:
+        """Executes a subcommand using this device manager with unnamespaced cwd and env."""
+        if "cwd" in kwargs or "env" in kwargs:
+            raise ValueError(
+                "Custom 'cwd' or 'env' parameters cannot be passed to"
+                " DeviceManager.run; they are managed automatically."
+            )
+        cwd, env = self.get_cwd_and_env()
+        return run_command(
+            [str(self)] + args,
+            cwd=cwd,
+            env=env,
+            **kwargs,
+        )
 
 
 def check_podcvd_setup() -> None:
@@ -210,25 +265,10 @@ def setup_devices(
     """
     print(f"Setting up {device_count} device(s) using {device_manager}...")
 
-    device_manager_cmd = str(device_manager)
-    # When using mount namespaces (such as those used by
-    # http://go/android-fast-dev), `podcvd` doesn't work when executed inside of
-    # a mount namespace. Therefore, we set the `cwd` to a non-mount-namespaced
-    # directory like `tempfile.gettempdir()` when using `podcvd`.
-    device_manager_cwd = (
-        tempfile.gettempdir()
-        if device_manager == DeviceManager.PODCVD
-        else None
-    )
-
     # Ensure a clean state before starting (these commands may fail if the state
     # is already clean, hence `check=False`)
-    run_command(
-        [device_manager_cmd, "reset", "-y"], check=False, cwd=device_manager_cwd
-    )
-    run_command(
-        [device_manager_cmd, "clear"], check=False, cwd=device_manager_cwd
-    )
+    device_manager.run(["reset", "-y"], check=False)
+    device_manager.run(["clear"], check=False)
 
     adb_serials: List[str] = list()
     for i in range(1, device_count + 1):
@@ -254,9 +294,8 @@ def setup_devices(
                     f" {cvd_config_file}: {e}"
                 )
 
-        result = run_command(
+        result = device_manager.run(
             [
-                device_manager_cmd,
                 "create",
                 f"--config={config}",
                 f"--extra_bootconfig_args={extra_args}",
@@ -264,7 +303,6 @@ def setup_devices(
             ],
             capture_output=True,
             stdin=subprocess.DEVNULL,
-            cwd=device_manager_cwd,
         )
         result = json.loads(result.stdout)
         adb_serials.append(result["instances"][0]["adb_serial"])
