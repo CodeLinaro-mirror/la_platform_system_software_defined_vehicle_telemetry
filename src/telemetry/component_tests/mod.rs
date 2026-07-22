@@ -37,7 +37,7 @@ use tokio_stream::wrappers::UnboundedReceiverStream;
 
 use crate::status_reporter::StatusReporter;
 use crate::{
-    MetricsConfigManagerImpl, MetricsConfigOrchestratorFactoryImpl, StatusReporterImpl,
+    MetricsConfigManagerImpl, MetricsConfigOrchestratorFactoryImpl,
     metrics_config_manager::MetricsConfigManager, metrics_config_uuid::MetricsConfigUuid,
     service_publisher_manager::ServicePublisherManager,
 };
@@ -82,10 +82,10 @@ async fn create_manager(
     };
 
     let (status_tx, status_rx) = mpsc::unbounded_channel();
-    let status_reporter = Arc::new(StatusReporterImpl::new(move |status| {
+    let status_reporter = Arc::new(StatusReporter::new(move |status| {
         eprintln!("Status: {status:?}");
         status_tx.send(status).unwrap();
-    })) as Arc<dyn StatusReporter>;
+    }));
 
     let orchestrator_factory = Box::new(MetricsConfigOrchestratorFactoryImpl::new(
         service_publisher_manager,
@@ -99,7 +99,7 @@ async fn create_manager(
         active_configs_dir.path().to_owned(),
         inactive_configs_dir.path().to_owned(),
         CONFIG_STORE_SIZE,
-        status_reporter,
+        &status_reporter,
         orchestrator_factory,
     )
     .await;

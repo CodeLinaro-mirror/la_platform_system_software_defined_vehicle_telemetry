@@ -57,7 +57,6 @@ use crate::metrics_report_listener::MetricsReportListener;
 use crate::status_listener::StatusListener;
 use crate::status_listener::StatusListenerImpl;
 use crate::status_reporter::StatusReporter;
-use crate::status_reporter::StatusReporterImpl;
 
 const ACTIVE_CONFIGS_DATA_DIR: &str = "telemetry/active_configs";
 const INACTIVE_CONFIGS_DATA_DIR: &str = "telemetry/inactive_configs";
@@ -116,9 +115,9 @@ impl SdvTelemetryService {
         let status_listener = Arc::new(StatusListenerImpl::new());
         let status_listener_clone = Arc::clone(&status_listener);
 
-        let status_reporter = Arc::new(StatusReporterImpl::new(move |status| {
+        let status_reporter = Arc::new(StatusReporter::new(move |status| {
             status_listener_clone.send_misc_status(status);
-        })) as Arc<dyn StatusReporter>;
+        }));
 
         let orchestrator_factory = Box::new(MetricsConfigOrchestratorFactoryImpl::new(
             service_publisher_manager,
@@ -132,7 +131,7 @@ impl SdvTelemetryService {
             active_dir_path,
             inactive_dir_path,
             config_store_size,
-            status_reporter,
+            &status_reporter,
             orchestrator_factory,
         )
         .await;

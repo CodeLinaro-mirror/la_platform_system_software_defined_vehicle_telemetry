@@ -99,7 +99,7 @@ pub(crate) struct PublisherFactoryImpl {
                 MetricsConfigUuid,
                 bool,
                 Vec<Arc<dyn Trigger>>,
-                Arc<dyn StatusReporter>,
+                Arc<StatusReporter>,
             ) -> Box<dyn Publisher>
             + Send
             + Sync,
@@ -118,13 +118,13 @@ pub(crate) struct PublisherFactoryImpl {
                 SubSamplingInterval,
                 Arc<dyn NodeEvaluationContextFactory>,
                 Arc<dyn ServiceAdapter + Send + Sync>,
-                Arc<dyn StatusReporter>,
+                Arc<StatusReporter>,
                 MultiLevelCountdownLatch,
             ) -> Box<dyn Publisher>
             + Send
             + Sync,
     >,
-    status_reporter: Arc<dyn StatusReporter>,
+    status_reporter: Arc<StatusReporter>,
 }
 
 impl PublisherFactory for PublisherFactoryImpl {
@@ -196,7 +196,7 @@ impl PublisherFactoryImpl {
         message_builder_factory: Arc<dyn MessageBuilderFactory>,
         service_adapter: Arc<dyn ServiceAdapter>,
         node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
-        status_reporter: Arc<dyn StatusReporter>,
+        status_reporter: Arc<StatusReporter>,
     ) -> Self {
         Self {
             aggregation_publisher_new_func: Box::new(
@@ -342,7 +342,7 @@ mod tests {
     use std::sync::OnceLock;
     use std::time::Duration;
 
-    use crate::StatusReporterImpl;
+    use crate::StatusReporter;
     use crate::metrics_config_orchestrator::service_adapter::{
         GetMessageProviderOutcome, NewMessageCallback, ServiceSubscription,
     };
@@ -419,7 +419,7 @@ mod tests {
             Arc::new(message_builder_factory.unwrap_or_else(MockMessageBuilderFactory::new)),
             Arc::new(MockServiceAdapter {}),
             Arc::new(NodeEvaluationContextFactoryImpl::new(new_stub_pal())),
-            Arc::new(StatusReporterImpl::new(|err| {
+            Arc::new(StatusReporter::new(|err| {
                 panic!("Unexpected error: {err:?}");
             })),
         )

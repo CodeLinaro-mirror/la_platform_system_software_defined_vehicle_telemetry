@@ -171,7 +171,7 @@ impl MetricsConfigManagerImpl {
         active_dir_path: PathBuf,
         inactive_dir_path: PathBuf,
         config_store_size: usize,
-        status_reporter: Arc<dyn StatusReporter>,
+        status_reporter: &StatusReporter,
         orchestrator_factory: Box<dyn MetricsConfigOrchestratorFactory>,
     ) -> Arc<Self> {
         let config_manager =
@@ -192,9 +192,8 @@ impl MetricsConfigManagerImpl {
 
         info!("Processing metrics configurations stored on disk");
 
-        let status_reporter_clone = Arc::clone(&status_reporter);
         let (active_count, active_size) = config_manager
-            .process_configs_directory(&config_manager.active_dir_path, true, status_reporter_clone)
+            .process_configs_directory(&config_manager.active_dir_path, true, status_reporter)
             .await;
 
         let (inactive_count, inactive_size) = config_manager
@@ -248,7 +247,7 @@ impl MetricsConfigManagerImpl {
         &self,
         dir_path: &Path,
         is_active_dir: bool,
-        status_reporter: Arc<dyn StatusReporter>,
+        status_reporter: &StatusReporter,
     ) -> (usize, usize) {
         if !dir_path.is_dir() {
             match file_io_utils::create_dir(dir_path).await {
@@ -260,12 +259,7 @@ impl MetricsConfigManagerImpl {
                         "Failed to create metrics config directory {}: {err}",
                         dir_path.display(),
                     );
-                    Self::send_error(
-                        Arc::clone(&status_reporter),
-                        StatusCodes::FILE_IO_ERROR,
-                        &err,
-                        dir_path,
-                    );
+                    Self::send_error(status_reporter, StatusCodes::FILE_IO_ERROR, &err, dir_path);
                 }
             };
             return (0, 0);
@@ -283,7 +277,7 @@ impl MetricsConfigManagerImpl {
                     configs_count += 1;
                 }
                 Err(err) => {
-                    Self::handle_invalid_entry(Arc::clone(&status_reporter), err, &path).await;
+                    Self::handle_invalid_entry(status_reporter, err, &path).await;
                 }
             }
         }
@@ -292,7 +286,7 @@ impl MetricsConfigManagerImpl {
     }
 
     fn send_error(
-        status_reporter: Arc<dyn StatusReporter>,
+        status_reporter: &StatusReporter,
         status_code: StatusCodes,
         error_message: &str,
         path: &Path,
@@ -305,7 +299,7 @@ impl MetricsConfigManagerImpl {
     }
 
     async fn handle_invalid_entry(
-        status_reporter: Arc<dyn StatusReporter>,
+        status_reporter: &StatusReporter,
         error: MetricsConfigManagerError,
         entry_path: &Path,
     ) {
@@ -602,7 +596,7 @@ mod tests {
     use tempfile::Builder;
 
     use crate::mock_service_publisher_accessor::MockServicePublisherAccessor;
-    use crate::{MetricsConfigOrchestratorFactoryImpl, StatusReporterImpl};
+    use crate::{MetricsConfigOrchestratorFactoryImpl, StatusReporter};
 
     static ACTIVE_CONFIGS_DATA_DIR: &str = "telemetry/active_configs";
     static INACTIVE_CONFIGS_DATA_DIR: &str = "telemetry/inactive_configs";
@@ -736,9 +730,9 @@ mod tests {
                 active_dir_path.to_path_buf(),
                 inactive_dir_path.to_path_buf(),
                 max_persistent_config_store_size,
-                Arc::new(StatusReporterImpl::new(move |status| {
+                &StatusReporter::new(move |status| {
                     tx(status.into());
-                })),
+                }),
                 Box::new(MockMetricsConfigOrchestratorFactory {
                     orchestrator: Arc::clone(&metrics_config_orchestrator),
                 }),
@@ -1126,8 +1120,7 @@ mod tests {
         let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
         let file_path = inactive_dir_path.join(INVALID_UUID);
 
-        let status_reporter =
-            Arc::new(StatusReporterImpl::new(move |_| {})) as Arc<dyn StatusReporter>;
+        let status_reporter = Arc::new(StatusReporter::new(move |_| {}));
         let orchestrator_factory = Box::new(MetricsConfigOrchestratorFactoryImpl::new(
             Arc::new(MockServicePublisherAccessor::new()),
             new_stub_pal(),
@@ -1140,7 +1133,7 @@ mod tests {
             active_dir_path.to_path_buf(),
             inactive_dir_path.to_path_buf(),
             MAX_PERSISTENT_CONFIGURATION_SIZE_MB,
-            status_reporter,
+            &status_reporter,
             orchestrator_factory,
         )
         .await;

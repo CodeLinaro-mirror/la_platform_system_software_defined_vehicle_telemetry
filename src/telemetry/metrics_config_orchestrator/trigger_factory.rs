@@ -126,7 +126,7 @@ pub(crate) struct TriggerFactoryImpl {
                 Arc<Node>,
                 Vec<Arc<dyn Trigger>>,
                 Arc<dyn NodeEvaluationContextFactory>,
-                Arc<dyn StatusReporter>,
+                Arc<StatusReporter>,
             ) -> Arc<dyn Trigger>
             + Send
             + Sync,
@@ -147,7 +147,7 @@ pub(crate) struct TriggerFactoryImpl {
             + Send
             + Sync,
     >,
-    status_reporter: Arc<dyn StatusReporter>,
+    status_reporter: Arc<StatusReporter>,
 }
 
 impl TriggerFactory for TriggerFactoryImpl {
@@ -295,7 +295,7 @@ impl TriggerFactory for TriggerFactoryImpl {
 impl TriggerFactoryImpl {
     pub(super) fn new(
         node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
-        status_reporter: Arc<dyn StatusReporter>,
+        status_reporter: Arc<StatusReporter>,
     ) -> Self {
         Self {
             data_trigger_new_func: Box::new(|name, metrics_config_uuid, publisher| {
@@ -631,7 +631,7 @@ mod tests {
     use std::sync::OnceLock;
     use std::time::Duration;
 
-    use crate::StatusReporterImpl;
+    use crate::StatusReporter;
     use crate::metrics_config_orchestrator::publisher::service::{
         ConnectionType, ServicePublisher,
     };
@@ -669,7 +669,7 @@ mod tests {
     fn create_factory() -> TriggerFactoryImpl {
         TriggerFactoryImpl::new(
             Arc::new(NodeEvaluationContextFactoryImpl::new(new_stub_pal())),
-            Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
+            Arc::new(StatusReporter::new(|err| panic!("Unexpected error: {err:?}"))),
         )
     }
 
@@ -909,7 +909,7 @@ mod tests {
             SubSamplingInterval::ZERO,
             Arc::clone(&factory.node_evaluation_context_factory),
             Arc::new(MockServiceAdapter::new()),
-            Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
+            Arc::new(StatusReporter::new(|err| panic!("Unexpected error: {err:?}"))),
             MultiLevelCountdownLatch::builder().build(),
         ));
 
@@ -946,7 +946,7 @@ mod tests {
             SubSamplingInterval::ZERO,
             Arc::clone(&factory.node_evaluation_context_factory),
             Arc::new(MockServiceAdapter::new()),
-            Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
+            Arc::new(StatusReporter::new(|err| panic!("Unexpected error: {err:?}"))),
             MultiLevelCountdownLatch::builder().build(),
         ));
 

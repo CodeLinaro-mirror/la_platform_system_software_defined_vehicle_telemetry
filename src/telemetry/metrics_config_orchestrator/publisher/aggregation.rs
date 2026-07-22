@@ -53,7 +53,7 @@ pub(crate) struct AggregationPublisher {
     state: AsyncMutex<AggregationPublisherState>,
     triggers: Vec<Arc<dyn Trigger>>,
     trigger_subscriber: TriggerSubscriber,
-    status_reporter: Arc<dyn StatusReporter>,
+    status_reporter: Arc<StatusReporter>,
 }
 
 #[derive(strum_macros::Display)]
@@ -300,7 +300,7 @@ impl AggregationPublisher {
         triggers: Vec<Arc<dyn Trigger>>,
 
         // Dependencies
-        status_reporter: Arc<dyn StatusReporter>,
+        status_reporter: Arc<StatusReporter>,
     ) -> Self {
         Self {
             base: BasePublisher::new(name.clone(), metrics_config_uuid),
@@ -399,7 +399,7 @@ mod tests {
     use std::time::Duration;
     use tokio::time::sleep;
 
-    use crate::StatusReporterImpl;
+    use crate::StatusReporter;
     use crate::metrics_config_orchestrator::message_builder::MessageBuilderErrorType;
     use crate::metrics_config_orchestrator::message_builder::mock::MockMessageBuilder;
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
@@ -424,7 +424,7 @@ mod tests {
             *CONFIG_UUID,
             false,
             triggers,
-            Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
+            Arc::new(StatusReporter::new(|err| panic!("Unexpected error: {err:?}"))),
         ));
         (publisher, message_builder)
     }
@@ -479,7 +479,7 @@ mod tests {
             *CONFIG_UUID,
             true,
             vec![Arc::<MockTrigger>::clone(&trigger)],
-            Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
+            Arc::new(StatusReporter::new(|err| panic!("Unexpected error: {err:?}"))),
         ));
 
         Arc::clone(&publisher).activate().await;
@@ -522,7 +522,7 @@ mod tests {
             *CONFIG_UUID,
             false,
             vec![Arc::<MockTrigger>::clone(&trigger)],
-            Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
+            Arc::new(StatusReporter::new(|err| panic!("Unexpected error: {err:?}"))),
         ));
 
         Arc::clone(&publisher).activate().await;
@@ -660,7 +660,7 @@ mod tests {
             *CONFIG_UUID,
             false,
             vec![Arc::<MockTrigger>::clone(&trigger)],
-            Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
+            Arc::new(StatusReporter::new(|err| panic!("Unexpected error: {err:?}"))),
         ));
 
         // Set a latest message before activation
@@ -821,7 +821,7 @@ mod tests {
             *CONFIG_UUID,
             false,
             vec![Arc::<MockTrigger>::clone(&trigger)],
-            Arc::new(StatusReporterImpl::new(tx)),
+            Arc::new(StatusReporter::new(tx)),
         ));
 
         Arc::clone(&publisher).activate().await;
@@ -863,7 +863,7 @@ mod tests {
             *CONFIG_UUID,
             true, // reset_on_get = true
             vec![Arc::<MockTrigger>::clone(&trigger)],
-            Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
+            Arc::new(StatusReporter::new(|err| panic!("Unexpected error: {err:?}"))),
         ));
 
         // Activate and simulate a message arrival

@@ -36,7 +36,7 @@ pub(crate) struct MetricsConfigOrchestratorFactoryImpl {
     service_publisher_manager: Arc<dyn ServicePublisherAccessor>,
     pal: Arc<dyn PlatformAbstractionLayer>,
     report_ready_callback: Arc<dyn Fn(MetricsReport) + Send + Sync + 'static>,
-    status_reporter: Arc<dyn StatusReporter>,
+    status_reporter: Arc<StatusReporter>,
     dump_manager: Arc<sdv_debug_utils::DebugManager>,
 }
 
@@ -45,7 +45,7 @@ impl MetricsConfigOrchestratorFactoryImpl {
         service_publisher_manager: Arc<dyn ServicePublisherAccessor>,
         pal: Arc<dyn PlatformAbstractionLayer>,
         report_ready_callback: impl Fn(MetricsReport) + Send + Sync + 'static,
-        status_reporter: Arc<dyn StatusReporter>,
+        status_reporter: Arc<StatusReporter>,
         dump_manager: Arc<sdv_debug_utils::DebugManager>,
     ) -> Self {
         Self {

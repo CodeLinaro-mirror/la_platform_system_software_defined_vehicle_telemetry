@@ -66,7 +66,7 @@ pub(crate) struct MetricsReportGeneratorImpl {
     subscriber: TriggerSubscriber,
     triggers: Vec<Arc<dyn Trigger>>,
 
-    status_reporter: Arc<dyn StatusReporter>,
+    status_reporter: Arc<StatusReporter>,
     report_ready_callback: Arc<dyn Fn(MetricsReport) + Send + Sync>,
 }
 
@@ -137,7 +137,7 @@ impl MetricsReportGeneratorImpl {
         message_builder: Arc<dyn MessageBuilder>,
         triggers: Vec<Arc<dyn Trigger>>,
         node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
-        status_reporter: Arc<dyn StatusReporter>,
+        status_reporter: Arc<StatusReporter>,
         report_ready_callback: Arc<dyn Fn(MetricsReport) + Send + Sync>,
     ) -> Self {
         let subscriber =
@@ -273,7 +273,7 @@ mod test {
     use std::{future, sync::atomic::AtomicU32, thread, time::Duration};
     use tokio::sync::mpsc;
 
-    use crate::StatusReporterImpl;
+    use crate::StatusReporter;
     use crate::metrics_config_orchestrator::message_builder::{
         MessageBuilderError, MessageBuilderErrorType, mock::MockMessageBuilder,
     };
@@ -313,7 +313,7 @@ mod test {
             message_builder,
             vec![],
             Arc::new(NodeEvaluationContextFactoryImpl::new(new_stub_pal())),
-            Arc::new(StatusReporterImpl::new(|err| {
+            Arc::new(StatusReporter::new(|err| {
                 panic!("Unexpected error: {err:?}");
             })),
             Arc::new(|_| {}),
@@ -456,7 +456,7 @@ mod test {
 
         let mut generator = create_generator(Arc::clone(&message_builder), false);
         let (tx, rx) = oneshot_callback();
-        generator.status_reporter = Arc::new(StatusReporterImpl::new(tx));
+        generator.status_reporter = Arc::new(StatusReporter::new(tx));
         generator.triggers.push(Arc::<MockTrigger>::clone(&trigger));
         let generator = Arc::new(generator);
 
@@ -572,7 +572,7 @@ mod test {
         let mut generator = create_generator(Arc::clone(&message_builder), false);
         let (tx, rx) = oneshot_callback();
         generator.report_ready_callback = Arc::new(tx);
-        generator.status_reporter = Arc::new(StatusReporterImpl::new(|_| {}));
+        generator.status_reporter = Arc::new(StatusReporter::new(|_| {}));
         generator.triggers.push(Arc::<MockTrigger>::clone(&trigger));
 
         let generator = Arc::new(generator);

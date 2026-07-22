@@ -22,26 +22,25 @@ type StatusId = i64;
 
 // Status Reporter wraps the callback for reporting errors additionally providing unique
 // identifiers to statuses using SequenceNumber.
-pub(super) trait StatusReporter: Send + Sync {
-    fn report(&self, code: StatusCodes, message: String, details: StatusDetails) -> StatusId;
-}
-
-pub(super) struct StatusReporterImpl {
+pub(super) struct StatusReporter {
     status_ids_provider: SequenceNumber,
     status_callback: Box<dyn Fn(TelemetryServiceStatus) + Send + Sync>,
 }
 
-impl StatusReporter for StatusReporterImpl {
-    fn report(&self, code: StatusCodes, message: String, details: StatusDetails) -> StatusId {
+impl StatusReporter {
+    pub(super) fn new(callback: impl Fn(TelemetryServiceStatus) + Send + Sync + 'static) -> Self {
+        Self { status_ids_provider: SequenceNumber::new(), status_callback: Box::new(callback) }
+    }
+
+    pub(super) fn report(
+        &self,
+        code: StatusCodes,
+        message: String,
+        details: StatusDetails,
+    ) -> StatusId {
         let id = self.status_ids_provider.next() as StatusId;
         (self.status_callback)(TelemetryServiceStatus { id, code, message, details });
         id
-    }
-}
-
-impl StatusReporterImpl {
-    pub(super) fn new(callback: impl Fn(TelemetryServiceStatus) + Send + Sync + 'static) -> Self {
-        Self { status_ids_provider: SequenceNumber::new(), status_callback: Box::new(callback) }
     }
 }
 
@@ -74,7 +73,7 @@ mod tests {
     #[tokio::test]
     async fn report_status_success() {
         let (tx, rx) = oneshot_callback();
-        let reporter = StatusReporterImpl::new(tx);
+        let reporter = StatusReporter::new(tx);
 
         let (code, message, details) = create_status_data();
         let status_id = reporter.report(code, message, details);
@@ -90,7 +89,7 @@ mod tests {
 
     #[test]
     fn report_single_reporter_generates_sequential_ids() {
-        let reporter = StatusReporterImpl::new(|_| {});
+        let reporter = StatusReporter::new(|_| {});
 
         let (code, message, details) = create_status_data();
         let status_id = reporter.report(code, message, details);
@@ -107,7 +106,7 @@ mod tests {
 
     #[test]
     fn report_reporter_clone_generates_sequential_ids() {
-        let reporter = Arc::new(StatusReporterImpl::new(|_| {}));
+        let reporter = Arc::new(StatusReporter::new(|_| {}));
         let reporter2 = Arc::clone(&reporter);
 
         // Reporter #2 generates status id = 0

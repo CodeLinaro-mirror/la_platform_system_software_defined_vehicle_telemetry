@@ -108,7 +108,7 @@ pub(crate) struct ConditionalTrigger {
     condition_type: ConditionType,
     node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
     selector_expression: Arc<Node>,
-    status_reporter: Arc<dyn StatusReporter>,
+    status_reporter: Arc<StatusReporter>,
     subscriber: TriggerSubscriber,
     triggers: Vec<Arc<dyn Trigger>>,
 }
@@ -354,7 +354,7 @@ impl ConditionalTrigger {
 
         // Dependencies
         node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
-        status_reporter: Arc<dyn StatusReporter>,
+        status_reporter: Arc<StatusReporter>,
     ) -> Arc<Self> {
         Arc::new_cyclic(|me: &Weak<Self>| Self {
             base: BaseTrigger::new(
@@ -476,7 +476,7 @@ mod tests {
     use std::sync::LazyLock;
     use tokio::time::{Duration, timeout};
 
-    use crate::StatusReporterImpl;
+    use crate::StatusReporter;
     use crate::metrics_config_orchestrator::node_evaluation_context_factory::NodeEvaluationContextFactoryImpl;
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
     use crate::metrics_config_orchestrator::trigger::mock::{
@@ -552,7 +552,7 @@ mod tests {
             Arc::new(create_field_node("value".to_owned(), Arc::clone(&message_provider))),
             vec![Arc::<MockTrigger>::clone(&parent_trigger)],
             Arc::new(NodeEvaluationContextFactoryImpl::new(new_stub_pal())),
-            Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
+            Arc::new(StatusReporter::new(|err| panic!("Unexpected error: {err:?}"))),
         );
 
         (trigger, message_provider, parent_trigger)
@@ -633,7 +633,7 @@ mod tests {
                 Arc::<MockTrigger>::clone(&parent_trigger2),
             ],
             Arc::new(NodeEvaluationContextFactoryImpl::new(new_stub_pal())),
-            Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
+            Arc::new(StatusReporter::new(|err| panic!("Unexpected error: {err:?}"))),
         );
         let mut trigger = Arc::into_inner(trigger).unwrap();
         let subscription_manager = MockSubscriptionManager::new();
@@ -738,7 +738,7 @@ mod tests {
             Arc::new(create_field_node("value".to_owned(), Arc::clone(&message_provider))),
             vec![Arc::<MockTrigger>::clone(&parent_trigger)],
             Arc::new(NodeEvaluationContextFactoryImpl::new(new_stub_pal())),
-            Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
+            Arc::new(StatusReporter::new(|err| panic!("Unexpected error: {err:?}"))),
         );
 
         let callback_listener1 = Arc::new(MockCallbackListener::new());
@@ -1078,7 +1078,7 @@ mod tests {
 
         let (tx, rx) = oneshot_callback();
         let mut trigger = Arc::into_inner(trigger).unwrap();
-        trigger.status_reporter = Arc::new(StatusReporterImpl::new(tx));
+        trigger.status_reporter = Arc::new(StatusReporter::new(tx));
         let trigger = Arc::new(trigger);
 
         Arc::clone(&trigger).activate(ACTIVATION_ID).await;
@@ -1138,7 +1138,7 @@ mod tests {
 
         let (tx, rx) = oneshot_callback();
         let mut trigger = Arc::into_inner(trigger).unwrap();
-        trigger.status_reporter = Arc::new(StatusReporterImpl::new(tx));
+        trigger.status_reporter = Arc::new(StatusReporter::new(tx));
         let trigger = Arc::new(trigger);
 
         Arc::clone(&trigger).activate(ACTIVATION_ID).await;

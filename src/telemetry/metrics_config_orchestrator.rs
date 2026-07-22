@@ -668,7 +668,7 @@ impl MetricsConfigOrchestratorImpl {
         + Sync
         + 'static,
         report_ready_callback: Arc<dyn Fn(MetricsReport) + Send + Sync>,
-        status_reporter: Arc<dyn StatusReporter>,
+        status_reporter: Arc<StatusReporter>,
         dump_manager: Arc<sdv_debug_utils::DebugManager>,
     ) -> Self {
         let message_builder_factory = Arc::new(MessageBuilderFactoryImpl::new());
@@ -1201,7 +1201,7 @@ mod tests {
     use vehicle_hal_property_protos::VehiclePropValue::VehiclePropValue as VehiclePropValueProto;
     use vehicle_hal_property_protos::VehiclePropertyStatus::VehiclePropertyStatus as VehiclePropertyStatusProto;
 
-    use crate::StatusReporterImpl;
+    use crate::StatusReporter;
     use crate::metrics_config_orchestrator::MetricsConfigOrchestratorImpl;
     use crate::metrics_config_orchestrator::descriptor_provider_factory::mock::MockDescriptorProviderFactory;
     use crate::metrics_config_orchestrator::message_builder::mock::MockMessageBuilder;
@@ -3004,12 +3004,12 @@ mod tests {
         // Create components of publisher factory
         let service_adapter = Arc::new(ServiceAdapterImpl::new(
             Arc::new(MockServicePublisherAccessor::new()),
-            Arc::new(StatusReporterImpl::new(|_| {})),
+            Arc::new(StatusReporter::new(|_| {})),
         ));
         let node_evaluation_context_factory = Arc::new(NodeEvaluationContextFactoryImpl::new(
             sdv_telemetry_platform_abstraction_layer::new_stub_pal(),
         ));
-        let status_reporter = Arc::new(StatusReporterImpl::new(|_| {}));
+        let status_reporter = Arc::new(StatusReporter::new(|_| {}));
 
         // Create publisher factory
         orchestrator.publisher_factory = Box::new(PublisherFactoryImpl::new(
