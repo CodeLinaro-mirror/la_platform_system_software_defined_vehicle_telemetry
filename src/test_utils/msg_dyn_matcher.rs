@@ -15,11 +15,9 @@
 use googletest::description::Description;
 use googletest::matcher::{Matcher, MatcherBase, MatcherResult};
 use protobuf::{MessageDyn, reflect::ReflectEqMode};
-use std::fmt::Debug;
-use std::ops::Deref;
 
-/// Googletest matcher for values dereferencing to `dyn MessageDyn` (e.g., `&dyn MessageDyn`,
-/// `&Arc<dyn MessageDyn>`, ...).
+/// Googletest matcher for `&dyn MessageDyn`. For types dereferencing to `dyn MessageDyn`
+/// (e.g., `Arc<dyn MessageDyn>`), combine with [`derefs_to`](crate::derefs_to).
 pub fn msg_dyn_eq<'e>(
     expected: &'e dyn MessageDyn,
     eq_mode: &'e ReflectEqMode,
@@ -27,16 +25,16 @@ pub fn msg_dyn_eq<'e>(
     MessageDynMatcher { expected, eq_mode }
 }
 
-/// Googletest matcher for values dereferencing to `dyn MessageDyn` (e.g., `&dyn MessageDyn`,
-/// `&Arc<dyn MessageDyn>`, ...).
+/// Googletest matcher for `&dyn MessageDyn`. For types dereferencing to `dyn MessageDyn`
+/// (e.g., `Arc<dyn MessageDyn>`), combine with [`derefs_to`](crate::derefs_to).
 #[derive(MatcherBase)]
 pub struct MessageDynMatcher<'e> {
     expected: &'e dyn MessageDyn,
     eq_mode: &'e ReflectEqMode,
 }
 
-impl<'a, A: Deref<Target = dyn MessageDyn> + Debug> Matcher<&'a A> for MessageDynMatcher<'_> {
-    fn matches(&self, actual: &'a A) -> MatcherResult {
+impl<'a> Matcher<&'a dyn MessageDyn> for MessageDynMatcher<'_> {
+    fn matches(&self, actual: &'a dyn MessageDyn) -> MatcherResult {
         actual.reflect_eq_dyn(self.expected, self.eq_mode).into()
     }
 

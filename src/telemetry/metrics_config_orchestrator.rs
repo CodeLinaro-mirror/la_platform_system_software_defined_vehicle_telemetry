@@ -1192,8 +1192,11 @@ mod tests {
         Trigger as TriggerProto, proto_message_builder,
     };
     use sdv_telemetry_test_proto::test_message;
+    use sdv_telemetry_test_utils::derefs_to;
     use sdv_telemetry_test_utils::match_unwrap;
-    use sdv_telemetry_test_utils::{msg_dyn_eq, oneshot_callback, parameterized_test};
+    use sdv_telemetry_test_utils::msg_dyn_eq;
+    use sdv_telemetry_test_utils::oneshot_callback;
+    use sdv_telemetry_test_utils::parameterized_test;
     use std::assert_matches;
     use std::collections::HashMap;
     use std::sync::LazyLock;
@@ -2468,7 +2471,10 @@ mod tests {
                 .unwrap()
                 .to_protobuf()
                 .unwrap();
-            assert_that!(message, msg_dyn_eq(value1.as_ref(), &ReflectEqMode::default()));
+            assert_that!(
+                message,
+                derefs_to(msg_dyn_eq(value1.as_ref(), &ReflectEqMode::default()))
+            );
             let message = message_providers[0]
                 .get_message(AGGREGATION_PUBLISHER_NAME)
                 .now_or_never()
@@ -2477,7 +2483,10 @@ mod tests {
                 .unwrap()
                 .to_protobuf()
                 .unwrap();
-            assert_that!(message, msg_dyn_eq(value2.as_ref(), &ReflectEqMode::default()));
+            assert_that!(
+                message,
+                derefs_to(msg_dyn_eq(value2.as_ref(), &ReflectEqMode::default()))
+            );
         }
         let config = {
             let configs = orchestrator.configs.lock();

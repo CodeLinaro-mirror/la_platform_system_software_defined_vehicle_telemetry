@@ -756,7 +756,9 @@ mod tests {
     use protobuf::reflect::ReflectEqMode;
     use protobuf::well_known_types::{empty::Empty, wrappers::Int32Value};
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
-    use sdv_telemetry_test_utils::{msg_dyn_eq, oneshot_callback};
+    use sdv_telemetry_test_utils::derefs_to;
+    use sdv_telemetry_test_utils::msg_dyn_eq;
+    use sdv_telemetry_test_utils::oneshot_callback;
     use std::assert_matches;
     use std::sync::Arc;
     use std::sync::LazyLock;
@@ -1814,7 +1816,10 @@ mod tests {
             .to_protobuf()
             .unwrap();
 
-        assert_that!(latest_message, msg_dyn_eq(message.as_ref(), &ReflectEqMode::default()));
+        assert_that!(
+            latest_message,
+            derefs_to(msg_dyn_eq(message.as_ref(), &ReflectEqMode::default()))
+        );
     }
 
     #[sdv_telemetry_test_utils::timeout]
