@@ -18,6 +18,7 @@ use anyhow::{Context, anyhow};
 use sdv_comms::id::ServiceFqin;
 use sdv_comms::sd::UnitType;
 use sdv_comms_id_validator::topic_name_validation::validate_topic_name;
+use sdv_telemetry_flags::topic_support_enabled;
 use std::fmt;
 use std::str::FromStr;
 
@@ -54,69 +55,74 @@ pub enum ServiceName {
 impl ServiceName {
     /// Tries to parse a string into a `ServiceName`.
     pub fn parse(input: &str) -> anyhow::Result<Self> {
-        let (source_type, rest_input) = if let Some(rest) = input.strip_prefix("pubsub:") {
-            (Some(SdvSourceType::PubSub), rest)
-        } else if let Some(rest) = input.strip_prefix("rpc:") {
-            (Some(SdvSourceType::Rpc), rest)
-        } else {
-            (None, input)
-        };
+        let input_to_parse = if topic_support_enabled() {
+            let (source_type, rest_input) = if let Some(rest) = input.strip_prefix("pubsub:") {
+                (Some(SdvSourceType::PubSub), rest)
+            } else if let Some(rest) = input.strip_prefix("rpc:") {
+                (Some(SdvSourceType::Rpc), rest)
+            } else {
+                (None, input)
+            };
 
-        if source_type.is_some() {
-            // If prefix is present, we REQUIRE bracket syntax: UnitType[unit_name]
-            if !rest_input.ends_with(']') {
-                return Err(anyhow!(
-                    "The 'pubsub:' or 'rpc:' prefix requires the '[unit-name]' syntax at the end (e.g., 'pubsub:Bundle#Type[name]')."
-                ));
+            if let Some(source_type) = source_type {
+                // If prefix is present, we REQUIRE bracket syntax: UnitType[unit_name]
+                if !rest_input.ends_with(']') {
+                    return Err(anyhow!(
+                        "The 'pubsub:' or 'rpc:' prefix requires the '[unit-name]' syntax at the end (e.g., 'pubsub:Bundle#Type[name]')."
+                    ));
+                }
+                let bracket_idx = rest_input.rfind('[').ok_or_else(|| anyhow!(
+                    "Missing '[' in input '{input}'. Prefixed sources must use the 'Prefix:UnitType[name]' syntax."
+                ))?;
+
+                let unit_type_str = &rest_input[..bracket_idx];
+                let unit_name_str = &rest_input[bracket_idx + 1..rest_input.len() - 1];
+
+                validate_unit_name(unit_name_str)?;
+
+                let unit_type = UnitType::from_str(unit_type_str)
+                    .with_context(|| "Failed to parse Unit Type.")?;
+
+                return Ok(Self::UnitTypeBased {
+                    unit_type,
+                    unit_name: Some(unit_name_str.to_owned()),
+                    source_type: Some(source_type),
+                });
             }
-            let bracket_idx = rest_input.rfind('[').ok_or_else(|| anyhow!(
-                "Missing '[' in input '{input}'. Prefixed sources must use the 'Prefix:UnitType[name]' syntax."
-            ))?;
 
-            let unit_type_str = &rest_input[..bracket_idx];
-            let unit_name_str = &rest_input[bracket_idx + 1..rest_input.len() - 1];
-
-            validate_unit_name(unit_name_str)?;
-
-            let unit_type =
-                UnitType::from_str(unit_type_str).with_context(|| "Failed to parse Unit Type.")?;
-
-            Ok(Self::UnitTypeBased {
-                unit_type,
-                unit_name: Some(unit_name_str.to_owned()),
-                source_type,
-            })
-        } else {
             // No prefix present
             if rest_input.ends_with(']') {
                 return Err(anyhow!(
                     "The '[topic-name]' syntax is only supported when using the 'pubsub:' or 'rpc:' prefix."
                 ));
             }
+            rest_input
+        } else {
+            input
+        };
 
-            if rest_input.contains(':') {
-                // FQIN based: fqin|unit_name
-                let (fqin, unit_name) = rest_input.rsplit_once("|").ok_or(anyhow!(
-                    "Missing `|` in input '{rest_input}' to divide the FQIN from the Service Unit Name."
-                ))?;
-                ServiceFqin::from_str(fqin)
-                    .with_context(|| "Failed to parse FQIN.")
-                    .map(|fqin| Self::FqinBased { fqin, unit_name: unit_name.to_owned() })
-            } else {
-                // UnitType based without prefix: UnitType|unit_name or UnitType
-                let (unit_type, unit_name) = rest_input
-                    .rsplit_once("|")
-                    .map(|(unit_type, unit_name)| (unit_type, Some(unit_name.to_owned())))
-                    .unwrap_or((rest_input, None));
+        if input_to_parse.contains(':') {
+            // FQIN based: fqin|unit_name
+            let (fqin, unit_name) = input_to_parse.rsplit_once("|").ok_or(anyhow!(
+                "Missing `|` in input '{input_to_parse}' to divide the FQIN from the Service Unit Name."
+            ))?;
+            ServiceFqin::from_str(fqin)
+                .with_context(|| "Failed to parse FQIN.")
+                .map(|fqin| Self::FqinBased { fqin, unit_name: unit_name.to_owned() })
+        } else {
+            // UnitType based without prefix: UnitType|unit_name or UnitType
+            let (unit_type, unit_name) = input_to_parse
+                .rsplit_once("|")
+                .map(|(unit_type, unit_name)| (unit_type, Some(unit_name.to_owned())))
+                .unwrap_or((input_to_parse, None));
 
-                if let Some(name) = unit_name.as_deref() {
-                    validate_unit_name(name)?;
-                }
-
-                UnitType::from_str(unit_type).with_context(|| "Failed to parse Unit Type.").map(
-                    |unit_type| Self::UnitTypeBased { unit_type, unit_name, source_type: None },
-                )
+            if let Some(name) = unit_name.as_deref() {
+                validate_unit_name(name)?;
             }
+
+            UnitType::from_str(unit_type)
+                .with_context(|| "Failed to parse Unit Type.")
+                .map(|unit_type| Self::UnitTypeBased { unit_type, unit_name, source_type: None })
         }
     }
 }
@@ -169,11 +175,55 @@ mod tests {
     use sdv_telemetry_test_utils::parameterized_test;
     use std::str::FromStr;
 
+    #[test]
+    fn test_parse_topic_flag_disabled_fails() {
+        sdv_telemetry_flags::set_topic_support_enabled(false);
+        assert_that!(
+            ServiceName::parse("pubsub:com.google.test.Bundle#Type[mytopic]"),
+            err(anything())
+        );
+        assert_that!(
+            ServiceName::parse("rpc:com.google.test.Bundle#Type[mytopic]"),
+            err(anything())
+        );
+    }
+
+    #[test]
+    fn test_parse_legacy_flag_disabled_success() {
+        sdv_telemetry_flags::set_topic_support_enabled(false);
+
+        assert_that!(
+            ServiceName::parse("com.google.sdv.telemetry.tests.Blah#Blubb"),
+            ok(eq(&ServiceName::UnitTypeBased {
+                unit_type: UnitType::from_str("com.google.sdv.telemetry.tests.Blah#Blubb").unwrap(),
+                unit_name: None,
+                source_type: None,
+            }))
+        );
+        assert_that!(
+            ServiceName::parse("com.google.sdv.telemetry.tests.Blah#Blubb|the-unit-name"),
+            ok(eq(&ServiceName::UnitTypeBased {
+                unit_type: UnitType::from_str("com.google.sdv.telemetry.tests.Blah#Blubb").unwrap(),
+                unit_name: Some("the-unit-name".to_owned()),
+                source_type: None,
+            }))
+        );
+        assert_that!(
+            ServiceName::parse("vm:com.google.sdv.telemetry.tests.Blah/instance|the-unit-name"),
+            ok(eq(&ServiceName::FqinBased {
+                fqin: ServiceFqin::from_str("vm:com.google.sdv.telemetry.tests.Blah/instance")
+                    .unwrap(),
+                unit_name: "the-unit-name".to_owned()
+            }))
+        );
+    }
+
     parameterized_test!(
         #[test]
         service_name_parser,
 
         |input, expected| {
+            sdv_telemetry_flags::set_topic_support_enabled(true);
             assert_that!(ServiceName::parse(input), expected);
         },
 

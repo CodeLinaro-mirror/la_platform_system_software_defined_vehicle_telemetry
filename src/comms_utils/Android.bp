@@ -37,6 +37,7 @@ rust_defaults {
         "libsdv_comms_ctx_impl",
         "libsdv_comms_id_validator",
         "libsdv_comms_rs",
+        "libsdv_telemetry_flags",
         "libtokio",
         // keep-sorted end
     ],

@@ -54,6 +54,11 @@ impl DataTunnelPublisher {
         publisher_unit_metadata.set_message_size(message_size);
         publisher_unit_metadata.set_message_count(message_count);
         if let Some(topic_name) = topic_name {
+            if !sdv_telemetry_flags::topic_support_enabled() {
+                return Err(anyhow::anyhow!(
+                    "Topic support in SDV Telemetry is disabled by feature flag; cannot register data tunnel publisher with a topic name."
+                ));
+            }
             publisher_unit_metadata.set_topic(&topic_name);
         }
         unit_registration_args.set_unit_metadata(&UnitMetadata::Publisher(publisher_unit_metadata));
@@ -174,6 +179,49 @@ mod tests {
         assert_eq!(publisher.dt_publisher.get_publisher_unit_metadata().get_message_size(), 100);
 
         assert_eq!(service_unit_definition.get_application_metadata().as_slice(), &[1, 2, 3]);
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn register_topic_with_topic_name_success() {
+        sdv_telemetry_flags::set_topic_support_enabled(true);
+        let ctx = make_context().await;
+        let unit_type = make_unique_unit_type();
+
+        let publisher = DataTunnelPublisher::register_topic(
+            ctx,
+            &unit_type,
+            UNIT_NAME,
+            Some("my-topic".to_owned()),
+            10,
+            100,
+            vec![1, 2, 3],
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(publisher.dt_publisher.get_publisher_unit_metadata().get_topic(), "my-topic");
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn register_topic_with_topic_name_flag_disabled_fails() {
+        sdv_telemetry_flags::set_topic_support_enabled(false);
+        let ctx = make_context().await;
+        let unit_type = make_unique_unit_type();
+
+        let res = DataTunnelPublisher::register_topic(
+            ctx,
+            &unit_type,
+            UNIT_NAME,
+            Some("my-topic".to_owned()),
+            10,
+            100,
+            vec![1, 2, 3],
+        )
+        .await;
+
+        assert!(res.is_err());
     }
 
     #[sdv_telemetry_test_utils::timeout]
