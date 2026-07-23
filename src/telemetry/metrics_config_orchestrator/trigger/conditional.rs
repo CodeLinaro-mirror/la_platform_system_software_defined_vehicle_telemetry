@@ -108,7 +108,7 @@ pub(crate) struct ConditionalTrigger {
     condition_type: ConditionType,
     node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
     selector_expression: Arc<Node>,
-    status_reporter: Arc<dyn StatusReporter>,
+    status_reporter: Arc<StatusReporter>,
     subscriber: TriggerSubscriber,
     triggers: Vec<Arc<dyn Trigger>>,
 }
@@ -354,7 +354,7 @@ impl ConditionalTrigger {
 
         // Dependencies
         node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
-        status_reporter: Arc<dyn StatusReporter>,
+        status_reporter: Arc<StatusReporter>,
     ) -> Arc<Self> {
         Arc::new_cyclic(|me: &Weak<Self>| Self {
             base: BaseTrigger::new(
@@ -454,7 +454,7 @@ mod tests {
         TelemetryServiceStatus::TelemetryServiceStatus,
         TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes,
     };
-    use googletest::matchers::{contains_substring, eq, none, pat, result_of_ref, some};
+    use googletest::matchers::{contains_substring, eq, none, pat, result_of, some};
     use googletest::{assert_that, expect_that};
     use protobuf::MessageDyn;
     use protobuf::reflect::ReflectEqMode;
@@ -476,7 +476,7 @@ mod tests {
     use std::sync::LazyLock;
     use tokio::time::{Duration, timeout};
 
-    use crate::StatusReporterImpl;
+    use crate::StatusReporter;
     use crate::metrics_config_orchestrator::node_evaluation_context_factory::NodeEvaluationContextFactoryImpl;
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
     use crate::metrics_config_orchestrator::trigger::mock::{
@@ -552,7 +552,7 @@ mod tests {
             Arc::new(create_field_node("value".to_owned(), Arc::clone(&message_provider))),
             vec![Arc::<MockTrigger>::clone(&parent_trigger)],
             Arc::new(NodeEvaluationContextFactoryImpl::new(new_stub_pal())),
-            Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
+            Arc::new(StatusReporter::new(|err| panic!("Unexpected error: {err:?}"))),
         );
 
         (trigger, message_provider, parent_trigger)
@@ -633,7 +633,7 @@ mod tests {
                 Arc::<MockTrigger>::clone(&parent_trigger2),
             ],
             Arc::new(NodeEvaluationContextFactoryImpl::new(new_stub_pal())),
-            Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
+            Arc::new(StatusReporter::new(|err| panic!("Unexpected error: {err:?}"))),
         );
         let mut trigger = Arc::into_inner(trigger).unwrap();
         let subscription_manager = MockSubscriptionManager::new();
@@ -738,7 +738,7 @@ mod tests {
             Arc::new(create_field_node("value".to_owned(), Arc::clone(&message_provider))),
             vec![Arc::<MockTrigger>::clone(&parent_trigger)],
             Arc::new(NodeEvaluationContextFactoryImpl::new(new_stub_pal())),
-            Arc::new(StatusReporterImpl::new(|err| panic!("Unexpected error: {err:?}"))),
+            Arc::new(StatusReporter::new(|err| panic!("Unexpected error: {err:?}"))),
         );
 
         let callback_listener1 = Arc::new(MockCallbackListener::new());
@@ -774,7 +774,7 @@ mod tests {
         #[tokio::test]
         activate,
 
-        |condition_type, messages: &[Option<&Arc<dyn MessageDyn>>], expected: &[&Arc<dyn MessageDyn>]| async move {
+        |condition_type, messages: &[Option<&'static Arc<dyn MessageDyn>>], expected: &[&'static Arc<dyn MessageDyn>]| async move {
             let (_trigger, message_provider, parent_trigger, callback_listener) =
                 setup_active_conditional_trigger(condition_type).await;
 
@@ -796,7 +796,7 @@ mod tests {
                     callback_listener.wait_for_callback_fired().await,
                     (
                         eq(&ACTIVATION_ID),
-                        result_of_ref!(
+                        result_of!(
                             |context: &Arc<NodeEvaluationContext>| ctx_to_msg_map
                                 .get(&context.root_id())
                                 .copied(),
@@ -808,46 +808,46 @@ mod tests {
             expect_that!(u32_into_usize(callback_listener.get_fired_count()), eq(expected.len()));
         },
 
-        all_changes:      (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_1_MSG), /* change */ Some(&*INT_2_MSG), /* no change */ Some(&*INT_2_MSG)], &[&*INT_2_MSG],),
-        all_changes_fire_initial: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&*INT_1_MSG), /* change */ Some(&*INT_2_MSG), /* no change */ Some(&*INT_2_MSG)], &[&*INT_1_MSG, &*INT_2_MSG],),
+        all_changes:      (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::Skip }, &[Some(&INT_1_MSG), /* change */ Some(&INT_2_MSG), /* no change */ Some(&INT_2_MSG)], &[&INT_2_MSG],),
+        all_changes_fire_initial: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&INT_1_MSG), /* change */ Some(&INT_2_MSG), /* no change */ Some(&INT_2_MSG)], &[&INT_1_MSG, &INT_2_MSG],),
         all_changes_none_first: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::Skip }, &[None], &[]),
         all_changes_none_first_fire_initial: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::FireTrigger }, &[None], &[]),
-        all_changes_none_between_change: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_1_MSG), None, /* change */ Some(&*INT_2_MSG)], &[&*INT_2_MSG],),
-        all_changes_none_between_change_fire_initial: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&*INT_1_MSG), None, /* change */ Some(&*INT_2_MSG)], &[&*INT_1_MSG, &*INT_2_MSG],),
-        all_changes_none_between_no_change: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_1_MSG), None, /* no change */ Some(&*INT_1_MSG)], &[],),
-        all_changes_none_between_no_change_fire_initial: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&*INT_1_MSG), None, /* no change */ Some(&*INT_1_MSG)], &[&*INT_1_MSG],),
+        all_changes_none_between_change: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::Skip }, &[Some(&INT_1_MSG), None, /* change */ Some(&INT_2_MSG)], &[&INT_2_MSG],),
+        all_changes_none_between_change_fire_initial: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&INT_1_MSG), None, /* change */ Some(&INT_2_MSG)], &[&INT_1_MSG, &INT_2_MSG],),
+        all_changes_none_between_no_change: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::Skip }, &[Some(&INT_1_MSG), None, /* no change */ Some(&INT_1_MSG)], &[],),
+        all_changes_none_between_no_change_fire_initial: (ConditionType::AllChanges { first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&INT_1_MSG), None, /* no change */ Some(&INT_1_MSG)], &[&INT_1_MSG],),
 
-        both_edges: (ConditionType::BothEdges { rising_options: EdgeOptions::default(), falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_2_MSG), /* falling */ Some(&*INT_1_MSG), /* rising */ Some(&*INT_2_MSG)], &[&*INT_1_MSG, &*INT_2_MSG],),
+        both_edges: (ConditionType::BothEdges { rising_options: EdgeOptions::default(), falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&INT_2_MSG), /* falling */ Some(&INT_1_MSG), /* rising */ Some(&INT_2_MSG)], &[&INT_1_MSG, &INT_2_MSG],),
 
-        rising_edge: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_2_MSG), /* falling */ Some(&*INT_1_MSG), /* rising */ Some(&*INT_2_MSG)], &[&*INT_2_MSG],),
-        rising_edge_fire_initial: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&*INT_2_MSG), /* falling */ Some(&*INT_1_MSG), /* rising */ Some(&*INT_2_MSG)], &[&*INT_2_MSG, &*INT_2_MSG],),
+        rising_edge: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&INT_2_MSG), /* falling */ Some(&INT_1_MSG), /* rising */ Some(&INT_2_MSG)], &[&INT_2_MSG],),
+        rising_edge_fire_initial: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&INT_2_MSG), /* falling */ Some(&INT_1_MSG), /* rising */ Some(&INT_2_MSG)], &[&INT_2_MSG, &INT_2_MSG],),
         rising_edge_none_first: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[None], &[]),
         rising_edge_none_first_fire_initial: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[None], &[]),
-        rising_edge_none_between_edge: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_1_MSG), None, /* change */ Some(&*INT_2_MSG)], &[&*INT_2_MSG],),
-        rising_edge_none_between_edge_fire_initial: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&*INT_1_MSG), None, /* change */ Some(&*INT_2_MSG)], &[&*INT_1_MSG, &*INT_2_MSG],),
-        rising_edge_none_between_no_edge: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_2_MSG), None, /* no change */ Some(&*INT_1_MSG)], &[],),
-        rising_edge_none_between_no_edge_fire_initial: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&*INT_2_MSG), None, /* no change */ Some(&*INT_1_MSG)], &[&*INT_2_MSG],),
+        rising_edge_none_between_edge: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&INT_1_MSG), None, /* change */ Some(&INT_2_MSG)], &[&INT_2_MSG],),
+        rising_edge_none_between_edge_fire_initial: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&INT_1_MSG), None, /* change */ Some(&INT_2_MSG)], &[&INT_1_MSG, &INT_2_MSG],),
+        rising_edge_none_between_no_edge: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&INT_2_MSG), None, /* no change */ Some(&INT_1_MSG)], &[],),
+        rising_edge_none_between_no_edge_fire_initial: (ConditionType::RisingEdge { rising_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&INT_2_MSG), None, /* no change */ Some(&INT_1_MSG)], &[&INT_2_MSG],),
 
-        falling_edge: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_1_MSG), /* rising */ Some(&*INT_2_MSG), /* falling */ Some(&*INT_1_MSG)], &[&*INT_1_MSG],),
-        falling_edge_fire_initial: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&*INT_1_MSG), /* rising */ Some(&*INT_2_MSG), /* falling */ Some(&*INT_1_MSG)], &[&*INT_1_MSG, &*INT_1_MSG],),
+        falling_edge: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&INT_1_MSG), /* rising */ Some(&INT_2_MSG), /* falling */ Some(&INT_1_MSG)], &[&INT_1_MSG],),
+        falling_edge_fire_initial: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&INT_1_MSG), /* rising */ Some(&INT_2_MSG), /* falling */ Some(&INT_1_MSG)], &[&INT_1_MSG, &INT_1_MSG],),
         falling_edge_none_first: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[None], &[]),
         falling_edge_none_first_fire_initial: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[None], &[]),
-        falling_edge_none_between_edge: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_2_MSG), None, /* change */ Some(&*INT_1_MSG)], &[&*INT_1_MSG],),
-        falling_edge_none_between_edge_fire_initial: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&*INT_2_MSG), None, /* change */ Some(&*INT_1_MSG)], &[&*INT_2_MSG, &*INT_1_MSG],),
-        falling_edge_none_between_no_edge: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&*INT_1_MSG), None, /* no change */ Some(&*INT_2_MSG)], &[],),
-        falling_edge_none_between_no_edge_fire_initial: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&*INT_1_MSG), None, /* no change */ Some(&*INT_2_MSG)], &[&*INT_1_MSG],),
+        falling_edge_none_between_edge: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&INT_2_MSG), None, /* change */ Some(&INT_1_MSG)], &[&INT_1_MSG],),
+        falling_edge_none_between_edge_fire_initial: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&INT_2_MSG), None, /* change */ Some(&INT_1_MSG)], &[&INT_2_MSG, &INT_1_MSG],),
+        falling_edge_none_between_no_edge: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::Skip }, &[Some(&INT_1_MSG), None, /* no change */ Some(&INT_2_MSG)], &[],),
+        falling_edge_none_between_no_edge_fire_initial: (ConditionType::FallingEdge { falling_options: EdgeOptions::default(), first_value_policy: FirstValuePolicy::FireTrigger }, &[Some(&INT_1_MSG), None, /* no change */ Some(&INT_2_MSG)], &[&INT_1_MSG],),
 
-        is_true_bool_1:    (ConditionType::IsTrue, &[Some(&*TRUE_MSG)], &[&*TRUE_MSG],),
-        is_true_bool_2:    (ConditionType::IsTrue, &[Some(&*FALSE_MSG), Some(&*TRUE_MSG), Some(&*FALSE_MSG), Some(&*TRUE_MSG)], &[&*TRUE_MSG, &*TRUE_MSG],),
-        is_true_numeric_1: (ConditionType::IsTrue, &[Some(&*INT_1_MSG)], &[&*INT_1_MSG],),
-        is_true_numeric_2: (ConditionType::IsTrue, &[Some(&*INT_0_MSG), Some(&*INT_1_MSG), Some(&*INT_0_MSG), Some(&*INT_1_MSG)], &[&*INT_1_MSG, &*INT_1_MSG],),
-        is_true_none:      (ConditionType::IsTrue, &[None, Some(&*TRUE_MSG), None, Some(&*INT_1_MSG)], &[&*TRUE_MSG, &*INT_1_MSG],),
+        is_true_bool_1:    (ConditionType::IsTrue, &[Some(&TRUE_MSG)], &[&TRUE_MSG],),
+        is_true_bool_2:    (ConditionType::IsTrue, &[Some(&FALSE_MSG), Some(&TRUE_MSG), Some(&FALSE_MSG), Some(&TRUE_MSG)], &[&TRUE_MSG, &TRUE_MSG],),
+        is_true_numeric_1: (ConditionType::IsTrue, &[Some(&INT_1_MSG)], &[&INT_1_MSG],),
+        is_true_numeric_2: (ConditionType::IsTrue, &[Some(&INT_0_MSG), Some(&INT_1_MSG), Some(&INT_0_MSG), Some(&INT_1_MSG)], &[&INT_1_MSG, &INT_1_MSG],),
+        is_true_none:      (ConditionType::IsTrue, &[None, Some(&TRUE_MSG), None, Some(&INT_1_MSG)], &[&TRUE_MSG, &INT_1_MSG],),
 
-        is_false_bool_1:    (ConditionType::IsFalse, &[Some(&*FALSE_MSG)], &[&*FALSE_MSG],),
-        is_false_bool_2:    (ConditionType::IsFalse, &[Some(&*TRUE_MSG), Some(&*FALSE_MSG), Some(&*TRUE_MSG), Some(&*FALSE_MSG)], &[&*FALSE_MSG, &*FALSE_MSG],),
-        is_false_numeric_1: (ConditionType::IsFalse, &[Some(&*INT_0_MSG)], &[&*INT_0_MSG],),
-        is_false_numeric_2: (ConditionType::IsFalse, &[Some(&*INT_1_MSG), Some(&*INT_0_MSG), Some(&*INT_1_MSG), Some(&*INT_0_MSG)], &[&*INT_0_MSG, &*INT_0_MSG],),
-        is_false_none:      (ConditionType::IsFalse, &[None, Some(&*FALSE_MSG), None, Some(&*INT_0_MSG)], &[&*FALSE_MSG, &*INT_0_MSG],),
+        is_false_bool_1:    (ConditionType::IsFalse, &[Some(&FALSE_MSG)], &[&FALSE_MSG],),
+        is_false_bool_2:    (ConditionType::IsFalse, &[Some(&TRUE_MSG), Some(&FALSE_MSG), Some(&TRUE_MSG), Some(&FALSE_MSG)], &[&FALSE_MSG, &FALSE_MSG],),
+        is_false_numeric_1: (ConditionType::IsFalse, &[Some(&INT_0_MSG)], &[&INT_0_MSG],),
+        is_false_numeric_2: (ConditionType::IsFalse, &[Some(&INT_1_MSG), Some(&INT_0_MSG), Some(&INT_1_MSG), Some(&INT_0_MSG)], &[&INT_0_MSG, &INT_0_MSG],),
+        is_false_none:      (ConditionType::IsFalse, &[None, Some(&FALSE_MSG), None, Some(&INT_0_MSG)], &[&FALSE_MSG, &INT_0_MSG],),
     );
 
     parameterized_test!(
@@ -1078,7 +1078,7 @@ mod tests {
 
         let (tx, rx) = oneshot_callback();
         let mut trigger = Arc::into_inner(trigger).unwrap();
-        trigger.status_reporter = Arc::new(StatusReporterImpl::new(tx));
+        trigger.status_reporter = Arc::new(StatusReporter::new(tx));
         let trigger = Arc::new(trigger);
 
         Arc::clone(&trigger).activate(ACTIVATION_ID).await;
@@ -1138,7 +1138,7 @@ mod tests {
 
         let (tx, rx) = oneshot_callback();
         let mut trigger = Arc::into_inner(trigger).unwrap();
-        trigger.status_reporter = Arc::new(StatusReporterImpl::new(tx));
+        trigger.status_reporter = Arc::new(StatusReporter::new(tx));
         let trigger = Arc::new(trigger);
 
         Arc::clone(&trigger).activate(ACTIVATION_ID).await;

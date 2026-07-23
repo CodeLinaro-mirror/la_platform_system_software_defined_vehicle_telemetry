@@ -190,7 +190,7 @@ async fn message_descriptor_assignment_works_in_reports() {
 
     let report_file_descriptor = make_report_file_descriptor();
     let config = make_metrics_config(report_file_descriptor.proto().to_owned());
-    manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref()).await.unwrap();
+    manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref(), 0).await.unwrap();
     manager.activate_metrics_config(CONFIG_UUID).await.unwrap();
 
     let metrics_reports = metrics_report_rx.take(1).collect::<Vec<_>>().await;

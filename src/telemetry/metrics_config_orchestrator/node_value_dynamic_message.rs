@@ -140,6 +140,7 @@ mod tests {
     use protobuf::{MessageField, MessageFull, reflect::ReflectEqMode};
     use sdv_telemetry_expr::node_value::NodeValue;
     use sdv_telemetry_test_proto::test_message::{TestEnum, TestMessage, TestNestedMessage};
+    use sdv_telemetry_test_utils::derefs_to;
     use sdv_telemetry_test_utils::msg_dyn_eq;
     use std::collections::HashMap;
     use std::sync::Arc;
@@ -263,7 +264,7 @@ mod tests {
 
         let proto_result = msg.to_protobuf();
 
-        assert_that!(&proto_result, &ok(msg_dyn_eq(&expected_proto, &REFLECT_EQ_MODE)));
+        assert_that!(&proto_result, &ok(derefs_to(msg_dyn_eq(&expected_proto, &REFLECT_EQ_MODE))));
     }
 
     #[test]
@@ -298,7 +299,7 @@ mod tests {
 
         let proto_result = msg.to_protobuf();
 
-        assert_that!(&proto_result, &ok(msg_dyn_eq(&expected_proto, &REFLECT_EQ_MODE)));
+        assert_that!(&proto_result, &ok(derefs_to(msg_dyn_eq(&expected_proto, &REFLECT_EQ_MODE))));
     }
 
     #[test]
@@ -327,7 +328,7 @@ mod tests {
 
         let proto_result = msg.to_protobuf();
 
-        assert_that!(&proto_result, &ok(msg_dyn_eq(&expected_proto, &REFLECT_EQ_MODE)));
+        assert_that!(&proto_result, &ok(derefs_to(msg_dyn_eq(&expected_proto, &REFLECT_EQ_MODE))));
     }
 
     #[test]
@@ -341,7 +342,7 @@ mod tests {
 
         let proto_result = msg.to_protobuf();
 
-        assert_that!(&proto_result, &ok(msg_dyn_eq(&expected_proto, &REFLECT_EQ_MODE)));
+        assert_that!(&proto_result, &ok(derefs_to(msg_dyn_eq(&expected_proto, &REFLECT_EQ_MODE))));
     }
 
     #[test]
@@ -355,7 +356,7 @@ mod tests {
 
         let proto_result = msg.to_protobuf();
 
-        assert_that!(&proto_result, &ok(msg_dyn_eq(&expected_proto, &REFLECT_EQ_MODE)));
+        assert_that!(&proto_result, &ok(derefs_to(msg_dyn_eq(&expected_proto, &REFLECT_EQ_MODE))));
     }
 
     #[test]
@@ -369,7 +370,7 @@ mod tests {
 
         let proto_result = msg.to_protobuf();
 
-        assert_that!(&proto_result, &ok(msg_dyn_eq(&expected_proto, &REFLECT_EQ_MODE)));
+        assert_that!(&proto_result, &ok(derefs_to(msg_dyn_eq(&expected_proto, &REFLECT_EQ_MODE))));
     }
 
     #[test]

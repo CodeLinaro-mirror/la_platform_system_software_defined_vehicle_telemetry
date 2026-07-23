@@ -203,7 +203,9 @@ mod tests {
     use sdv_telemetry_expr::node_value::NodeValue;
     use sdv_telemetry_proto_rust::expression::combination_node::{ArithmeticOperator, Operator};
     use sdv_telemetry_test_proto::test_message::{TestEnum, TestMessage, TestNestedMessage};
-    use sdv_telemetry_test_utils::{TEST_MESSAGE, msg_dyn_eq};
+    use sdv_telemetry_test_utils::TEST_MESSAGE;
+    use sdv_telemetry_test_utils::derefs_to;
+    use sdv_telemetry_test_utils::msg_dyn_eq;
     use std::assert_matches;
     use std::sync::Arc;
     use std::sync::LazyLock;
@@ -283,7 +285,7 @@ mod tests {
         assert!(errors.is_empty());
         assert_that!(
             message.unwrap().to_protobuf().unwrap(),
-            msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE)
+            derefs_to(msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE))
         );
     }
 
@@ -311,7 +313,7 @@ mod tests {
         assert!(errors.is_empty());
         assert_that!(
             message.unwrap().to_protobuf().unwrap(),
-            msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE)
+            derefs_to(msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE))
         );
     }
 
@@ -347,7 +349,7 @@ mod tests {
         assert!(errors.is_empty());
         assert_that!(
             message.unwrap().to_protobuf().unwrap(),
-            msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE)
+            derefs_to(msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE))
         );
     }
 
@@ -382,7 +384,7 @@ mod tests {
         assert!(errors.is_empty());
         assert_that!(
             message.unwrap().to_protobuf().unwrap(),
-            msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE)
+            derefs_to(msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE))
         );
     }
 
@@ -415,7 +417,7 @@ mod tests {
         // verify the newly-built message does set the fields to the expected values
         assert_that!(
             message.unwrap().to_protobuf().unwrap(),
-            msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE)
+            derefs_to(msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE))
         );
     }
 
@@ -441,7 +443,7 @@ mod tests {
         assert!(errors.is_empty());
         assert_that!(
             message.unwrap().to_protobuf().unwrap(),
-            msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE)
+            derefs_to(msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE))
         );
     }
 
@@ -464,7 +466,7 @@ mod tests {
         assert!(errors.is_empty());
         assert_that!(
             message.unwrap().to_protobuf().unwrap(),
-            msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE)
+            derefs_to(msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE))
         );
     }
 
@@ -490,7 +492,7 @@ mod tests {
         assert!(errors.is_empty());
         assert_that!(
             message.unwrap().to_protobuf().unwrap(),
-            msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE)
+            derefs_to(msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE))
         );
     }
 
@@ -522,7 +524,7 @@ mod tests {
 
         assert_that!(
             message.unwrap().to_protobuf().unwrap(),
-            msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE)
+            derefs_to(msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE))
         );
 
         assert_eq!(errors.len(), 1);
@@ -628,7 +630,7 @@ mod tests {
         assert!(errors.is_empty());
         assert_that!(
             message.unwrap().to_protobuf().unwrap(),
-            msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE)
+            derefs_to(msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE))
         );
     }
 
@@ -680,7 +682,7 @@ mod tests {
         assert!(errors.is_empty());
         assert_that!(
             message.unwrap().to_protobuf().unwrap(),
-            msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE)
+            derefs_to(msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE))
         );
     }
 
@@ -730,7 +732,7 @@ mod tests {
 
         assert_that!(
             default_message.to_protobuf().unwrap(),
-            msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE)
+            derefs_to(msg_dyn_eq(&expected_message, &REFLECT_EQ_MODE))
         );
     }
 }

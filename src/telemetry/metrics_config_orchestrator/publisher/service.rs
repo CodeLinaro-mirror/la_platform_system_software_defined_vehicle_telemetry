@@ -71,7 +71,7 @@ pub(crate) struct ServicePublisher {
     service_adapter: Arc<dyn ServiceAdapter + Send + Sync>,
     service_name: String,
     state: AsyncMutex<ServicePublisherState>,
-    status_reporter: Arc<dyn StatusReporter>,
+    status_reporter: Arc<StatusReporter>,
     sub_sampling_interval: SubSamplingInterval,
     subscription_waiter: MultiLevelCountdownLatch,
     activation_retry_interval: Duration,
@@ -343,7 +343,7 @@ impl ServicePublisher {
         // Dependencies
         node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
         service_adapter: Arc<dyn ServiceAdapter + Send + Sync>,
-        status_reporter: Arc<dyn StatusReporter>,
+        status_reporter: Arc<StatusReporter>,
         subscription_waiter: MultiLevelCountdownLatch,
     ) -> Self {
         Self {
@@ -756,12 +756,14 @@ mod tests {
     use protobuf::reflect::ReflectEqMode;
     use protobuf::well_known_types::{empty::Empty, wrappers::Int32Value};
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
-    use sdv_telemetry_test_utils::{msg_dyn_eq, oneshot_callback};
+    use sdv_telemetry_test_utils::derefs_to;
+    use sdv_telemetry_test_utils::msg_dyn_eq;
+    use sdv_telemetry_test_utils::oneshot_callback;
     use std::assert_matches;
     use std::sync::Arc;
     use std::sync::LazyLock;
 
-    use crate::StatusReporterImpl;
+    use crate::StatusReporter;
     use crate::metrics_config_orchestrator::node_evaluation_context_factory::NodeEvaluationContextFactoryImpl;
     use crate::metrics_config_orchestrator::service_adapter::mock::{
         MockServiceAdapter, MockServiceMessageProvider,
@@ -785,7 +787,7 @@ mod tests {
         sub_sampling_interval: SubSamplingInterval,
         node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
         service_adapter: Arc<dyn ServiceAdapter + Send + Sync>,
-        status_reporter: Arc<dyn StatusReporter>,
+        status_reporter: Arc<StatusReporter>,
         subscription_waiter: MultiLevelCountdownLatch,
         activation_retry_interval: Option<Duration>,
     }
@@ -804,7 +806,7 @@ mod tests {
                     new_stub_pal(),
                 )),
                 service_adapter,
-                status_reporter: Arc::new(StatusReporterImpl::new(|err| {
+                status_reporter: Arc::new(StatusReporter::new(|err| {
                     panic!("Unexpected error: {err:?}")
                 })),
                 subscription_waiter: MultiLevelCountdownLatch::builder().build(),
@@ -817,7 +819,7 @@ mod tests {
             self
         }
 
-        fn with_status_reporter(mut self, status_reporter: Arc<dyn StatusReporter>) -> Self {
+        fn with_status_reporter(mut self, status_reporter: Arc<StatusReporter>) -> Self {
             self.status_reporter = status_reporter;
             self
         }
@@ -890,7 +892,7 @@ mod tests {
         let service_adapter =
             Arc::new(MockServiceAdapter::new().with_next_error(anyhow!(ERROR_MESSAGE)));
         let publisher = ServicePublisherBuilder::new(Arc::clone(&service_adapter))
-            .with_status_reporter(Arc::new(StatusReporterImpl::new(|_| {})))
+            .with_status_reporter(Arc::new(StatusReporter::new(|_| {})))
             .with_activation_retry_interval(Duration::from_millis(3))
             .build_and_activate()
             .await;
@@ -924,7 +926,7 @@ mod tests {
         let service_adapter =
             Arc::new(MockServiceAdapter::new().with_next_error(anyhow!(ERROR_MESSAGE)));
         let publisher = ServicePublisherBuilder::new(Arc::clone(&service_adapter))
-            .with_status_reporter(Arc::new(StatusReporterImpl::new(|_| {})))
+            .with_status_reporter(Arc::new(StatusReporter::new(|_| {})))
             .with_activation_retry_interval(Duration::from_millis(3))
             .build_and_activate()
             .await;
@@ -1046,7 +1048,7 @@ mod tests {
                 .with_next_error(anyhow!(ERROR_MESSAGE)),
         );
         let publisher = ServicePublisherBuilder::new(Arc::clone(&service_adapter))
-            .with_status_reporter(Arc::new(StatusReporterImpl::new(|_| {})))
+            .with_status_reporter(Arc::new(StatusReporter::new(|_| {})))
             .with_activation_retry_interval(Duration::from_millis(3))
             .build_and_activate()
             .await;
@@ -1079,7 +1081,7 @@ mod tests {
         let service_adapter =
             Arc::new(MockServiceAdapter::new().with_next_error(anyhow!(ERROR_MESSAGE)));
         let publisher = ServicePublisherBuilder::new(Arc::clone(&service_adapter))
-            .with_status_reporter(Arc::new(StatusReporterImpl::new(|_| {})))
+            .with_status_reporter(Arc::new(StatusReporter::new(|_| {})))
             .with_activation_retry_interval(Duration::from_millis(3))
             .build_and_activate()
             .await;
@@ -1115,7 +1117,7 @@ mod tests {
         );
 
         let publisher = ServicePublisherBuilder::new(Arc::clone(&service_adapter))
-            .with_status_reporter(Arc::new(StatusReporterImpl::new(|_| {})))
+            .with_status_reporter(Arc::new(StatusReporter::new(|_| {})))
             .with_activation_retry_interval(Duration::from_millis(3))
             .build_and_activate()
             .await;
@@ -1143,7 +1145,7 @@ mod tests {
         );
 
         let publisher = ServicePublisherBuilder::new(Arc::clone(&service_adapter))
-            .with_status_reporter(Arc::new(StatusReporterImpl::new(|_| {})))
+            .with_status_reporter(Arc::new(StatusReporter::new(|_| {})))
             .with_activation_retry_interval(Duration::from_millis(3))
             .build_and_activate()
             .await;
@@ -1178,7 +1180,7 @@ mod tests {
 
         let (tx, mut rx) = mpsc::unbounded_channel();
         let _publisher = ServicePublisherBuilder::new(Arc::clone(&service_adapter))
-            .with_status_reporter(Arc::new(StatusReporterImpl::new(Box::new(move |status| {
+            .with_status_reporter(Arc::new(StatusReporter::new(Box::new(move |status| {
                 tx.send(status).unwrap();
             }))))
             .with_activation_retry_interval(Duration::from_millis(3))
@@ -1206,7 +1208,7 @@ mod tests {
         let service_adapter = Arc::new(MockServiceAdapter::new().with_availability_callback());
         let (tx, rx) = oneshot_callback();
         let _publisher = ServicePublisherBuilder::new(Arc::clone(&service_adapter))
-            .with_status_reporter(Arc::new(StatusReporterImpl::new(tx)))
+            .with_status_reporter(Arc::new(StatusReporter::new(tx)))
             .build_and_activate()
             .await;
 
@@ -1420,7 +1422,7 @@ mod tests {
         );
         let publisher = ServicePublisherBuilder::new(Arc::clone(&service_adapter))
             .with_connection_type(ConnectionType::Subscription)
-            .with_status_reporter(Arc::new(StatusReporterImpl::new(|_| {})))
+            .with_status_reporter(Arc::new(StatusReporter::new(|_| {})))
             .with_activation_retry_interval(Duration::from_millis(3))
             .build_and_activate()
             .await;
@@ -1480,7 +1482,7 @@ mod tests {
         let (tx, rx) = oneshot_callback();
         let _publisher = ServicePublisherBuilder::new(Arc::clone(&service_adapter))
             .with_connection_type(ConnectionType::Subscription)
-            .with_status_reporter(Arc::new(StatusReporterImpl::new(tx)))
+            .with_status_reporter(Arc::new(StatusReporter::new(tx)))
             .build_and_activate()
             .await;
 
@@ -1567,7 +1569,7 @@ mod tests {
         let service_adapter =
             Arc::new(MockServiceAdapter::new().with_next_error(anyhow!(ERROR_MESSAGE)));
         let publisher = ServicePublisherBuilder::new(Arc::clone(&service_adapter))
-            .with_status_reporter(Arc::new(StatusReporterImpl::new(|_| {})))
+            .with_status_reporter(Arc::new(StatusReporter::new(|_| {})))
             .build_and_activate()
             .await;
 
@@ -1753,7 +1755,7 @@ mod tests {
             Arc::new(MockServiceAdapter::new().with_next_error(anyhow!(ERROR_MESSAGE)));
         let publisher = ServicePublisherBuilder::new(Arc::clone(&service_adapter))
             .with_connection_type(ConnectionType::Subscription)
-            .with_status_reporter(Arc::new(StatusReporterImpl::new(|_| {})))
+            .with_status_reporter(Arc::new(StatusReporter::new(|_| {})))
             .with_activation_retry_interval(Duration::from_millis(3))
             .build_and_activate()
             .await;
@@ -1814,7 +1816,10 @@ mod tests {
             .to_protobuf()
             .unwrap();
 
-        assert_that!(latest_message, msg_dyn_eq(message.as_ref(), &ReflectEqMode::default()));
+        assert_that!(
+            latest_message,
+            derefs_to(msg_dyn_eq(message.as_ref(), &ReflectEqMode::default()))
+        );
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -1881,7 +1886,7 @@ mod tests {
             Arc::new(MockServiceAdapter::new().with_next_error(anyhow!(ERROR_MESSAGE)));
         let publisher = ServicePublisherBuilder::new(Arc::clone(&service_adapter))
             .with_connection_type(ConnectionType::Subscription)
-            .with_status_reporter(Arc::new(StatusReporterImpl::new(|_| {})))
+            .with_status_reporter(Arc::new(StatusReporter::new(|_| {})))
             .build_and_activate()
             .await;
 
@@ -1942,7 +1947,7 @@ mod tests {
             Arc::new(MockServiceAdapter::new().with_next_error(anyhow!(ERROR_MESSAGE)));
         let publisher = ServicePublisherBuilder::new(Arc::clone(&service_adapter))
             .with_connection_type(ConnectionType::Subscription)
-            .with_status_reporter(Arc::new(StatusReporterImpl::new(|_| {})))
+            .with_status_reporter(Arc::new(StatusReporter::new(|_| {})))
             .with_activation_retry_interval(Duration::from_millis(3))
             .build_and_activate()
             .await;

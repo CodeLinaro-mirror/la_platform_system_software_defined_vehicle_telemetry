@@ -260,7 +260,7 @@ async fn run_test(configs: Vec<bool>) {
         super::create_manager(vec![Arc::new(service_publisher_accessor)]).await;
 
     for (_, _, config) in &configs {
-        manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref()).await.unwrap();
+        manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref(), 0).await.unwrap();
     }
     for (config_uuid, _, _) in &configs {
         manager.activate_metrics_config(&config_uuid.to_string()).await.unwrap();

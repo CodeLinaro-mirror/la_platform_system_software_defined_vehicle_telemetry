@@ -89,14 +89,14 @@ pub(crate) enum MetricsReportGeneratorFactoryError {
 pub(crate) struct MetricsReportGeneratorFactoryImpl {
     message_builder_factory: Arc<dyn MessageBuilderFactory>,
     node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
-    status_reporter: Arc<dyn StatusReporter>,
+    status_reporter: Arc<StatusReporter>,
 }
 
 impl MetricsReportGeneratorFactoryImpl {
     pub(crate) fn new(
         message_builder_factory: Arc<dyn MessageBuilderFactory>,
         node_evaluation_context_factory: Arc<dyn NodeEvaluationContextFactory>,
-        status_reporter: Arc<dyn StatusReporter>,
+        status_reporter: Arc<StatusReporter>,
     ) -> Self {
         Self { message_builder_factory, node_evaluation_context_factory, status_reporter }
     }
@@ -229,7 +229,7 @@ mod tests {
     use std::sync::LazyLock;
     use std::time::Duration;
 
-    use crate::StatusReporterImpl;
+    use crate::StatusReporter;
     use crate::metrics_config_orchestrator::message_builder_factory::mock::{
         MockMessageBuilderFactory, get_test_file_descriptors, get_test_node_types, get_test_nodes,
     };
@@ -316,7 +316,7 @@ mod tests {
         MetricsReportGeneratorFactoryImpl::new(
             Arc::new(MockMessageBuilderFactory::new()),
             Arc::new(NodeEvaluationContextFactoryImpl::new(new_stub_pal())),
-            Arc::new(StatusReporterImpl::new(|err| {
+            Arc::new(StatusReporter::new(|err| {
                 panic!("Unexpected error: {err:?}");
             })),
         )
@@ -402,7 +402,7 @@ mod tests {
         let factory = MetricsReportGeneratorFactoryImpl::new(
             Arc::new(message_builder_factory),
             Arc::clone(&node_evaluation_context_factory),
-            Arc::new(StatusReporterImpl::new(|err| {
+            Arc::new(StatusReporter::new(|err| {
                 panic!("Unexpected error: {err:?}");
             })),
         );
@@ -501,7 +501,7 @@ mod tests {
         let factory = MetricsReportGeneratorFactoryImpl::new(
             Arc::new(message_builder_factory),
             Arc::new(NodeEvaluationContextFactoryImpl::new(new_stub_pal())),
-            Arc::new(StatusReporterImpl::new(|err| {
+            Arc::new(StatusReporter::new(|err| {
                 panic!("Unexpected error: {err:?}");
             })),
         );

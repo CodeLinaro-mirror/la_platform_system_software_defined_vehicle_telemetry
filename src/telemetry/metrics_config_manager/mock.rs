@@ -79,9 +79,10 @@ impl MetricsConfigManager for MockMetricsConfigManager {
     async fn add_metrics_config(
         &self,
         metrics_config: &[u8],
+        _owner_uid: u32,
     ) -> Result<MetricsConfigUuid, ConfigManagerError> {
         let config: MetricsConfig = protobuf::Message::parse_from_bytes(metrics_config)
-            .map_err(|_| ConfigManagerError::ConfigParseError)?;
+            .map_err(|error| ConfigManagerError::ConfigParseError { error })?;
         *self.num_add_metrics_config_calls.lock() += 1;
         let config_uuid = config.uuid.parse().map_err(|_err| {
             ConfigManagerError::InvalidConfigUuid { uuid: config.uuid.to_owned() }

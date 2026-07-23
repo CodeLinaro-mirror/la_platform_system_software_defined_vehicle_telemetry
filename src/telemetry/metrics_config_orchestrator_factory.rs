@@ -29,30 +29,44 @@ pub(crate) trait MetricsConfigOrchestratorFactory: Send + Sync {
     fn create(
         &self,
         manager_reference: Weak<dyn MetricsConfigManager + Send + Sync>,
-        service_publisher_manager: Arc<dyn ServicePublisherAccessor>,
-        pal: Arc<dyn PlatformAbstractionLayer>,
-        report_ready_callback: Box<dyn Fn(MetricsReport) + Send + Sync + 'static>,
-        status_reporter: Arc<dyn StatusReporter>,
-        dump_manager: Arc<sdv_debug_utils::DebugManager>,
     ) -> Arc<dyn MetricsConfigOrchestrator + Send + Sync>;
 }
 
-pub(crate) struct MetricsConfigOrchestratorFactoryImpl;
+pub(crate) struct MetricsConfigOrchestratorFactoryImpl {
+    service_publisher_manager: Arc<dyn ServicePublisherAccessor>,
+    pal: Arc<dyn PlatformAbstractionLayer>,
+    report_ready_callback: Arc<dyn Fn(MetricsReport) + Send + Sync + 'static>,
+    status_reporter: Arc<StatusReporter>,
+    dump_manager: Arc<sdv_debug_utils::DebugManager>,
+}
+
+impl MetricsConfigOrchestratorFactoryImpl {
+    pub fn new(
+        service_publisher_manager: Arc<dyn ServicePublisherAccessor>,
+        pal: Arc<dyn PlatformAbstractionLayer>,
+        report_ready_callback: impl Fn(MetricsReport) + Send + Sync + 'static,
+        status_reporter: Arc<StatusReporter>,
+        dump_manager: Arc<sdv_debug_utils::DebugManager>,
+    ) -> Self {
+        Self {
+            service_publisher_manager,
+            pal,
+            report_ready_callback: Arc::new(report_ready_callback),
+            status_reporter,
+            dump_manager,
+        }
+    }
+}
 
 impl MetricsConfigOrchestratorFactory for MetricsConfigOrchestratorFactoryImpl {
     fn create(
         &self,
         manager_reference: Weak<dyn MetricsConfigManager + Send + Sync>,
-        service_publisher_manager: Arc<dyn ServicePublisherAccessor>,
-        pal: Arc<dyn PlatformAbstractionLayer>,
-        report_ready_callback: Box<dyn Fn(MetricsReport) + Send + Sync + 'static>,
-        status_reporter: Arc<dyn StatusReporter>,
-        dump_manager: Arc<sdv_debug_utils::DebugManager>,
     ) -> Arc<dyn MetricsConfigOrchestrator + Send + Sync> {
         let manager_reference_clone = Weak::clone(&manager_reference);
         let mc_orchestrator = Arc::new(MetricsConfigOrchestratorImpl::new(
-            service_publisher_manager,
-            pal,
+            Arc::clone(&self.service_publisher_manager),
+            Arc::clone(&self.pal),
             move |config_uuid, _context, compute_order, countdown_latch| {
                 let Some(manager) = manager_reference_clone.upgrade() else {
                     return;
@@ -76,9 +90,9 @@ impl MetricsConfigOrchestratorFactory for MetricsConfigOrchestratorFactoryImpl {
                         });
                 });
             },
-            report_ready_callback,
-            status_reporter,
-            dump_manager,
+            Arc::clone(&self.report_ready_callback),
+            Arc::clone(&self.status_reporter),
+            Arc::clone(&self.dump_manager),
         ));
         mc_orchestrator
     }
