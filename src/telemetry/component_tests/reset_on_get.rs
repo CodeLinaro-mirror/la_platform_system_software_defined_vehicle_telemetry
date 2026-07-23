@@ -162,7 +162,7 @@ parameterized_test!(
         let (manager, mut metrics_report_rx, _status_rx, _temp_dirs) =
             super::create_manager(vec![Arc::new(accessor)]).await;
 
-        manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref()).await.unwrap();
+        manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref(), 0).await.unwrap();
         manager.activate_metrics_config(CONFIG_UUID).await.unwrap();
 
         let mut ds_a = ds_a.await;
@@ -219,7 +219,7 @@ async fn reset_on_get_works_when_reading_is_triggered_independently() {
     let (manager, mut metrics_report_rx, _status_rx, _temp_dirs) =
         super::create_manager(vec![Arc::new(accessor)]).await;
 
-    manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref()).await.unwrap();
+    manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref(), 0).await.unwrap();
     manager.activate_metrics_config(CONFIG_UUID).await.unwrap();
 
     let (mut ds_a, mut ds_b) = (ds_a.await, ds_b.await);
@@ -301,7 +301,7 @@ async fn reset_on_get_works_when_aggregator_chain_triggers_reading() {
     let (manager, mut metrics_report_rx, _status_rx, _temp_dirs) =
         super::create_manager(vec![Arc::new(accessor)]).await;
 
-    manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref()).await.unwrap();
+    manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref(), 0).await.unwrap();
     manager.activate_metrics_config(CONFIG_UUID).await.unwrap();
 
     let mut ds_a = ds_a.await;
@@ -375,7 +375,7 @@ async fn reset_on_get_with_two_reports_in_different_trigger_chains_causes_race_c
     let (manager, mut metrics_report_rx, _status_rx, _temp_dirs) =
         super::create_manager(vec![Arc::new(accessor)]).await;
 
-    manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref()).await.unwrap();
+    manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref(), 0).await.unwrap();
     manager.activate_metrics_config(CONFIG_UUID).await.unwrap();
 
     let (mut ds_a, mut ds_b, mut ds_c) = (ds_a.await, ds_b.await, ds_c.await);
@@ -450,7 +450,7 @@ async fn reset_on_get_with_two_reports_in_same_trigger_chain_causes_race_conditi
     let (manager, mut metrics_report_rx, _status_rx, _temp_dirs) =
         super::create_manager(vec![Arc::new(accessor)]).await;
 
-    manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref()).await.unwrap();
+    manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref(), 0).await.unwrap();
     manager.activate_metrics_config(CONFIG_UUID).await.unwrap();
 
     let (mut ds_a, mut ds_b) = (ds_a.await, ds_b.await);
@@ -519,7 +519,7 @@ async fn reset_on_get_shares_value_in_same_report() {
     let (manager, mut metrics_report_rx, _status_rx, _temp_dirs) =
         super::create_manager(vec![Arc::new(accessor)]).await;
 
-    manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref()).await.unwrap();
+    manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref(), 0).await.unwrap();
     manager.activate_metrics_config(CONFIG_UUID).await.unwrap();
 
     let (mut ds_a, mut ds_b) = (ds_a.await, ds_b.await);
@@ -587,7 +587,7 @@ parameterized_test!(
         let (manager, mut metrics_report_rx, _status_rx, _temp_dirs) =
             super::create_manager(vec![Arc::new(accessor)]).await;
 
-        manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref()).await.unwrap();
+        manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref(), 0).await.unwrap();
         manager.activate_metrics_config(CONFIG_UUID).await.unwrap();
 
         let (mut ds_a, mut ds_b) = (ds_a.await, ds_b.await);
@@ -662,7 +662,7 @@ async fn reset_on_get_shares_all_values_of_aggregator_in_same_report() {
     let (manager, mut metrics_report_rx, _status_rx, _temp_dirs) =
         super::create_manager(vec![Arc::new(accessor)]).await;
 
-    manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref()).await.unwrap();
+    manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref(), 0).await.unwrap();
     manager.activate_metrics_config(CONFIG_UUID).await.unwrap();
 
     let (mut ds_a, mut ds_b) = (ds_a.await, ds_b.await);

@@ -127,6 +127,7 @@ pub trait MetricsConfigOrchestrator {
     async fn initialize_config(
         &self,
         config: &MetricsConfigProto,
+        owner_uid: Option<u32>,
     ) -> Result<(), MetricsConfigOrchestratorError>;
 
     /// Finish lifecycle of Metrics Configuration with the specified uuid.
@@ -289,6 +290,7 @@ impl MetricsConfigOrchestrator for MetricsConfigOrchestratorImpl {
     async fn initialize_config(
         &self,
         config_proto: &MetricsConfigProto,
+        _owner_uid: Option<u32>,
     ) -> Result<(), MetricsConfigOrchestratorError> {
         let activation_timestamp = Timestamp::now();
 
@@ -667,8 +669,8 @@ impl MetricsConfigOrchestratorImpl {
         ) + Send
         + Sync
         + 'static,
-        report_ready_callback: impl Fn(MetricsReport) + Send + Sync + 'static,
-        status_reporter: Arc<dyn StatusReporter>,
+        report_ready_callback: Arc<dyn Fn(MetricsReport) + Send + Sync>,
+        status_reporter: Arc<StatusReporter>,
         dump_manager: Arc<sdv_debug_utils::DebugManager>,
     ) -> Self {
         let message_builder_factory = Arc::new(MessageBuilderFactoryImpl::new());
@@ -699,7 +701,7 @@ impl MetricsConfigOrchestratorImpl {
             )),
             dump_manager,
             finish_trigger_fired_callback: Arc::new(finish_trigger_fired_callback),
-            report_ready_callback: Arc::new(report_ready_callback),
+            report_ready_callback,
             service_publisher_manager,
         }
     }
@@ -1204,7 +1206,7 @@ mod tests {
     use vehicle_hal_property_protos::VehiclePropValue::VehiclePropValue as VehiclePropValueProto;
     use vehicle_hal_property_protos::VehiclePropertyStatus::VehiclePropertyStatus as VehiclePropertyStatusProto;
 
-    use crate::StatusReporterImpl;
+    use crate::StatusReporter;
     use crate::metrics_config_orchestrator::MetricsConfigOrchestratorImpl;
     use crate::metrics_config_orchestrator::descriptor_provider_factory::mock::MockDescriptorProviderFactory;
     use crate::metrics_config_orchestrator::message_builder::mock::MockMessageBuilder;
@@ -2165,7 +2167,7 @@ mod tests {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
         let config = MetricsConfigProto { uuid: INVALID_UUID.to_owned(), ..Default::default() };
 
-        let result = orchestrator.initialize_config(&config).await;
+        let result = orchestrator.initialize_config(&config, None).await;
 
         assert_that!(
             result,
@@ -2182,7 +2184,7 @@ mod tests {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
         let config = create_config_with_duplicate_publisher_name();
 
-        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+        let err = orchestrator.initialize_config(&config, None).await.unwrap_err();
 
         assert_matches!(
             &err,
@@ -2198,7 +2200,7 @@ mod tests {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
         let config = create_config_with_duplicate_trigger_name();
 
-        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+        let err = orchestrator.initialize_config(&config, None).await.unwrap_err();
 
         assert_matches!(
             &err,
@@ -2214,7 +2216,7 @@ mod tests {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
         let config = create_config_with_duplicate_publisher_trigger_name();
 
-        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+        let err = orchestrator.initialize_config(&config, None).await.unwrap_err();
 
         assert_matches!(
             &err,
@@ -2230,7 +2232,7 @@ mod tests {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
         let config = create_config_with_publisher_trigger_cycle();
 
-        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+        let err = orchestrator.initialize_config(&config, None).await.unwrap_err();
 
         assert_matches!(&err, MetricsConfigOrchestratorError::CycledSourcesTriggers);
         assert_eq!(orchestrator.configs.lock().len(), 0);
@@ -2242,7 +2244,7 @@ mod tests {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
         let config = create_config_with_periodic_trigger_cycle();
 
-        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+        let err = orchestrator.initialize_config(&config, None).await.unwrap_err();
 
         assert_matches!(&err, MetricsConfigOrchestratorError::CycledSourcesTriggers);
         assert_eq!(orchestrator.configs.lock().len(), 0);
@@ -2254,7 +2256,7 @@ mod tests {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
         let config = create_config_with_invalid_aggregation_publisher_trigger();
 
-        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+        let err = orchestrator.initialize_config(&config, None).await.unwrap_err();
 
         assert_matches!(
             &err,
@@ -2269,7 +2271,7 @@ mod tests {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
         let config = create_config_with_invalid_data_trigger_publisher();
 
-        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+        let err = orchestrator.initialize_config(&config, None).await.unwrap_err();
 
         assert_matches!(
             &err,
@@ -2284,7 +2286,7 @@ mod tests {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
         let config = create_config_with_invalid_conditional_trigger_parent_trigger();
 
-        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+        let err = orchestrator.initialize_config(&config, None).await.unwrap_err();
 
         assert_matches!(
             &err,
@@ -2299,7 +2301,7 @@ mod tests {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
         let config = create_config_with_duplicate_metrics_report_config_name();
 
-        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+        let err = orchestrator.initialize_config(&config, None).await.unwrap_err();
 
         assert_matches!(
             &err,
@@ -2314,9 +2316,9 @@ mod tests {
     async fn initialize_config_duplicate_uuid_fails() {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
         let (config1, config2) = create_configs_with_duplicate_uuid();
-        orchestrator.initialize_config(&config1).await.unwrap();
+        orchestrator.initialize_config(&config1, None).await.unwrap();
 
-        let err = orchestrator.initialize_config(&config2).await.unwrap_err();
+        let err = orchestrator.initialize_config(&config2, None).await.unwrap_err();
 
         assert_matches!(
             &err,
@@ -2336,7 +2338,7 @@ mod tests {
         config.uuid = CONFIG_UUID.to_string();
         config.expression_nodes.push(NodeProto::new());
 
-        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+        let err = orchestrator.initialize_config(&config, None).await.unwrap_err();
 
         assert_matches!(&err, MetricsConfigOrchestratorError::InvalidExpressionNodes { .. });
         assert_eq!(orchestrator.configs.lock().len(), 0);
@@ -2351,7 +2353,7 @@ mod tests {
             .set_create_callback(|_| Some(PublisherFactoryError::UnknownPublisherType));
         let config = create_valid_config_with_publisher();
 
-        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+        let err = orchestrator.initialize_config(&config, None).await.unwrap_err();
 
         assert_matches!(
             &err,
@@ -2373,7 +2375,7 @@ mod tests {
 
         let config = create_valid_config_with_trigger();
 
-        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+        let err = orchestrator.initialize_config(&config, None).await.unwrap_err();
 
         assert_matches!(
             &err,
@@ -2396,7 +2398,7 @@ mod tests {
         );
         let config = create_valid_config_with_metrics_report_config();
 
-        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+        let err = orchestrator.initialize_config(&config, None).await.unwrap_err();
 
         let (report_config_name, factory_error) = match_unwrap!(
             err,
@@ -2450,7 +2452,7 @@ mod tests {
 
         let config = create_valid_config_with_dependencies();
 
-        orchestrator.initialize_config(&config).await.unwrap();
+        orchestrator.initialize_config(&config, None).await.unwrap();
 
         let expected_calls = vec![
             SERVICE_PUBLISHER_NAME,
@@ -2507,7 +2509,7 @@ mod tests {
         config.uuid = CONFIG_UUID.to_string();
         SOME_TRIGGER_NAME.clone_into(&mut config.start_trigger_name);
 
-        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+        let err = orchestrator.initialize_config(&config, None).await.unwrap_err();
 
         assert_matches!(
             &err,
@@ -2524,7 +2526,7 @@ mod tests {
         config.uuid = CONFIG_UUID.to_string();
         SOME_TRIGGER_NAME.clone_into(&mut config.stop_trigger_name);
 
-        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+        let err = orchestrator.initialize_config(&config, None).await.unwrap_err();
 
         assert_matches!(
             &err,
@@ -2541,7 +2543,7 @@ mod tests {
         config.uuid = CONFIG_UUID.to_string();
         SOME_TRIGGER_NAME.clone_into(&mut config.deactivate_trigger_name);
 
-        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+        let err = orchestrator.initialize_config(&config, None).await.unwrap_err();
 
         assert_matches!(
             &err,
@@ -2556,7 +2558,7 @@ mod tests {
 
         let config = create_config_with_end_trigger_only();
 
-        let err = orchestrator.initialize_config(&config).await.unwrap_err();
+        let err = orchestrator.initialize_config(&config, None).await.unwrap_err();
 
         assert_matches!(&err, MetricsConfigOrchestratorError::NoStartTriggerDefined);
     }
@@ -2662,7 +2664,7 @@ mod tests {
         config.sources.push(publisher);
 
         // Initialize config.
-        orchestrator.initialize_config(&config).await.unwrap();
+        orchestrator.initialize_config(&config, None).await.unwrap();
 
         // Fire twice to verify that the second fire event is ignored.
         start_trigger_mock.fire().await;
@@ -2723,7 +2725,7 @@ mod tests {
         config.metrics_report_configs.push(metrics_report_config);
 
         // Initialize config.
-        orchestrator.initialize_config(&config).await.unwrap();
+        orchestrator.initialize_config(&config, None).await.unwrap();
 
         // Verify that the report generator was activated.
         assert_eq!(num_calls.load(Ordering::Acquire), 1);
@@ -2814,7 +2816,7 @@ mod tests {
         config.triggers.push(service_data_trigger);
 
         // Initialize config.
-        orchestrator.initialize_config(&config).await.unwrap();
+        orchestrator.initialize_config(&config, None).await.unwrap();
 
         // Verify that service publisher was activated first.
         let expected_activations = vec![
@@ -2831,7 +2833,7 @@ mod tests {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
         let config = create_valid_config_with_known_protobuf_type();
 
-        orchestrator.initialize_config(&config).await.unwrap();
+        orchestrator.initialize_config(&config, None).await.unwrap();
     }
 
     #[sdv_telemetry_test_utils::timeout]
@@ -2859,7 +2861,7 @@ mod tests {
         config.triggers.push(finish_trigger_proto);
 
         // Initialize config.
-        orchestrator.initialize_config(&config).await.unwrap();
+        orchestrator.initialize_config(&config, None).await.unwrap();
 
         // Fire finish trigger. This should finish the config.
         finish_trigger_mock.fire().await;
@@ -2932,7 +2934,7 @@ mod tests {
             ]);
 
             // Initialize config.
-            orchestrator.initialize_config(&config).await.unwrap();
+            orchestrator.initialize_config(&config, None).await.unwrap();
 
             // Verify that publishers were activated and data collection has been started for
             // those which start trigger depends on. Activation order of start aggregation and
@@ -3013,12 +3015,12 @@ mod tests {
         // Create components of publisher factory
         let service_adapter = Arc::new(ServiceAdapterImpl::new(
             Arc::new(MockServicePublisherAccessor::new()),
-            Arc::new(StatusReporterImpl::new(|_| {})),
+            Arc::new(StatusReporter::new(|_| {})),
         ));
         let node_evaluation_context_factory = Arc::new(NodeEvaluationContextFactoryImpl::new(
             sdv_telemetry_platform_abstraction_layer::new_stub_pal(),
         ));
-        let status_reporter = Arc::new(StatusReporterImpl::new(|_| {}));
+        let status_reporter = Arc::new(StatusReporter::new(|_| {}));
 
         // Create publisher factory
         orchestrator.publisher_factory = Box::new(PublisherFactoryImpl::new(
@@ -3050,7 +3052,7 @@ mod tests {
         config.descriptor_protos = create_test_file_descriptor_protos();
 
         // Initialize config
-        orchestrator.initialize_config(&config).await.unwrap();
+        orchestrator.initialize_config(&config, None).await.unwrap();
 
         // Start data collection
         start_trigger_mock.fire().await;
@@ -3171,7 +3173,7 @@ mod tests {
         config.triggers.extend([start_trigger_proto, end_trigger_proto, finish_trigger_proto]);
 
         // Initialize config.
-        orchestrator.initialize_config(&config).await.unwrap();
+        orchestrator.initialize_config(&config, None).await.unwrap();
 
         // Store metrics config Rust object.
         let metrics_config = Arc::clone(&orchestrator.configs.lock()[&CONFIG_UUID]);
@@ -3308,7 +3310,7 @@ mod tests {
         config.triggers.extend([start_trigger_proto, end_trigger_proto, finish_trigger_proto]);
 
         // Initialize config.
-        orchestrator.initialize_config(&config).await.unwrap();
+        orchestrator.initialize_config(&config, None).await.unwrap();
 
         // Store metrics config Rust object.
         let metrics_config = Arc::clone(&orchestrator.configs.lock()[&*CONFIG_UUID]);
@@ -3413,7 +3415,7 @@ mod tests {
         let config = create_config_with_aggregation_publisher_expression_nodes();
 
         // Initialize config.
-        orchestrator.initialize_config(&config).await.unwrap();
+        orchestrator.initialize_config(&config, None).await.unwrap();
 
         // Start data collection
         start_trigger_mock.fire().await;
@@ -3597,7 +3599,7 @@ mod tests {
     async fn validate_config_duplicate_uuid_fails() {
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
         let (config1, config2) = create_configs_with_duplicate_uuid();
-        orchestrator.initialize_config(&config1).await.unwrap();
+        orchestrator.initialize_config(&config1, None).await.unwrap();
 
         let err = orchestrator.validate_config(&config2).await.unwrap_err();
 

@@ -150,7 +150,7 @@ pub(crate) struct ServiceAdapterImpl {
             ),
         >,
     >,
-    status_reporter: Arc<dyn StatusReporter>,
+    status_reporter: Arc<StatusReporter>,
 }
 
 impl ServiceSubscriptionType {
@@ -485,7 +485,7 @@ impl ServiceAdapter for ServiceAdapterImpl {
 impl ServiceAdapterImpl {
     pub(super) fn new(
         service_publisher_manager: Arc<dyn ServicePublisherAccessor>,
-        status_reporter: Arc<dyn StatusReporter>,
+        status_reporter: Arc<StatusReporter>,
     ) -> Self {
         Self {
             next_subscription_id: SequenceNumber::new(),
@@ -567,7 +567,7 @@ pub(super) mod tests {
     use std::assert_matches;
     use tokio::sync::mpsc;
 
-    use crate::StatusReporterImpl;
+    use crate::StatusReporter;
     use crate::mock_service_publisher_accessor::MockServicePublisherAccessor;
 
     const ERROR_MESSAGE: &str = "Error 42";
@@ -587,7 +587,7 @@ pub(super) mod tests {
     ) -> Arc<ServiceAdapterImpl> {
         Arc::new(ServiceAdapterImpl::new(
             accessor,
-            Arc::new(StatusReporterImpl::new(|err| {
+            Arc::new(StatusReporter::new(|err| {
                 panic!("Unexpected error: {err:?}");
             })),
         ))
@@ -975,7 +975,7 @@ pub(super) mod tests {
             let accessor = Arc::new(MockServicePublisherAccessor::new());
             let service_adapter = Arc::new(ServiceAdapterImpl::new(
                 Arc::<MockServicePublisherAccessor>::clone(&accessor),
-                Arc::new(StatusReporterImpl::new(|err| {
+                Arc::new(StatusReporter::new(|err| {
                     panic!("Unexpected error: {err:?}");
                 })),
             ));
@@ -1237,7 +1237,7 @@ pub(super) mod tests {
         let (tx, rx) = oneshot_callback();
         let service_adapter = Arc::new(ServiceAdapterImpl::new(
             Arc::clone(&accessor) as Arc<dyn ServicePublisherAccessor>,
-            Arc::new(StatusReporterImpl::new(tx)),
+            Arc::new(StatusReporter::new(tx)),
         ));
 
         service_adapter
@@ -1284,7 +1284,7 @@ pub(super) mod tests {
         let (tx, rx) = oneshot_callback();
         let service_adapter = Arc::new(ServiceAdapterImpl::new(
             Arc::clone(&accessor) as Arc<dyn ServicePublisherAccessor>,
-            Arc::new(StatusReporterImpl::new(tx)),
+            Arc::new(StatusReporter::new(tx)),
         ));
 
         service_adapter
@@ -1346,7 +1346,7 @@ mod tests_with_mockall {
     use std::{sync::LazyLock, time::Duration};
     use tokio::time::sleep;
 
-    use crate::StatusReporterImpl;
+    use crate::StatusReporter;
 
     const SERVICE_NAME: &str = "service";
 
@@ -1360,7 +1360,7 @@ mod tests_with_mockall {
     ) -> Arc<ServiceAdapterImpl> {
         Arc::new(ServiceAdapterImpl::new(
             accessor,
-            Arc::new(StatusReporterImpl::new(|status| {
+            Arc::new(StatusReporter::new(|status| {
                 panic!("Unexpected status: {status:?}");
             })),
         ))

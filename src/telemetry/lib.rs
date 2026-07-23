@@ -54,8 +54,9 @@ use crate::metrics_config_manager::MetricsConfigManager;
 use crate::metrics_config_manager::MetricsConfigManagerImpl;
 use crate::metrics_config_orchestrator_factory::MetricsConfigOrchestratorFactoryImpl;
 use crate::metrics_report_listener::MetricsReportListener;
-use crate::status_listener::{StatusListener, StatusListenerImpl};
-use crate::status_reporter::StatusReporterImpl;
+use crate::status_listener::StatusListener;
+use crate::status_listener::StatusListenerImpl;
+use crate::status_reporter::StatusReporter;
 
 const ACTIVE_CONFIGS_DATA_DIR: &str = "telemetry/active_configs";
 const INACTIVE_CONFIGS_DATA_DIR: &str = "telemetry/inactive_configs";
@@ -114,20 +115,24 @@ impl SdvTelemetryService {
         let status_listener = Arc::new(StatusListenerImpl::new());
         let status_listener_clone = Arc::clone(&status_listener);
 
-        let status_reporter = Arc::new(StatusReporterImpl::new(move |status| {
+        let status_reporter = Arc::new(StatusReporter::new(move |status| {
             status_listener_clone.send_misc_status(status);
         }));
+
+        let orchestrator_factory = Box::new(MetricsConfigOrchestratorFactoryImpl::new(
+            service_publisher_manager,
+            pal,
+            move |report| report_listener.on_report_ready(report),
+            Arc::clone(&status_reporter),
+            Arc::clone(&dump_manager),
+        ));
 
         let config_manager = MetricsConfigManagerImpl::new(
             active_dir_path,
             inactive_dir_path,
             config_store_size,
-            service_publisher_manager,
-            pal,
-            move |report| report_listener.on_report_ready(report),
-            status_reporter,
-            Box::new(MetricsConfigOrchestratorFactoryImpl),
-            Arc::clone(&dump_manager),
+            &status_reporter,
+            orchestrator_factory,
         )
         .await;
 
@@ -153,11 +158,15 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
     ) -> binder::Result<()> {
         let metrics_config = metrics_config.to_owned();
         let data_reference = Arc::downgrade(&self.data);
+        let owner_uid = binder::ThreadState::get_calling_uid();
         tokio::spawn(async move {
             // Add metrics config and report any errors to client
             let Some(data) = data_reference.upgrade() else { return };
-            let (status_code, status_message) =
-                data.metrics_config_manager.add_metrics_config(&metrics_config).await.map_or_else(
+            let (status_code, status_message) = data
+                .metrics_config_manager
+                .add_metrics_config(&metrics_config, owner_uid)
+                .await
+                .map_or_else(
                     |e| {
                         error!("Unable to add Metrics Config: {e:?}");
                         e.into_error_code_and_message()

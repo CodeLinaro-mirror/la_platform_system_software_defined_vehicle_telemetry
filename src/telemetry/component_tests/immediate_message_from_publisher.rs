@@ -303,7 +303,7 @@ async fn report_is_generated_when_publisher_publishes_immediately() {
     .await;
 
     let config = make_metrics_config();
-    manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref()).await.unwrap();
+    manager.add_metrics_config(config.write_to_bytes().unwrap().as_ref(), 0).await.unwrap();
     manager.activate_metrics_config(CONFIG_UUID).await.unwrap();
 
     let mut metrics_reports = metrics_report_rx.take(2).collect::<Vec<_>>().await;
