@@ -89,13 +89,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let configurable_publisher_registry = Arc::new(ConfigurablePublisherRegistry::new());
 
     // Add all service publishers to the manager in order of priority
-    let service_publishers = vec![
-        Arc::clone(&configurable_publisher_registry) as Arc<dyn ServicePublisherAccessor>,
+    let service_publishers = [
+        Some(Arc::clone(&configurable_publisher_registry) as Arc<dyn ServicePublisherAccessor>),
         #[cfg(feature = "comms_stack")]
-        create_comms_stack_accessor(&dump_manager),
+        Some(create_comms_stack_accessor(&dump_manager)),
         #[cfg(feature = "vehicle_properties")]
-        create_vehicle_property_accessor(),
-    ];
+        sdv_telemetry_flags::vehicle_properties_enabled().then(create_vehicle_property_accessor),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
 
     // Create Service Publisher Manager
     let service_publisher_manager_impl = Arc::new(ServicePublisherManager::new(service_publishers));

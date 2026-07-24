@@ -93,6 +93,7 @@ rust_binary {
     ],
     rustlibs: [
         // keep-sorted start
+        "libsdv_telemetry_flags",
         "libsdv_telemetry_platform_abstraction_layer_ivi",
         "libsdv_telemetry_vehicle_property_accessor",
         // keep-sorted end
