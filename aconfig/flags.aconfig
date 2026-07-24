@@ -39,3 +39,10 @@ flag {
     description: "Support for topics and topic-based source identifier syntax in SDV Telemetry."
     bug: "498195486"
 }
+
+flag {
+    name: "vehicle_properties_enabled"
+    namespace: "car_sdv"
+    description: "Support VHAL vehicle properties as a data source in Telemetry"
+    bug: "537243385"
+}
