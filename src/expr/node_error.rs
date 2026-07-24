@@ -20,6 +20,7 @@ use sdv_telemetry_service_publisher_accessor::ServicePublisherAccessorError;
 use std::sync::Arc;
 
 use crate::dynamic_message::ProtobufConversionError;
+use crate::node_value_type::NodeValueType;
 
 /// A wrapper for NodeEvaluationError containing index of the node causing it
 #[derive(thiserror::Error, Debug)]
@@ -78,6 +79,26 @@ pub enum NodeEvaluationError {
     FunctionLeafNodeNotSupported,
     #[error("Function node did not have valid arguments: {error}")]
     FunctionLeafNodeArgumentError { error: FunctionLeafNodeArgumentError },
+
+    // Errors related to MessageBuilderNode.
+    #[error("MessageBuilderNode message_type is not set")]
+    MessageBuilderNodeMessageTypeNotSet,
+    #[error("MessageBuilderNode message descriptor not found: '{message_type}'")]
+    MessageBuilderNodeDescriptorNotFound { message_type: String },
+    #[error("MessageBuilderNode field_name is not set")]
+    MessageBuilderNodeFieldNameNotSet,
+    #[error("MessageBuilderNode duplicate field assignment of '{field_name}'")]
+    MessageBuilderNodeDuplicateFieldAssignment { field_name: String },
+    #[error("MessageBuilderNode expression_node_index is not set for '{field_name}'")]
+    MessageBuilderNodeExpressionNodeNotSet { field_name: String },
+    #[error(
+        "MessageBuilderNode field assignment for '{field_name}' expects type {expected:?}, got {actual:?}"
+    )]
+    MessageBuilderNodeFieldAssignmentTypeMismatch {
+        field_name: String,
+        expected: NodeValueType,
+        actual: NodeValueType,
+    },
 
     // error related to CombinationNode
     #[error("Combination node does not set operator")]

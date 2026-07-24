@@ -13,16 +13,21 @@
 // limitations under the License.
 use futures::future::BoxFuture;
 use protobuf::reflect::MessageDescriptor;
+use sdv_telemetry_proto_rust::expression::MessageBuilderNode as MessageBuilderNodeProto;
+use sdv_telemetry_proto_rust::expression::message_builder_node::FieldAssignment as FieldAssignmentProto;
 use sdv_telemetry_proto_rust::expression::{
     FunctionLeafNode as FunctionLeafNodeProto, Node as NodeProto,
     function_leaf_node::Function_type as FunctionLeafNodeTypeProto,
     get_current_timestamp_function::TimeSource as TimeSourceProto,
     node::Node_type as NodeTypeProto,
 };
+use sdv_telemetry_utils::descriptor_utils::FileDescriptorsAndWkts;
+use std::collections::HashMap;
 use std::marker::{Send, Sync};
 use std::sync::Arc;
 
 use crate::dynamic_message::DynamicMessage;
+use crate::node::DynamicMessageBuilder;
 use crate::node::{FunctionType, Node, TimeSource};
 use crate::node_error::{
     DescriptorProviderError, FunctionLeafNodeArgumentError,
@@ -67,6 +72,9 @@ downcast_rs::impl_downcast!(NodeFactory);
 pub struct NodeFactoryValidateContext<'a> {
     /// Provides descriptors of published data for AST validation and evaluation.
     pub descriptor_provider: &'a dyn DescriptorProvider,
+
+    /// Provides all file descriptors and well known types known to the metrics config.
+    pub file_descriptors: &'a FileDescriptorsAndWkts,
 }
 
 /// Provides necessary information for node creation.
@@ -76,6 +84,12 @@ pub struct NodeFactoryCreateContext<'a> {
 
     /// Provides descriptors of published data for AST validation and evaluation.
     pub descriptor_provider: &'a dyn DescriptorProvider,
+
+    /// Provides all file descriptors and well known types known to the metrics config.
+    pub file_descriptors: &'a FileDescriptorsAndWkts,
+
+    /// Provides constructor for dynamic messages.
+    pub dynamic_message_builder: DynamicMessageBuilder,
 }
 
 /// Context for node validation or creation.
@@ -93,6 +107,14 @@ impl<'a> NodeFactoryContext<'a> {
         match self {
             Self::Validate(context) => context.descriptor_provider,
             Self::Create(context) => context.descriptor_provider,
+        }
+    }
+
+    /// Returns the file descriptors and well known types.
+    pub fn file_descriptors(&self) -> &'a FileDescriptorsAndWkts {
+        match self {
+            Self::Validate(context) => context.file_descriptors,
+            Self::Create(context) => context.file_descriptors,
         }
     }
 }
@@ -296,6 +318,93 @@ impl NodeFactoryImpl {
                     Ok(Arc::new(Node::Combination { operator: op.clone(), left, right }))
                 })?
             } // match arm `Some(CombinationNode)`
+            Some(NodeTypeProto::MessageBuilderNode(MessageBuilderNodeProto {
+                message_type,
+                field_assignments: field_assignment_protos,
+                special_fields: _,
+            })) => {
+                if !sdv_telemetry_flags::message_builder_node_enabled() {
+                    return Err(NodeError {
+                        index,
+                        err: NodeEvaluationError::NodeTypeNotSupported,
+                    });
+                }
+
+                let Some(message_type) =
+                    message_type.as_ref().filter(|message_type| !message_type.is_empty())
+                else {
+                    return Err(NodeError {
+                        index,
+                        err: NodeEvaluationError::MessageBuilderNodeMessageTypeNotSet,
+                    });
+                };
+
+                let Some(message_descriptor) =
+                    context.file_descriptors().find_message_by_full_name(message_type)
+                else {
+                    return Err(NodeError {
+                        index,
+                        err: NodeEvaluationError::MessageBuilderNodeDescriptorNotFound {
+                            message_type: message_type.to_owned(),
+                        },
+                    });
+                };
+
+                let mut field_assignments = HashMap::new();
+                for field_assignment in field_assignment_protos {
+                    let (field_name, node) = Self::visit_field_assignment(
+                        field_assignment,
+                        &message_descriptor,
+                        index,
+                        |child_index, parent_index| {
+                            Self::visit(
+                                child_index,
+                                parent_index,
+                                proto_nodes,
+                                visit_info,
+                                nodes,
+                                node_value_types,
+                                context,
+                            )
+                            .map(|child_node| (child_node, node_value_types[child_index].as_ref()))
+                        },
+                    )?;
+                    if field_assignments.insert(field_name.clone(), node).is_some() {
+                        return Err(NodeError {
+                            index,
+                            err: NodeEvaluationError::MessageBuilderNodeDuplicateFieldAssignment {
+                                field_name,
+                            },
+                        });
+                    }
+                }
+
+                node_value_types[index] =
+                    Some(NodeValueType::Message { descriptor: Some(message_descriptor.clone()) });
+
+                Self::maybe_create_node(nodes, index, context, |context| {
+                    let field_assignments = field_assignments
+                        .into_iter()
+                        .map(|(field_name, node)| {
+                            // When creating (as opposed to validating) nodes, `visit` is guaranteed
+                            // to return a `Result<Some<Node>, _>`, which means that `node` is
+                            // definitely set. Combination nodes have similar assertions, but those
+                            // are checked only later in `Node::evaluate_with_state` instead of
+                            // within `visit`.
+                            //
+                            // TODO: It would, of course, be better to encode this invariant in the
+                            // type system (both for combination nodes and message builder nodes).
+                            let node = node.unwrap();
+                            (field_name, node)
+                        })
+                        .collect::<HashMap<_, _>>();
+                    Ok(Arc::new(Node::MessageBuilder {
+                        field_assignments,
+                        descriptor: message_descriptor,
+                        dynamic_message_builder: context.dynamic_message_builder,
+                    }))
+                })?
+            } // match arm `Some(MessageBuilderNode)`
             Some(_) => {
                 return Err(NodeError { index, err: NodeEvaluationError::NodeTypeNotSupported });
             }
@@ -345,6 +454,69 @@ impl NodeFactoryImpl {
             }
             _ => Err(NodeEvaluationError::FunctionLeafNodeNotSupported),
         }
+    }
+
+    fn visit_field_assignment<'a>(
+        FieldAssignmentProto { field_name, expression_node_index, special_fields: _ }: &FieldAssignmentProto,
+        message_descriptor: &MessageDescriptor,
+        node_index: usize,
+        // Self::visit, but with most arguments pre-bound, except for child_index and parent_index
+        // (this is so that we can pass fewer arguments to this function).
+        visit: impl FnOnce(
+            usize,
+            Option<usize>,
+        ) -> Result<(Option<Arc<Node>>, Option<&'a NodeValueType>), NodeError>,
+    ) -> Result<(String, Option<Arc<Node>>), NodeError> {
+        let Some(field_name) = field_name.as_ref().filter(|field_name| !field_name.is_empty())
+        else {
+            return Err(NodeError {
+                index: node_index,
+                err: NodeEvaluationError::MessageBuilderNodeFieldNameNotSet,
+            });
+        };
+
+        let Some(field_descriptor) = message_descriptor.field_by_name(field_name) else {
+            return Err(NodeError {
+                index: node_index,
+                err: NodeEvaluationError::FieldNotFound {
+                    field_name: field_name.to_owned(),
+                    message_name: message_descriptor.name().to_owned(),
+                },
+            });
+        };
+
+        let Some(child_index) = expression_node_index.map(|idx| idx as usize) else {
+            return Err(NodeError {
+                index: node_index,
+                err: NodeEvaluationError::MessageBuilderNodeExpressionNodeNotSet {
+                    field_name: field_name.to_owned(),
+                },
+            });
+        };
+
+        let (child_node, child_type) = visit(child_index, Some(node_index))?;
+
+        let expected_type = field_descriptor
+            .runtime_field_type()
+            .get_node_value_type()
+            .map_err(|err| NodeError { index: node_index, err })?;
+
+        // The `child_type` can be `None` if it is, e.g., dependent on the type of a not-yet
+        // available data tunnel publisher.
+        if let Some(child_type) = child_type {
+            if !expected_type.is_compatible(child_type) {
+                return Err(NodeError {
+                    index: node_index,
+                    err: NodeEvaluationError::MessageBuilderNodeFieldAssignmentTypeMismatch {
+                        field_name: field_name.to_owned(),
+                        expected: expected_type.to_owned(),
+                        actual: child_type.to_owned(),
+                    },
+                });
+            }
+        }
+
+        Ok((field_name.to_owned(), child_node))
     }
 
     /// If `context` is `Create`, calls `create_node_func` to create a Rust Node,
@@ -476,17 +648,30 @@ mod tests {
     use super::*;
 
     use googletest::assert_that;
+    use googletest::matcher::Matcher;
+    use googletest::matchers::all;
     use googletest::matchers::anything;
-    use googletest::matchers::{elements_are, eq, ok, some};
+    use googletest::matchers::elements_are;
+    use googletest::matchers::eq;
+    use googletest::matchers::err;
+    use googletest::matchers::none;
+    use googletest::matchers::ok;
+    use googletest::matchers::pat;
+    use googletest::matchers::predicate;
+    use googletest::matchers::result_of;
+    use googletest::matchers::some;
+    use googletest::matchers::unordered_elements_are;
     use protobuf::{EnumOrUnknown, MessageFull};
     use sdv_telemetry_proto_rust::expression::combination_node::{
         ArithmeticOperator, LogicalOperator, Operator as OperatorProto, RelationalOperator,
         RoundingOperator,
     };
+    use sdv_telemetry_proto_rust::expression::constant_leaf_node::Node_value as NodeValueProto;
     use sdv_telemetry_proto_rust::expression::{
         CombinationNode, ConstantLeafNode, FieldLeafNode, Node as NodeProto,
     };
-    use sdv_telemetry_test_proto::test_message::TestMessage;
+    use sdv_telemetry_test_proto::test_message::{TestMessage, TestNestedMessage};
+    use sdv_telemetry_test_utils::derefs_to;
     use sdv_telemetry_test_utils::parameterized_test;
     use std::assert_matches;
     use std::sync::LazyLock;
@@ -509,15 +694,50 @@ mod tests {
         descriptor_provider
     });
 
+    static TEST_FDS: LazyLock<FileDescriptorsAndWkts> = LazyLock::new(|| {
+        FileDescriptorsAndWkts::try_from(vec![
+            TestMessage::descriptor().file_descriptor().proto().to_owned(),
+        ])
+        .unwrap()
+    });
+
+    static EMPTY_FDS: LazyLock<FileDescriptorsAndWkts> =
+        LazyLock::new(|| FileDescriptorsAndWkts::try_from(vec![]).unwrap());
+
+    fn descriptor_eq<'a>(expected: MessageDescriptor) -> impl Matcher<&'a MessageDescriptor> {
+        let expected_name = expected.full_name().to_owned();
+        all!(
+            predicate(move |actual: &MessageDescriptor| { actual.proto() == expected.proto() }),
+            result_of!(move |actual: &'a MessageDescriptor| actual.full_name(), eq(expected_name))
+        )
+    }
+
     fn make_create_context() -> NodeFactoryCreateContext<'static> {
-        NodeFactoryCreateContext {
-            message_provider: Arc::new(MockMessageProvider::new()),
-            descriptor_provider: &*TEST_DESCRIPTOR_PROVIDER,
-        }
+        make_create_context_with_fds(&EMPTY_FDS)
     }
 
     fn make_validate_context() -> NodeFactoryValidateContext<'static> {
-        NodeFactoryValidateContext { descriptor_provider: &*TEST_DESCRIPTOR_PROVIDER }
+        make_validate_context_with_fds(&EMPTY_FDS)
+    }
+
+    fn make_create_context_with_fds<'a>(
+        file_descriptors: &'a FileDescriptorsAndWkts,
+    ) -> NodeFactoryCreateContext<'a> {
+        NodeFactoryCreateContext {
+            message_provider: Arc::new(MockMessageProvider::new()),
+            descriptor_provider: &*TEST_DESCRIPTOR_PROVIDER,
+            dynamic_message_builder: mock_dynamic_message_builder,
+            file_descriptors,
+        }
+    }
+
+    fn make_validate_context_with_fds<'a>(
+        file_descriptors: &'a FileDescriptorsAndWkts,
+    ) -> NodeFactoryValidateContext<'a> {
+        NodeFactoryValidateContext {
+            descriptor_provider: &*TEST_DESCRIPTOR_PROVIDER,
+            file_descriptors,
+        }
     }
 
     /// Create a combination node with two leaf nodes.
@@ -1295,7 +1515,10 @@ mod tests {
         descriptor_provider
             .error_provider
             .replace(Box::new(|| DescriptorProviderError::InvalidPublisherName));
-        let context = NodeFactoryValidateContext { descriptor_provider: &descriptor_provider };
+        let context = NodeFactoryValidateContext {
+            descriptor_provider: &descriptor_provider,
+            file_descriptors: &EMPTY_FDS,
+        };
 
         let mut node = NodeProto::new();
         let mut field_leaf = FieldLeafNode::new();
@@ -1614,5 +1837,406 @@ mod tests {
         for (actual_type, expected_type) in node_value_types.into_iter().zip(expected_types) {
             assert_eq!(actual_type, Some(expected_type));
         }
+    }
+
+    fn constant_proto(val: NodeValueProto) -> NodeProto {
+        NodeProto {
+            node_type: Some(NodeTypeProto::ConstantLeafNode(ConstantLeafNode {
+                node_value: Some(val),
+                ..Default::default()
+            })),
+            ..Default::default()
+        }
+    }
+
+    fn message_builder_proto(
+        message_type: Option<&str>,
+        field_assignments: Vec<FieldAssignmentProto>,
+    ) -> NodeProto {
+        NodeProto {
+            node_type: Some(NodeTypeProto::MessageBuilderNode(MessageBuilderNodeProto {
+                message_type: message_type.map(ToOwned::to_owned),
+                field_assignments,
+                ..Default::default()
+            })),
+            ..Default::default()
+        }
+    }
+
+    fn field_assignment_proto(
+        field_name: Option<&str>,
+        index: Option<u32>,
+    ) -> FieldAssignmentProto {
+        FieldAssignmentProto {
+            field_name: field_name.map(ToOwned::to_owned),
+            expression_node_index: index,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn create_nodes_message_builder_node_success() {
+        sdv_telemetry_flags::set_message_builder_node_enabled(true);
+
+        let proto_nodes = vec![
+            constant_proto(NodeValueProto::BoolValue(true)),
+            constant_proto(NodeValueProto::Int32Value(42)),
+            message_builder_proto(Some("google.sdv.telemetry.test.TestNestedMessage"), vec![]),
+            message_builder_proto(
+                Some("google.sdv.telemetry.test.TestMessage"),
+                vec![
+                    field_assignment_proto(Some("bool_field"), Some(0)),
+                    field_assignment_proto(Some("int_field"), Some(1)),
+                    // Int -> Float conversions are allowed.
+                    field_assignment_proto(Some("float_field"), Some(1)),
+                    field_assignment_proto(Some("message_field"), Some(2)),
+                    // Message -> Any conversions are allowed.
+                    field_assignment_proto(Some("any_field"), Some(2)),
+                ],
+            ),
+        ];
+
+        let factory = NodeFactoryImpl::new();
+        let context = make_create_context_with_fds(&TEST_FDS);
+        let create_result = factory.create_nodes(&proto_nodes, &context);
+
+        let constant_int_42_matcher =
+            || pat!(Node::ConstantLeaf { value: eq(&NodeValue::Int32(42)) });
+        let constant_bool_true_matcher =
+            || pat!(Node::ConstantLeaf { value: eq(&NodeValue::Bool(true)) });
+        let nested_message_matcher = || {
+            pat!(Node::MessageBuilder {
+                descriptor: descriptor_eq(TestNestedMessage::descriptor()),
+                field_assignments: unordered_elements_are![],
+                ..
+            })
+        };
+        assert_that!(
+            create_result,
+            ok((
+                // nodes
+                elements_are![
+                    derefs_to(constant_bool_true_matcher()),
+                    derefs_to(constant_int_42_matcher()),
+                    derefs_to(nested_message_matcher()),
+                    derefs_to(pat!(Node::MessageBuilder {
+                        descriptor: descriptor_eq(TestMessage::descriptor()),
+                        field_assignments: unordered_elements_are![
+                            (eq("bool_field"), derefs_to(constant_bool_true_matcher())),
+                            (eq("int_field"), derefs_to(constant_int_42_matcher())),
+                            (eq("float_field"), derefs_to(constant_int_42_matcher())),
+                            (eq("message_field"), derefs_to(nested_message_matcher())),
+                            (eq("any_field"), derefs_to(nested_message_matcher())),
+                        ],
+                        ..
+                    }))
+                ],
+                // node types
+                elements_are![
+                    some(eq(&NodeValueType::Bool)),
+                    some(eq(&NodeValueType::Int)),
+                    some(pat!(NodeValueType::Message {
+                        descriptor: some(descriptor_eq(TestNestedMessage::descriptor())),
+                    })),
+                    some(pat!(NodeValueType::Message {
+                        descriptor: some(descriptor_eq(TestMessage::descriptor())),
+                    })),
+                ]
+            ))
+        );
+    }
+
+    #[test]
+    fn create_nodes_message_builder_node_flag_disabled_fails() {
+        sdv_telemetry_flags::set_message_builder_node_enabled(false);
+
+        let proto_nodes =
+            vec![message_builder_proto(Some("google.sdv.telemetry.test.TestMessage"), vec![])];
+
+        let factory = NodeFactoryImpl::new();
+        let context = make_create_context_with_fds(&EMPTY_FDS);
+        let result = factory.create_nodes(&proto_nodes, &context);
+
+        assert_that!(
+            result,
+            err(pat!(NodeError { err: pat!(NodeEvaluationError::NodeTypeNotSupported), .. }))
+        );
+    }
+
+    parameterized_test!(
+        #[test]
+        create_nodes_message_builder_node_field_assignment_fails,
+
+        |child_node_proto: NodeProto, field_name: &str, index: Option<u32>, matcher| {
+            sdv_telemetry_flags::set_message_builder_node_enabled(true);
+
+            let proto_nodes = vec![
+                child_node_proto,
+                message_builder_proto(
+                    Some("google.sdv.telemetry.test.TestMessage"),
+                    vec![field_assignment_proto(Some(field_name), index)],
+                ),
+            ];
+
+            let factory = NodeFactoryImpl::new();
+            let create_context = make_create_context_with_fds(&TEST_FDS);
+            let create_result = factory.create_nodes(&proto_nodes, &create_context);
+            assert_that!(create_result, matcher);
+        },
+
+        field_name_not_set: (
+            constant_proto(NodeValueProto::Int32Value(42)),
+            "",
+            Some(0),
+            err(pat!(NodeError {
+                err: pat!(NodeEvaluationError::MessageBuilderNodeFieldNameNotSet),
+                ..
+            })),
+        ),
+        expression_node_index_not_set: (
+            constant_proto(NodeValueProto::Int32Value(42)),
+            "int_field",
+            None,
+            err(pat!(NodeError {
+                err: pat!(NodeEvaluationError::MessageBuilderNodeExpressionNodeNotSet { field_name: "int_field" }),
+                ..
+            })),
+        ),
+        expression_node_index_out_of_bounds: (
+            constant_proto(NodeValueProto::Int32Value(42)),
+            "int_field",
+            Some(999),
+            err(pat!(NodeError {
+                err: pat!(NodeEvaluationError::IndexOutOfBound { n: eq(&2) }),
+                ..
+            })),
+        ),
+        primitive_type_mismatch: (
+            constant_proto(NodeValueProto::BoolValue(true)),
+            "int_field",
+            Some(0),
+            err(pat!(NodeError {
+                err: pat!(NodeEvaluationError::MessageBuilderNodeFieldAssignmentTypeMismatch {
+                    field_name: eq("int_field"),
+                    expected: pat!(NodeValueType::Int),
+                    actual: pat!(NodeValueType::Bool),
+                }),
+                ..
+            })),
+        ),
+        wrong_message_type_mismatch: (
+            message_builder_proto(Some("google.sdv.telemetry.test.TestMessage"), vec![]),
+            "message_field",
+            Some(0),
+            err(pat!(NodeError {
+                err: pat!(NodeEvaluationError::MessageBuilderNodeFieldAssignmentTypeMismatch {
+                    field_name: eq("message_field"),
+                    expected: pat!(NodeValueType::Message { .. }),
+                    actual: pat!(NodeValueType::Message { .. }),
+                }),
+                ..
+            })),
+        ),
+        field_not_found: (
+            constant_proto(NodeValueProto::Int32Value(42)),
+            "non_existent_field",
+            Some(0),
+            err(pat!(NodeError {
+                err: pat!(NodeEvaluationError::FieldNotFound {
+                    field_name: eq("non_existent_field"),
+                    message_name: eq("TestMessage"),
+                }),
+                ..
+            })),
+        ),
+    );
+
+    parameterized_test!(
+        #[test]
+        create_nodes_message_builder_node_invalid_proto_fails,
+
+        |message_type: Option<&str>, field_assignments: Vec<FieldAssignmentProto>, matcher| {
+            sdv_telemetry_flags::set_message_builder_node_enabled(true);
+
+            let proto_nodes = vec![message_builder_proto(message_type, field_assignments)];
+
+            let factory = NodeFactoryImpl::new();
+            let create_context = make_create_context_with_fds(&TEST_FDS);
+            let create_result = factory.create_nodes(&proto_nodes, &create_context);
+            assert_that!(create_result, matcher);
+        },
+
+        message_type_not_set: (
+            None,
+            vec![],
+            err(pat!(NodeError {
+                err: pat!(NodeEvaluationError::MessageBuilderNodeMessageTypeNotSet),
+                ..
+            })),
+        ),
+        message_type_empty_string: (
+            Some(""),
+            vec![],
+            err(pat!(NodeError {
+                err: pat!(NodeEvaluationError::MessageBuilderNodeMessageTypeNotSet),
+                ..
+            })),
+        ),
+        descriptor_not_found: (
+            Some("google.sdv.telemetry.test.SomeMissingMessage"),
+            vec![],
+            err(pat!(NodeError {
+                err: pat!(NodeEvaluationError::MessageBuilderNodeDescriptorNotFound {
+                    message_type: eq("google.sdv.telemetry.test.SomeMissingMessage"),
+                }),
+                ..
+            })),
+        ),
+        field_node_not_set: (
+            Some("google.sdv.telemetry.test.TestMessage"),
+            vec![field_assignment_proto(Some("int_field"), None)],
+            err(pat!(NodeError {
+                err: pat!(NodeEvaluationError::MessageBuilderNodeExpressionNodeNotSet { field_name: "int_field" }),
+                ..
+            })),
+        ),
+        field_node_index_out_of_bounds: (
+            Some("google.sdv.telemetry.test.TestMessage"),
+            vec![field_assignment_proto(Some("int_field"), Some(1))],
+            err(pat!(NodeError {
+                err: pat!(NodeEvaluationError::IndexOutOfBound { n: eq(&1) }),
+                ..
+            })),
+        ),
+    );
+
+    #[test]
+    fn validate_nodes_message_builder_node_unknown_child_type_success() {
+        sdv_telemetry_flags::set_message_builder_node_enabled(true);
+
+        let proto_nodes = vec![
+            NodeProto {
+                node_type: Some(NodeTypeProto::FieldLeafNode(FieldLeafNode {
+                    source_name: "unknown_publisher".to_owned(),
+                    field_names: vec!["some_field".to_owned()],
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            message_builder_proto(
+                Some("google.sdv.telemetry.test.TestMessage"),
+                vec![field_assignment_proto(Some("int_field"), Some(0))],
+            ),
+        ];
+
+        let factory = NodeFactoryImpl::new();
+        let validate_context = make_validate_context_with_fds(&TEST_FDS);
+        let result = factory.validate(&proto_nodes, &validate_context);
+        assert_that!(
+            result,
+            ok(elements_are![
+                none(),
+                some(pat!(NodeValueType::Message {
+                    descriptor: some(descriptor_eq(TestMessage::descriptor())),
+                }))
+            ])
+        );
+    }
+
+    #[test]
+    fn create_nodes_message_builder_node_unknown_child_type_success() {
+        sdv_telemetry_flags::set_message_builder_node_enabled(true);
+
+        let proto_nodes = vec![
+            NodeProto {
+                node_type: Some(NodeTypeProto::FieldLeafNode(FieldLeafNode {
+                    source_name: "unknown_publisher".to_owned(),
+                    field_names: vec!["some_field".to_owned()],
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            message_builder_proto(
+                Some("google.sdv.telemetry.test.TestMessage"),
+                vec![field_assignment_proto(Some("int_field"), Some(0))],
+            ),
+        ];
+
+        let field_leaf_matcher = || {
+            pat!(Node::FieldLeaf {
+                publisher_name: eq("unknown_publisher"),
+                fields: elements_are![eq("some_field")],
+                ..
+            })
+        };
+
+        let factory = NodeFactoryImpl::new();
+        let create_context = make_create_context_with_fds(&TEST_FDS);
+        let result = factory.create_nodes(&proto_nodes, &create_context);
+        assert_that!(
+            result,
+            ok((
+                elements_are![
+                    derefs_to(field_leaf_matcher()),
+                    derefs_to(pat!(Node::MessageBuilder {
+                        descriptor: descriptor_eq(TestMessage::descriptor()),
+                        field_assignments: unordered_elements_are![(
+                            eq("int_field"),
+                            derefs_to(field_leaf_matcher()),
+                        )],
+                        ..
+                    }))
+                ],
+                elements_are![
+                    none(),
+                    some(pat!(NodeValueType::Message {
+                        descriptor: some(descriptor_eq(TestMessage::descriptor())),
+                    })),
+                ]
+            ))
+        );
+    }
+
+    #[test]
+    fn create_nodes_message_builder_node_duplicate_field_fails() {
+        sdv_telemetry_flags::set_message_builder_node_enabled(true);
+
+        // Node 0: Constant Leaf (int 42)
+        // Node 1: MessageBuilder for TestMessage assigning int_field -> Node 0, and int_field -> Node 0 again.
+        let proto_nodes = vec![
+            constant_proto(NodeValueProto::Int32Value(42)),
+            message_builder_proto(
+                Some("google.sdv.telemetry.test.TestMessage"),
+                vec![
+                    field_assignment_proto(Some("int_field"), Some(0)),
+                    field_assignment_proto(Some("int_field"), Some(0)),
+                ],
+            ),
+        ];
+
+        let factory = NodeFactoryImpl::new();
+        let validate_context = make_validate_context_with_fds(&TEST_FDS);
+        let validate_result = factory.validate(&proto_nodes, &validate_context);
+        assert_that!(
+            validate_result,
+            err(pat!(NodeError {
+                index: eq(&1),
+                err: pat!(NodeEvaluationError::MessageBuilderNodeDuplicateFieldAssignment {
+                    field_name: eq("int_field"),
+                }),
+            }))
+        );
+
+        let create_context = make_create_context_with_fds(&TEST_FDS);
+        let create_result = factory.create_nodes(&proto_nodes, &create_context);
+        assert_that!(
+            create_result,
+            err(pat!(NodeError {
+                index: eq(&1),
+                err: pat!(NodeEvaluationError::MessageBuilderNodeDuplicateFieldAssignment {
+                    field_name: eq("int_field"),
+                }),
+            }))
+        );
     }
 }

@@ -20,12 +20,14 @@ use protobuf::reflect::MessageDescriptor;
 use sdv_telemetry_proto_rust::expression::CombinationNode;
 use sdv_telemetry_proto_rust::expression::ConstantLeafNode;
 use sdv_telemetry_proto_rust::expression::FieldLeafNode;
+use sdv_telemetry_proto_rust::expression::MessageBuilderNode;
 use sdv_telemetry_proto_rust::expression::Node;
 use sdv_telemetry_proto_rust::expression::combination_node::ArithmeticOperator;
 use sdv_telemetry_proto_rust::expression::combination_node::LogicalOperator;
 use sdv_telemetry_proto_rust::expression::combination_node::Operator;
 use sdv_telemetry_proto_rust::expression::combination_node::RelationalOperator;
 use sdv_telemetry_proto_rust::expression::constant_leaf_node::Node_value;
+use sdv_telemetry_proto_rust::expression::message_builder_node::FieldAssignment as MessageBuilderFieldAssignment;
 use sdv_telemetry_proto_rust::expression::node::Node_type;
 use sdv_telemetry_proto_rust::metrics_configuration::Aggregator;
 use sdv_telemetry_proto_rust::metrics_configuration::DataSource;
@@ -100,6 +102,27 @@ pub(crate) fn make_field_leaf_expression_node(source_name: &str, field_name: &st
         node_type: Some(Node_type::FieldLeafNode(FieldLeafNode {
             source_name: source_name.to_owned(),
             field_names: vec![field_name.to_owned()],
+            ..Default::default()
+        })),
+        ..Default::default()
+    }
+}
+
+pub(crate) fn make_message_builder_expression_node(
+    message_type: &str,
+    field_assignments: &[(&str, u32)],
+) -> Node {
+    Node {
+        node_type: Some(Node_type::MessageBuilderNode(MessageBuilderNode {
+            message_type: Some(message_type.to_owned()),
+            field_assignments: field_assignments
+                .iter()
+                .map(|(field_name, index)| MessageBuilderFieldAssignment {
+                    field_name: Some((*field_name).to_owned()),
+                    expression_node_index: Some(*index),
+                    ..Default::default()
+                })
+                .collect(),
             ..Default::default()
         })),
         ..Default::default()

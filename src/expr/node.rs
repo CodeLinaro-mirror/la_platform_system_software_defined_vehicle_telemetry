@@ -16,12 +16,15 @@ use futures::FutureExt;
 use futures::TryFutureExt;
 use futures::future;
 use futures::future::BoxFuture;
+use protobuf::reflect::MessageDescriptor;
 use sdv_telemetry_proto_rust::expression::combination_node::Operator as OperatorProto;
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
 
+use crate::dynamic_message::DynamicMessage;
 use crate::node_error::NodeEvaluationError;
 use crate::node_evaluation_context::NodeEvaluationContext;
 use crate::node_evaluation_state::NodeEvaluationState;
@@ -71,7 +74,19 @@ pub enum Node {
     FunctionLeaf {
         function: FunctionType,
     },
+
+    /// Node to build a message and assign its fields based on other nodes.
+    MessageBuilder {
+        descriptor: MessageDescriptor,
+        field_assignments: HashMap<String, Arc<Node>>,
+        dynamic_message_builder: DynamicMessageBuilder,
+    },
 }
+
+/// A function for constructing an instance of `DynamicMessage` for the
+/// provided descriptor and field values.
+pub type DynamicMessageBuilder =
+    fn(MessageDescriptor, HashMap<String, NodeValue>) -> Box<dyn DynamicMessage>;
 
 pub enum FunctionType {
     GetCurrentTimestamp { time_source: TimeSource },
@@ -195,6 +210,38 @@ impl Node {
                     future::ready(Ok((NodeValue::Int64(timestamp.0), state))).boxed()
                 }
             },
+            Node::MessageBuilder { .. } => {
+                let self_clone = Arc::clone(self);
+                async move {
+                    let Node::MessageBuilder {
+                        descriptor,
+                        dynamic_message_builder,
+                        field_assignments,
+                    } = self_clone.as_ref()
+                    else {
+                        // `self_clone` is a clone of the outer `self`, which is a `MessageBuilder` node.
+                        // It cannot suddenly change its type.
+                        unreachable!();
+                    };
+
+                    let mut values = HashMap::new();
+                    let mut state = state;
+                    for (field_name, child_node) in field_assignments {
+                        let (value, next_state) = child_node.evaluate_with_state(state).await?;
+                        values.insert(field_name.clone(), value);
+                        state = next_state;
+                    }
+
+                    Ok((
+                        NodeValue::Message(Arc::from(dynamic_message_builder(
+                            descriptor.clone(),
+                            values,
+                        ))),
+                        state,
+                    ))
+                }
+                .boxed()
+            }
         }
     }
 
@@ -210,6 +257,15 @@ impl Node {
                 }
                 if let Some(right_node) = right {
                     right_node.get_node_publishers(publisher_names);
+                }
+            }
+            Node::MessageBuilder {
+                field_assignments,
+                descriptor: _,
+                dynamic_message_builder: _,
+            } => {
+                for child_node in field_assignments.values() {
+                    child_node.get_node_publishers(publisher_names);
                 }
             }
         }
@@ -247,6 +303,13 @@ impl fmt::Debug for Node {
                         format!("GetCurrentTimestamp {{ time_source: {time_source:?} }}"),
                 }
             ),
+            Node::MessageBuilder { descriptor, field_assignments, dynamic_message_builder: _ } => {
+                write!(
+                    f,
+                    "Message Builder Node {{ message_type: {}, field_assignments: {field_assignments:?} }}",
+                    descriptor.full_name()
+                )
+            }
         }
     }
 }
@@ -257,16 +320,24 @@ mod tests {
 
     use futures::FutureExt;
     use futures::future;
+    use googletest::expect_that;
+    use googletest::matchers::eq;
+    use googletest::matchers::err;
+    use googletest::matchers::ok;
+    use googletest::matchers::pat;
     use protobuf::MessageFull;
     use sdv_telemetry_proto_rust::expression::combination_node::{
         Operator as OperatorProto, RelationalOperator,
     };
     use sdv_telemetry_test_proto::test_message::TestMessage;
+    use sdv_telemetry_test_proto::test_message::TestNestedMessage;
+    use sdv_telemetry_test_utils::derefs_to;
     use sdv_telemetry_test_utils::match_unwrap;
     use std::assert_matches;
     use std::time::SystemTime;
 
     use crate::dynamic_message::DynamicMessage;
+    use crate::mock::mock_dynamic_message_builder;
     use crate::mock::{
         MockDynamicMessage, MockMessageProvider, OP_ABSOLUTE, OP_ADD, OP_AND, OP_CEIL, OP_CONTAINS,
         OP_DIVIDE, OP_EQ, OP_LT, OP_LT_OR_EQ, OP_MULTIPLY, OP_OR, OP_POWER, OP_ROUND,
@@ -274,8 +345,11 @@ mod tests {
     };
     use crate::node_error::MessageProviderError;
 
+    const ANY_FIELD_NAME: &str = "any_field";
+    const BOOL_FIELD_NAME: &str = "bool_field";
     const FLOAT_FIELD_NAME: &str = "float_field";
     const INT_FIELD_NAME: &str = "int_field";
+    const MESSAGE_FIELD_NAME: &str = "message_field";
     const KNOWN_PUBLISHER_NAME: &str = "publisher_foo";
 
     fn create_node_evaluation_context() -> NodeEvaluationContext {
@@ -925,5 +999,135 @@ mod tests {
         root_combination_node.get_node_publishers(&mut node_publishers);
 
         assert_eq!(node_publishers, [PUBLISHER_1_NAME, PUBLISHER_2_NAME].into_iter().collect());
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
+    #[tokio::test]
+    async fn evaluate_message_builder_node_success() {
+        let message_builder_node = Arc::new(Node::MessageBuilder {
+            descriptor: TestMessage::descriptor(),
+            field_assignments: HashMap::from([
+                (
+                    INT_FIELD_NAME.to_owned(),
+                    Arc::new(Node::ConstantLeaf { value: NodeValue::Int32(42) }),
+                ),
+                (
+                    FLOAT_FIELD_NAME.to_owned(),
+                    Arc::new(Node::ConstantLeaf { value: NodeValue::Float(12.5) }),
+                ),
+                (
+                    BOOL_FIELD_NAME.to_owned(),
+                    Arc::new(Node::ConstantLeaf { value: NodeValue::Bool(true) }),
+                ),
+                (
+                    MESSAGE_FIELD_NAME.to_owned(),
+                    Arc::new(Node::MessageBuilder {
+                        descriptor: TestNestedMessage::descriptor(),
+                        field_assignments: HashMap::from([(
+                            BOOL_FIELD_NAME.to_owned(),
+                            Arc::new(Node::ConstantLeaf { value: NodeValue::Bool(true) }),
+                        )]),
+                        dynamic_message_builder: mock_dynamic_message_builder,
+                    }),
+                ),
+                (
+                    ANY_FIELD_NAME.to_owned(),
+                    Arc::new(Node::MessageBuilder {
+                        descriptor: TestMessage::descriptor(),
+                        field_assignments: HashMap::from([(
+                            BOOL_FIELD_NAME.to_owned(),
+                            Arc::new(Node::ConstantLeaf { value: NodeValue::Bool(true) }),
+                        )]),
+                        dynamic_message_builder: mock_dynamic_message_builder,
+                    }),
+                ),
+            ]),
+            dynamic_message_builder: mock_dynamic_message_builder,
+        });
+
+        let context = Arc::new(create_node_evaluation_context());
+        let value = message_builder_node.evaluate(context).await.unwrap();
+
+        let msg = match_unwrap!(value, NodeValue::Message(msg) => msg);
+        expect_that!(msg.get_field_value(INT_FIELD_NAME), ok(eq(&NodeValue::Int32(42))));
+        expect_that!(msg.get_field_value(FLOAT_FIELD_NAME), ok(eq(&NodeValue::Float(12.5))));
+        expect_that!(msg.get_field_value(BOOL_FIELD_NAME), ok(eq(&NodeValue::Bool(true))));
+
+        let nested_val = msg.get_field_value(MESSAGE_FIELD_NAME).unwrap();
+        let nested_msg = match_unwrap!(nested_val, NodeValue::Message(msg) => msg);
+        expect_that!(
+            nested_msg.get_descriptor().full_name(),
+            eq(TestNestedMessage::descriptor().full_name())
+        );
+        expect_that!(nested_msg.get_field_value(BOOL_FIELD_NAME), ok(eq(&NodeValue::Bool(true))));
+
+        let any_val = msg.get_field_value(ANY_FIELD_NAME).unwrap();
+        let any_msg = match_unwrap!(any_val, NodeValue::Message(msg) => msg);
+        expect_that!(
+            any_msg.get_descriptor().full_name(),
+            eq(TestMessage::descriptor().full_name())
+        );
+        expect_that!(any_msg.get_field_value(BOOL_FIELD_NAME), ok(eq(&NodeValue::Bool(true))));
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[googletest::test]
+    #[tokio::test]
+    async fn evaluate_message_builder_node_child_error_propagation() {
+        let mock_mp = Arc::new(MockMessageProvider::new());
+        mock_mp.set_next_result(
+            future::ready(Err(MessageProviderError::InvalidPublisherName)).boxed(),
+        );
+        let failing_node = Arc::new(Node::FieldLeaf {
+            publisher_name: KNOWN_PUBLISHER_NAME.to_owned(),
+            fields: vec![FLOAT_FIELD_NAME.to_owned()],
+            message_provider: mock_mp,
+        });
+        let message_builder_node = Arc::new(Node::MessageBuilder {
+            descriptor: TestMessage::descriptor(),
+            field_assignments: HashMap::from([(FLOAT_FIELD_NAME.to_owned(), failing_node)]),
+            dynamic_message_builder: mock_dynamic_message_builder,
+        });
+
+        let context = Arc::new(create_node_evaluation_context());
+        let result = message_builder_node.evaluate(context).await;
+
+        expect_that!(
+            &result,
+            err(pat!(NodeEvaluationError::MessageProviderError {
+                e: derefs_to(pat!(MessageProviderError::InvalidPublisherName)),
+            }))
+        );
+    }
+
+    #[googletest::test]
+    #[test]
+    fn get_node_publishers_message_builder_success() {
+        let publisher_1 = "publisher_1".to_owned();
+        let publisher_2 = "publisher_2".to_owned();
+        let field_node_1 = build_field_leaf(publisher_1.clone());
+        let field_node_2 = build_field_leaf(publisher_2.clone());
+        let nested_message_builder = Arc::new(Node::MessageBuilder {
+            descriptor: TestNestedMessage::descriptor(),
+            field_assignments: HashMap::from([(BOOL_FIELD_NAME.to_owned(), field_node_2)]),
+            dynamic_message_builder: mock_dynamic_message_builder,
+        });
+        let message_builder_node = Arc::new(Node::MessageBuilder {
+            descriptor: TestMessage::descriptor(),
+            field_assignments: HashMap::from([
+                (INT_FIELD_NAME.to_owned(), field_node_1),
+                (MESSAGE_FIELD_NAME.to_owned(), nested_message_builder),
+            ]),
+            dynamic_message_builder: mock_dynamic_message_builder,
+        });
+
+        let mut node_publishers = HashSet::new();
+        message_builder_node.get_node_publishers(&mut node_publishers);
+
+        expect_that!(
+            node_publishers,
+            eq(&HashSet::from([publisher_1.as_str(), publisher_2.as_str()]))
+        );
     }
 }

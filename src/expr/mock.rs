@@ -178,6 +178,17 @@ impl MockDynamicMessage {
     }
 }
 
+pub fn mock_dynamic_message_builder(
+    descriptor: MessageDescriptor,
+    values: HashMap<String, NodeValue>,
+) -> Box<dyn DynamicMessage> {
+    let mut mock_msg = MockDynamicMessage::new(descriptor);
+    for (k, v) in values {
+        mock_msg.set_field_value(k, v);
+    }
+    Box::new(mock_msg) as Box<dyn DynamicMessage>
+}
+
 impl DynamicMessage for MockDynamicMessage {
     fn get_descriptor(&self) -> &MessageDescriptor {
         &self.descriptor

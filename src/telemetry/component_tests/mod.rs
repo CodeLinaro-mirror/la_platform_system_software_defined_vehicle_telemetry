@@ -18,6 +18,7 @@ mod deactivate_publisher;
 mod fetch_last_message;
 mod immediate_message_from_publisher;
 mod journey_start;
+mod message_builder_node;
 mod message_descriptor_compatibility;
 mod reset_on_get;
 mod retain_aggregators;
