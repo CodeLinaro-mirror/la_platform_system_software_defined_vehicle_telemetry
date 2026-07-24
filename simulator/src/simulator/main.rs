@@ -111,7 +111,6 @@ mod tests {
         MetricsConfig {
             uuid: "2834f669-e4c2-4d28-8dd7-3717fceff706".to_owned(),
             version: 1,
-            descriptor_protos: vec![Int32Value::descriptor().file_descriptor_proto().to_owned()],
             expression_nodes: vec![Node {
                 node_type: Some(Node_type::FieldLeafNode(FieldLeafNode {
                     source_name: "publisher".to_owned(),
