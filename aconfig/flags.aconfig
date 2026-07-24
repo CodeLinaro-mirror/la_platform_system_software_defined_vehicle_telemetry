@@ -14,19 +14,21 @@
 
 # proto-file: build/make/tools/aconfig/aconfig_protos/protos/aconfig.proto
 
+# Follow go/sdv-feature-flags-cookbook to create a flag.
+
 package: "com.android.sdv.telemetry.flags"
 container: "system"
 
 flag {
     name: "array_subscript_enabled"
-    namespace: "car_sdv"
+    namespace: "car_telemetry"
     description: "Support list subscript operator in SDV Telemetry"
     bug: "436504670"
 }
 
 flag {
     name: "message_builder_node_enabled"
-    namespace: "car_sdv"
+    namespace: "car_telemetry"
     description: "Support MessageBuilderNode in SDV Telemetry expression evaluation."
     bug: "526586950"
 }
