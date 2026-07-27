@@ -14,6 +14,7 @@
 # limitations under the License.
 
 import argparse
+import base64
 from contextlib import contextmanager
 from enum import Enum
 import fcntl
@@ -271,6 +272,8 @@ def setup_devices(
     device_manager.run(["clear"], check=False)
 
     adb_serials: List[str] = list()
+    configs: List[str] = []
+    extra_args_list: List[str] = []
     for i in range(1, device_count + 1):
         config = f"sdv_ivi_instance{i}" if is_ivi else f"sdv_core_instance{i}"
         enable_someip = "true" if i == 1 else "false"
@@ -294,18 +297,32 @@ def setup_devices(
                     f" {cvd_config_file}: {e}"
                 )
 
-        result = device_manager.run(
-            [
-                "create",
-                f"--config={config}",
-                f"--extra_bootconfig_args={extra_args}",
-                "--report_anonymous_usage_stats=n",
-            ],
-            capture_output=True,
-            stdin=subprocess.DEVNULL,
-        )
-        result = json.loads(result.stdout)
-        adb_serials.append(result["instances"][0]["adb_serial"])
+        configs.append(config)
+        extra_args_list.append(extra_args)
+
+    extra_args_base64_list = [
+        base64.b64encode(extra_args.encode()).decode()
+        for extra_args in extra_args_list
+    ]
+
+    result = device_manager.run(
+        [
+            "create",
+            f"--num_instances={device_count}",
+            f"--config={','.join(configs)}",
+            # We use `--extra_bootconfig_args_base64` instead of `--extra_bootconfig_args` because
+            # cvd splits unencoded option strings at commas to separate arguments across instances.
+            # Base64-encoding ensures that any commas within the bootconfig arguments are preserved
+            # and not misinterpreted as instance delimiters.
+            f"--extra_bootconfig_args_base64={','.join(extra_args_base64_list)}",
+            "--report_anonymous_usage_stats=n",
+        ],
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+    )
+    result_json = json.loads(result.stdout)
+    for inst in result_json["instances"]:
+        adb_serials.append(inst["adb_serial"])
     return adb_serials
 
 
