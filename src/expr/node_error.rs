@@ -53,6 +53,10 @@ pub enum NodeEvaluationError {
     ConstantValueNotSupported { node_value: NodeValueProto },
 
     // errors related to FieldLeafNode
+    #[error("Field leaf node source_name must be non-empty when expression_node_index is not set")]
+    SourceNameMustBeNonEmpty,
+    #[error("Field leaf node source_name must be empty when expression_node_index is set")]
+    SourceNameMustBeEmpty,
     #[error("Field leaf node encountered error: {e}")]
     MessageProviderError {
         #[from]

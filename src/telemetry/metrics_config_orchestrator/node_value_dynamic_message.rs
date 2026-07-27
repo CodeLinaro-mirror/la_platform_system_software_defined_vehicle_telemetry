@@ -142,6 +142,7 @@ mod tests {
     use protobuf::well_known_types::any::Any;
     use protobuf::{MessageField, MessageFull, reflect::ReflectEqMode};
     use sdv_telemetry_expr::mock::MockMessageProvider;
+    use sdv_telemetry_expr::node::MessageSource;
     use sdv_telemetry_expr::node::Node;
     use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
     use sdv_telemetry_expr::node_value::NodeValue;
@@ -464,9 +465,11 @@ mod tests {
 
         // FieldLeaf accesses string_field from publisher, returning NodeValue::String at runtime.
         let field_leaf_node = Arc::new(Node::FieldLeaf {
-            publisher_name: "test_publisher".to_owned(),
+            source: MessageSource::Publisher {
+                publisher_name: "test_publisher".to_owned(),
+                message_provider: mock_mp,
+            },
             fields: vec![STRING_FIELD_NAME.to_owned()],
-            message_provider: mock_mp,
         });
 
         // MessageBuilder node assigning String field_leaf_node to integer int_field in TestMessage.

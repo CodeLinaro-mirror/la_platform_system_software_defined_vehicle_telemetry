@@ -19,6 +19,7 @@ use protobuf::reflect::MessageDescriptor;
 use protobuf::reflect::RuntimeFieldType;
 use protobuf::reflect::RuntimeType;
 use protobuf::well_known_types::any::Any;
+use sdv_telemetry_flags::array_subscript_enabled;
 use sdv_telemetry_proto_rust::expression::ConstantLeafNode;
 use sdv_telemetry_proto_rust::expression::FieldLeafNode;
 use sdv_telemetry_proto_rust::expression::FunctionLeafNode;
@@ -227,6 +228,7 @@ pub trait FieldLeafNodeExtension {
     fn get_node_value_type(
         &self,
         descriptor_provider: &dyn DescriptorProvider,
+        node_value_types: &[Option<NodeValueType>],
     ) -> Result<Option<NodeValueType>, NodeEvaluationError>;
 }
 
@@ -234,8 +236,17 @@ impl FieldLeafNodeExtension for FieldLeafNode {
     fn get_node_value_type(
         &self,
         descriptor_provider: &dyn DescriptorProvider,
+        node_value_types: &[Option<NodeValueType>],
     ) -> Result<Option<NodeValueType>, NodeEvaluationError> {
-        let maybe_descriptor = descriptor_provider.get_descriptor(&self.source_name)?;
+        let maybe_descriptor = self
+            .expression_node_index
+            .filter(|_| array_subscript_enabled())
+            .map(|index| resolve_expression_descriptor(index, node_value_types))
+            .unwrap_or_else(|| {
+                descriptor_provider
+                    .get_descriptor(&self.source_name)
+                    .map_err(NodeEvaluationError::from)
+            })?;
 
         if self.field_names.is_empty() {
             Ok(Some(NodeValueType::Message { descriptor: maybe_descriptor.cloned() }))
@@ -244,6 +255,25 @@ impl FieldLeafNodeExtension for FieldLeafNode {
         } else {
             Ok(None)
         }
+    }
+}
+
+fn resolve_expression_descriptor(
+    index: u32,
+    node_value_types: &[Option<NodeValueType>],
+) -> Result<Option<&MessageDescriptor>, NodeEvaluationError> {
+    let maybe_expr_type = node_value_types
+        .get(index as usize)
+        .ok_or_else(|| NodeEvaluationError::IndexOutOfBound { n: index as usize })?;
+    let Some(expr_type) = maybe_expr_type else {
+        return Ok(None);
+    };
+    match expr_type {
+        NodeValueType::Message { descriptor } => Ok(descriptor.as_ref()),
+        _ => Err(NodeEvaluationError::WrongNestedFieldType {
+            field_name: "expression_node".to_string(),
+            e: "Expression node must yield a message".to_string(),
+        }),
     }
 }
 
@@ -526,6 +556,9 @@ impl OperatorProtoExtension for OperatorProto {
                 }
             }
             OperatorProto::ListOperator(op) => {
+                if !array_subscript_enabled() {
+                    return Err(NodeEvaluationError::UnknownOperator { op: format!("{self:?}") });
+                }
                 match op.enum_value().map_err(|i| NodeEvaluationError::UnknownOperator {
                     op: format!("List operator with enum value {i}"),
                 })? {
@@ -626,6 +659,7 @@ mod tests {
     use protobuf::well_known_types::wrappers::BoolValue;
     use protobuf::well_known_types::wrappers::FloatValue;
     use protobuf::well_known_types::wrappers::Int32Value;
+    use sdv_telemetry_flags::set_array_subscript_enabled;
     use sdv_telemetry_proto_rust::expression::combination_node::RoundingOperator;
     use sdv_telemetry_test_proto::test_message::TestMessage;
     use sdv_telemetry_test_proto_bool_value::test_bool_value_1::BoolValue as TestBoolValue1;
@@ -903,6 +937,7 @@ mod tests {
         operator_proto_get_node_value_type,
 
         |op: OperatorProto, left: Option<NodeValueType>, right: Option<NodeValueType>, matcher| {
+            set_array_subscript_enabled(true);
             let node_value_types = [left, right];
             let right_index = if op.is_unary_operator() { None } else { Some (1) };
             assert_that!(
@@ -991,5 +1026,22 @@ mod tests {
         subscript_none_none: (OperatorProto::ListOperator(ListOperator::SUBSCRIPT.into()), None, None, err(pat!(NodeEvaluationError::SubscriptIncompatibleIndexOperand))),
         subscript_int_err: (OperatorProto::ListOperator(ListOperator::SUBSCRIPT.into()), Some(NodeValueType::Int), Some(NodeValueType::Int), err(pat!(NodeEvaluationError::SubscriptIncompatibleListOperand))),
         subscript_int_list_float_err: (OperatorProto::ListOperator(ListOperator::SUBSCRIPT.into()), Some(NodeValueType::IntList), Some(NodeValueType::Float), err(pat!(NodeEvaluationError::SubscriptIncompatibleIndexOperand)))
+    );
+
+    parameterized_test!(
+        #[test]
+        operator_proto_get_node_value_type_flag_disabled,
+
+        |op: OperatorProto, left: Option<NodeValueType>, right: Option<NodeValueType>, matcher| {
+            set_array_subscript_enabled(false);
+            let node_value_types = [left, right];
+            let right_index = if op.is_unary_operator() { None } else { Some (1) };
+            let res = op.get_node_value_type(&node_value_types, 0, right_index);
+            set_array_subscript_enabled(true); // Restore
+            assert_that!(res, matcher);
+        },
+
+        subscript_int_list_int: (OperatorProto::ListOperator(ListOperator::SUBSCRIPT.into()), Some(NodeValueType::IntList), Some(NodeValueType::Int), err(pat!(NodeEvaluationError::UnknownOperator { .. }))),
+        length_int_list: (OperatorProto::ListOperator(ListOperator::LENGTH.into()), Some(NodeValueType::IntList), None, err(pat!(NodeEvaluationError::UnknownOperator { .. })))
     );
 }

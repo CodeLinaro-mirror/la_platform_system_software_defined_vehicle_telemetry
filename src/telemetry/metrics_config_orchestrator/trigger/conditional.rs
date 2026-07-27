@@ -16,38 +16,39 @@ use async_trait::async_trait;
 use futures::future::BoxFuture;
 use log::error;
 use sdv_debug_utils::DumpStateReporter;
-use sdv_telemetry_expr::{
-    node::Node, node_error::NodeEvaluationError, node_evaluation_context::NodeEvaluationContext,
-    node_value::NodeValue,
-};
-use sdv_telemetry_utils::countdown_latch::{Level, MultiLevelCountdownLatch};
-use std::sync::{Arc, Weak};
+use sdv_telemetry_expr::node::Node;
+use sdv_telemetry_expr::node_error::NodeEvaluationError;
+use sdv_telemetry_expr::node_evaluation_context::NodeEvaluationContext;
+use sdv_telemetry_expr::node_value::NodeValue;
+use sdv_telemetry_utils::countdown_latch::Level;
+use sdv_telemetry_utils::countdown_latch::MultiLevelCountdownLatch;
+use std::sync::Arc;
+use std::sync::Weak;
 use std::time::Duration;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
+use super::Trigger;
+use super::TriggerCallbackFn;
+use super::TriggerSubscriber;
 use super::base::BaseTrigger;
-use super::{Trigger, TriggerCallbackFn, TriggerSubscriber};
-use crate::metrics_config_orchestrator::async_event_processor::{
-    AsyncEventHandler, AsyncEventProcessor,
-};
-use crate::metrics_config_orchestrator::subscription_manager::{Activatable, ActivationId};
-use crate::metrics_config_orchestrator::trigger::condition_checker::{
-    ConditionChecker, ConstantConditionChecker, EdgeConditionChecker, EvaluatedFirstValuePolicy,
-    PreviousValueRelationalConditionChecker,
-};
-use crate::metrics_config_orchestrator::{
-    error_status_codes::ErrorStatusCodes,
-    node_evaluation_context_factory::NodeEvaluationContextFactory,
-};
+use crate::metrics_config_orchestrator::async_event_processor::AsyncEventHandler;
+use crate::metrics_config_orchestrator::async_event_processor::AsyncEventProcessor;
+use crate::metrics_config_orchestrator::error_status_codes::ErrorStatusCodes;
+use crate::metrics_config_orchestrator::node_evaluation_context_factory::NodeEvaluationContextFactory;
+use crate::metrics_config_orchestrator::subscription_manager::Activatable;
+use crate::metrics_config_orchestrator::subscription_manager::ActivationId;
+use crate::metrics_config_orchestrator::trigger::condition_checker::ConditionChecker;
+use crate::metrics_config_orchestrator::trigger::condition_checker::ConstantConditionChecker;
+use crate::metrics_config_orchestrator::trigger::condition_checker::EdgeConditionChecker;
+use crate::metrics_config_orchestrator::trigger::condition_checker::EvaluatedFirstValuePolicy;
+use crate::metrics_config_orchestrator::trigger::condition_checker::PreviousValueRelationalConditionChecker;
 use crate::metrics_config_uuid::MetricsConfigUuid;
 use crate::status_reporter::StatusReporter;
 
-use google_sdv_telemetry::aidl::google::sdv::telemetry::status::{
-    StatusDetails::ConditionalTriggerErrorDetails::ConditionalTriggerErrorDetails,
-    StatusDetails::StatusDetails,
-};
+use google_sdv_telemetry::aidl::google::sdv::telemetry::status::StatusDetails::ConditionalTriggerErrorDetails::ConditionalTriggerErrorDetails;
+use google_sdv_telemetry::aidl::google::sdv::telemetry::status::StatusDetails::StatusDetails;
 
 #[derive(Clone)]
 #[cfg_attr(test, derive(Debug, Default, Eq, PartialEq))]
@@ -450,38 +451,45 @@ mod tests {
 
     use anyhow::anyhow;
     use futures::FutureExt;
-    use google_sdv_telemetry::aidl::google::sdv::telemetry::status::{
-        TelemetryServiceStatus::TelemetryServiceStatus,
-        TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes,
-    };
-    use googletest::matchers::{contains_substring, eq, none, pat, result_of, some};
-    use googletest::{assert_that, expect_that};
+    use google_sdv_telemetry::aidl::google::sdv::telemetry::status::TelemetryServiceStatus::TelemetryServiceStatus;
+    use google_sdv_telemetry::aidl::google::sdv::telemetry::status::TelemetryServiceStatusCodes::TelemetryServiceStatusCodes as StatusCodes;
+    use googletest::assert_that;
+    use googletest::expect_that;
+    use googletest::matchers::contains_substring;
+    use googletest::matchers::eq;
+    use googletest::matchers::none;
+    use googletest::matchers::pat;
+    use googletest::matchers::result_of;
+    use googletest::matchers::some;
     use protobuf::MessageDyn;
     use protobuf::reflect::ReflectEqMode;
-    use protobuf::well_known_types::wrappers::{BoolValue, Int32Value};
-    use sdv_telemetry_expr::{
-        dynamic_message::DynamicMessage, mock::MockMessageProvider, node::Node,
-        node_error::MessageProviderError,
-    };
+    use protobuf::well_known_types::wrappers::BoolValue;
+    use protobuf::well_known_types::wrappers::Int32Value;
+    use sdv_telemetry_expr::dynamic_message::DynamicMessage;
+    use sdv_telemetry_expr::mock::MockMessageProvider;
+    use sdv_telemetry_expr::node::MessageSource;
+    use sdv_telemetry_expr::node::Node;
+    use sdv_telemetry_expr::node_error::MessageProviderError;
     use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
-    use sdv_telemetry_proto_rust::expression::{
-        combination_node::Operator as OperatorProto, combination_node::RelationalOperator,
-    };
+    use sdv_telemetry_proto_rust::expression::combination_node::Operator as OperatorProto;
+    use sdv_telemetry_proto_rust::expression::combination_node::RelationalOperator;
     use sdv_telemetry_service_publisher_accessor::ServicePublisherAccessorError;
+    use sdv_telemetry_test_utils::msg_dyn_eq;
     use sdv_telemetry_test_utils::oneshot_callback;
-    use sdv_telemetry_test_utils::{msg_dyn_eq, parameterized_test};
+    use sdv_telemetry_test_utils::parameterized_test;
     use sdv_telemetry_utils::conversions::u32_into_usize;
     use std::collections::HashMap;
     use std::future;
     use std::sync::LazyLock;
-    use tokio::time::{Duration, timeout};
+    use tokio::time::Duration;
+    use tokio::time::timeout;
 
     use crate::StatusReporter;
     use crate::metrics_config_orchestrator::node_evaluation_context_factory::NodeEvaluationContextFactoryImpl;
     use crate::metrics_config_orchestrator::protobuf_dynamic_message::ProtobufDynamicMessage;
-    use crate::metrics_config_orchestrator::trigger::mock::{
-        MockCallbackListener, MockSubscriptionManager, MockTrigger,
-    };
+    use crate::metrics_config_orchestrator::trigger::mock::MockCallbackListener;
+    use crate::metrics_config_orchestrator::trigger::mock::MockSubscriptionManager;
+    use crate::metrics_config_orchestrator::trigger::mock::MockTrigger;
 
     const TRIGGER_NAME: &str = "trigger";
     const PARENT_TRIGGER_NAME: &str = "parent_trigger";
@@ -527,9 +535,11 @@ mod tests {
 
     fn create_field_node(field_name: String, message_provider: Arc<MockMessageProvider>) -> Node {
         Node::FieldLeaf {
-            publisher_name: PUBLISHER_NAME.to_owned(),
+            source: MessageSource::Publisher {
+                publisher_name: PUBLISHER_NAME.to_owned(),
+                message_provider,
+            },
             fields: vec![field_name],
-            message_provider,
         }
     }
 
