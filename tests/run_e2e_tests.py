@@ -82,7 +82,6 @@ class DeviceManager(Enum):
             "ANDROID_HOST_OUT",
             "ANDROID_SOONG_HOST_OUT",
             "ANDROID_PRODUCT_OUT",
-            "OUT_DIR",
         ]:
             if var in env:
                 orig_path = Path(env[var])
