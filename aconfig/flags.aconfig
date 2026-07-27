@@ -21,14 +21,14 @@ container: "system"
 
 flag {
     name: "array_subscript_enabled"
-    namespace: "car_telemetry"
+    namespace: "car_sdv"
     description: "Support list subscript operator in SDV Telemetry"
     bug: "436504670"
 }
 
 flag {
     name: "message_builder_node_enabled"
-    namespace: "car_telemetry"
+    namespace: "car_sdv"
     description: "Support MessageBuilderNode in SDV Telemetry expression evaluation."
     bug: "526586950"
 }
