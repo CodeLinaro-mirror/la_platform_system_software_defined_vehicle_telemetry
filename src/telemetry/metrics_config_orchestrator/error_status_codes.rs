@@ -65,7 +65,9 @@ impl ErrorStatusCodes for NodeEvaluationError {
             NodeEvaluationError::DescriptorProviderError { e } => e.get_status_code(),
             NodeEvaluationError::FunctionLeafNodeArgumentError { error } => error.get_status_code(),
             NodeEvaluationError::ProtobufConversionError(e) => e.get_status_code(),
-            NodeEvaluationError::IndexOutOfBound { .. }
+            NodeEvaluationError::SourceNameMustBeNonEmpty
+            | NodeEvaluationError::SourceNameMustBeEmpty
+            | NodeEvaluationError::IndexOutOfBound { .. }
             | NodeEvaluationError::CyclicDependency { .. }
             | NodeEvaluationError::NodeTypeNotSet
             | NodeEvaluationError::NodeTypeNotSupported
@@ -223,6 +225,8 @@ mod tests {
         node_evaluation_descriptor_provider_error: (NodeEvaluationError::DescriptorProviderError { e: DescriptorProviderError::InvalidPublisherName }, StatusCodes::METRICS_CONFIG_RUNTIME_EXPRESSION_NODE_EVALUATION_ERROR),
         node_evaluation_function_leaf_node_argument_error: (NodeEvaluationError::FunctionLeafNodeArgumentError { error: FunctionLeafNodeArgumentError::GetCurrentTimestampError(FunctionLeafNodeGetCurrentTimestampArgumentError::TimeSourceNotSet) }, StatusCodes::METRICS_CONFIG_RUNTIME_EXPRESSION_NODE_EVALUATION_ERROR),
         node_evaluation_protobuf_conversion_error: (NodeEvaluationError::ProtobufConversionError(Box::new(ProtobufConversionError { field_name: String::default(), error: NodeEvaluationError::RepeatedFieldWrongAssignment { value: String::default() } })), StatusCodes::METRICS_CONFIG_RUNTIME_EXPRESSION_NODE_EVALUATION_ERROR),
+        node_evaluation_source_name_must_be_non_empty: (NodeEvaluationError::SourceNameMustBeNonEmpty, StatusCodes::METRICS_CONFIG_RUNTIME_EXPRESSION_NODE_EVALUATION_ERROR),
+        node_evaluation_source_name_must_be_empty: (NodeEvaluationError::SourceNameMustBeEmpty, StatusCodes::METRICS_CONFIG_RUNTIME_EXPRESSION_NODE_EVALUATION_ERROR),
         node_evaluation_index_out_of_bound: (NodeEvaluationError::IndexOutOfBound { n: usize::default() }, StatusCodes::METRICS_CONFIG_RUNTIME_EXPRESSION_NODE_EVALUATION_ERROR),
         node_evaluation_cyclic_dependency: (NodeEvaluationError::CyclicDependency { cycle: Vec::default() }, StatusCodes::METRICS_CONFIG_RUNTIME_EXPRESSION_NODE_EVALUATION_ERROR),
         node_evaluation_node_type_not_set: (NodeEvaluationError::NodeTypeNotSet, StatusCodes::METRICS_CONFIG_RUNTIME_EXPRESSION_NODE_EVALUATION_ERROR),
