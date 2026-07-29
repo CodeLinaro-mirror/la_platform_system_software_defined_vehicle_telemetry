@@ -48,6 +48,7 @@ use super::test_support::metrics_config::Aggregation;
 use super::test_support::metrics_config::make_aggregator;
 use super::test_support::metrics_config::make_arithmetic_combination_node;
 use super::test_support::metrics_config::make_constant_expression_node;
+use super::test_support::metrics_config::make_data_trigger_name;
 use super::test_support::metrics_config::make_field_leaf_expression_node;
 use super::test_support::metrics_config::make_logical_combination_node;
 use super::test_support::metrics_config::make_message_builder;
@@ -146,13 +147,13 @@ parameterized_test!(
             &[DS_A],
             vec![make_aggregator(
                 AGG_A,
-                &[DS_A],
+                &[&make_data_trigger_name(DS_A)],
                 reset_on_get,
                 make_message_builder(Int64Value::descriptor(), &[("value", Aggregation::Count)]),
             )],
             vec![make_report_config(
                 REPORT_A,
-                &[AGG_A],
+                &[&make_data_trigger_name(AGG_A)],
                 make_message_builder(Int64Value::descriptor(), &[("value", Aggregation::Passthrough(0))]),
             )],
             vec![make_field_leaf_expression_node(AGG_A, "value")],
@@ -200,13 +201,13 @@ async fn reset_on_get_works_when_reading_is_triggered_independently() {
         &[DS_A, DS_B],
         vec![make_aggregator(
             AGG_A,
-            &[DS_A],
+            &[&make_data_trigger_name(DS_A)],
             true,
             make_message_builder(Int64Value::descriptor(), &[("value", Aggregation::Count)]),
         )],
         vec![make_report_config(
             REPORT_A,
-            &[DS_B],
+            &[&make_data_trigger_name(DS_B)],
             make_message_builder(
                 Int64Value::descriptor(),
                 &[("value", Aggregation::Passthrough(0))],
@@ -271,20 +272,20 @@ async fn reset_on_get_works_when_aggregator_chain_triggers_reading() {
         vec![
             make_aggregator(
                 AGG_A,
-                &[DS_A],
+                &[&make_data_trigger_name(DS_A)],
                 true,
                 make_message_builder(Int64Value::descriptor(), &[("value", Aggregation::Count)]),
             ),
             make_aggregator(
                 AGG_B,
-                &[AGG_A],
+                &[&make_data_trigger_name(AGG_A)],
                 true,
                 make_message_builder(Int64Value::descriptor(), &[("value", Aggregation::Count)]),
             ),
         ],
         vec![make_report_config(
             REPORT_A,
-            &[AGG_B],
+            &[&make_data_trigger_name(AGG_B)],
             make_message_builder(
                 Int64Value::descriptor(),
                 &[("value", Aggregation::Passthrough(0))],
@@ -345,14 +346,14 @@ async fn reset_on_get_with_two_reports_in_different_trigger_chains_causes_race_c
         &[DS_A, DS_B, DS_C],
         vec![make_aggregator(
             AGG_A,
-            &[DS_A],
+            &[&make_data_trigger_name(DS_A)],
             true,
             make_message_builder(Int64Value::descriptor(), &[("value", Aggregation::Count)]),
         )],
         vec![
             make_report_config(
                 REPORT_A,
-                &[DS_B],
+                &[&make_data_trigger_name(DS_B)],
                 make_message_builder(
                     Int64Value::descriptor(),
                     &[("value", Aggregation::Passthrough(0))],
@@ -360,7 +361,7 @@ async fn reset_on_get_with_two_reports_in_different_trigger_chains_causes_race_c
             ),
             make_report_config(
                 REPORT_B,
-                &[DS_C],
+                &[&make_data_trigger_name(DS_C)],
                 make_message_builder(
                     Int64Value::descriptor(),
                     &[("value", Aggregation::Passthrough(0))],
@@ -420,14 +421,14 @@ async fn reset_on_get_with_two_reports_in_same_trigger_chain_causes_race_conditi
         &[DS_A, DS_B],
         vec![make_aggregator(
             AGG_A,
-            &[DS_A],
+            &[&make_data_trigger_name(DS_A)],
             true,
             make_message_builder(Int64Value::descriptor(), &[("value", Aggregation::Count)]),
         )],
         vec![
             make_report_config(
                 REPORT_A,
-                &[DS_B],
+                &[&make_data_trigger_name(DS_B)],
                 make_message_builder(
                     Int64Value::descriptor(),
                     &[("value", Aggregation::Passthrough(0))],
@@ -435,7 +436,7 @@ async fn reset_on_get_with_two_reports_in_same_trigger_chain_causes_race_conditi
             ),
             make_report_config(
                 REPORT_B,
-                &[DS_B],
+                &[&make_data_trigger_name(DS_B)],
                 make_message_builder(
                     Int64Value::descriptor(),
                     &[("value", Aggregation::Passthrough(0))],
@@ -493,13 +494,13 @@ async fn reset_on_get_shares_value_in_same_report() {
         &[DS_A, DS_B],
         vec![make_aggregator(
             AGG_A,
-            &[DS_A],
+            &[&make_data_trigger_name(DS_A)],
             true,
             make_message_builder(Int64Value::descriptor(), &[("value", Aggregation::Count)]),
         )],
         vec![make_report_config(
             REPORT_A,
-            &[DS_B],
+            &[&make_data_trigger_name(DS_B)],
             make_message_builder(
                 TestMessage::descriptor(),
                 &[
@@ -560,13 +561,13 @@ parameterized_test!(
             &[DS_A, DS_B],
             vec![make_aggregator(
                 AGG_A,
-                &[DS_A],
+                &[&make_data_trigger_name(DS_A)],
                 true,
                 make_message_builder(Int64Value::descriptor(), &[("value", Aggregation::Passthrough(6))]),
             )],
             vec![make_report_config(
                 REPORT_A,
-                &[DS_B],
+                &[&make_data_trigger_name(DS_B)],
                 make_message_builder(
                     TestMessage::descriptor(),
                     &[("bool_field", Aggregation::Passthrough(5))],
@@ -630,7 +631,7 @@ async fn reset_on_get_shares_all_values_of_aggregator_in_same_report() {
         &[DS_A, DS_B],
         vec![make_aggregator(
             AGG_A,
-            &[DS_A],
+            &[&make_data_trigger_name(DS_A)],
             true,
             make_message_builder(
                 TestMessage::descriptor(),
@@ -642,7 +643,7 @@ async fn reset_on_get_shares_all_values_of_aggregator_in_same_report() {
         )],
         vec![make_report_config(
             REPORT_A,
-            &[DS_B],
+            &[&make_data_trigger_name(DS_B)],
             make_message_builder(
                 TestMessage::descriptor(),
                 &[

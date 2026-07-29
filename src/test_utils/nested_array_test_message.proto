@@ -1,0 +1,65 @@
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package google.sdv.telemetry.test;
+
+// Protobuf definitions for testing 2D array / matrix aggregation via MessageBuilderNode
+// (see design doc at go/sdv-telemetry-nested-arrays).
+//
+// Background: Protobuf does not natively support repeated repeated fields (e.g. repeated repeated
+// float). To represent 2D arrays / matrices, 1D repeated fields are wrapped inside message objects
+// and vector-aggregated over multiple emissions into repeated message fields in a report.
+
+// =============================================================================
+// Approach 1: Multiple Single-Series Wrapper Messages
+// =============================================================================
+// Each distinct series/field has its own single-field wrapper message type (e.g., FloatSeries
+// wrapping cell voltages, DoubleSeries wrapping tire pressures). The aggregated report result
+// contains separate repeated fields for each wrapper type.
+
+// Single-series wrapper for repeated float series (e.g., cell voltages).
+message FloatSeries {
+  repeated float values = 1;
+}
+
+// Single-series wrapper for repeated double series (e.g., tire pressures).
+message DoubleSeries {
+  repeated double values = 1;
+}
+
+// Result report for Approach 1 containing separate repeated fields for each wrapper type.
+message Approach1Result {
+  repeated FloatSeries cell_voltages = 1;
+  repeated DoubleSeries tire_pressures = 2;
+}
+
+// =============================================================================
+// Approach 2: Single Composite Wrapper Message
+// =============================================================================
+// A single composite wrapper message bundles multiple series/fields together (e.g., both cell
+// voltages and tire pressures within CellVoltagesAndTirePressuresSeries). The aggregated report
+// result contains a single repeated field of this composite wrapper message.
+
+// Composite wrapper bundling cell_voltages (repeated float) and tire_pressures (repeated double).
+message CellVoltagesAndTirePressuresSeries {
+  repeated float cell_voltages = 1;
+  repeated double tire_pressures = 2;
+}
+
+// Result report for Approach 2 containing a single repeated field of composite series.
+message Approach2Result {
+  repeated CellVoltagesAndTirePressuresSeries values = 1;
+}
