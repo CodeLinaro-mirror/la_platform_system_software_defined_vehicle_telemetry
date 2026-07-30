@@ -94,6 +94,7 @@ rust_defaults {
         "libsdv_status_rs",
         "libsdv_telemetry_binder_utils",
         "libsdv_telemetry_flags",
+        "libsdv_telemetry_internal_proto_rust",
         "libsdv_telemetry_proto_rust",
         "libsdv_telemetry_service_publisher_accessor",
         "libsdv_telemetry_time_wrapper",
