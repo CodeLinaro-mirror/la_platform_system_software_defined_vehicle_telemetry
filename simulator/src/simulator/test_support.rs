@@ -33,7 +33,6 @@ impl<T: MessageFull> CsvRow<T> {
         Self { delay_before_publishing: None, value }
     }
 
-    #[expect(dead_code, reason = "Not yet used.")]
     pub(crate) fn delayed(delay: Duration, value: T) -> Self {
         Self { delay_before_publishing: Some(delay), value }
     }

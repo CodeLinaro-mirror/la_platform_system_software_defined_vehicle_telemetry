@@ -218,7 +218,12 @@ mod tests {
             make_publisher_config(
                 make_data_generator(
                     &[
-                        CsvRow::no_delay(Int32Value { value: 1, ..Default::default() }),
+                        // An initial delay is needed for SDV Comms DataTunnel so that the subscriber
+                        // has time to connect before the first message is published (see b/473988762).
+                        CsvRow::delayed(
+                            Duration::from_millis(200),
+                            Int32Value { value: 1, ..Default::default() },
+                        ),
                         CsvRow::no_delay(Int32Value { value: 2, ..Default::default() }),
                         CsvRow::no_delay(Int32Value { value: 3, ..Default::default() }),
                     ],
