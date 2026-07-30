@@ -55,8 +55,8 @@ impl<T: Clone + Debug + Send + 'static, const C: usize> ObservableValue<T, C> {
     /// Sets the value.
     pub fn set(&mut self, value: T) {
         self.value = Some(value.clone());
-        // This only fails if there are no receivers, which is fine.
-        let _ = self.tx.send(value);
+        // Sending fails only if there are no active receivers; ignore the error.
+        let _: Result<usize, _> = self.tx.send(value);
     }
 
     /// Returns a stream that can be used to observe changes to the value. The stream ends when

@@ -120,6 +120,7 @@ mod tests {
     )]
     fn match_unwrap_panic_guard() {
         let val = Foo::A(5);
-        let _ = match_unwrap!(val, Foo::A(x) if x > 10 => x);
+        // The test verifies that match_unwrap panics when the guard fails; ignore the return value.
+        let _: i32 = match_unwrap!(val, Foo::A(x) if x > 10 => x);
     }
 }

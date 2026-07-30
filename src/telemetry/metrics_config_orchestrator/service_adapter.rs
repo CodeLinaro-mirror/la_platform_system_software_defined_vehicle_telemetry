@@ -340,7 +340,7 @@ impl ServiceAdapter for ServiceAdapterImpl {
                     Box::new(move || {
                         // An error here would mean that the receiver has already been dropped, in
                         // which case we are no longer interested in the cancellation.
-                        let _ = cancel_tx.send(());
+                        let _: Result<(), ()> = cancel_tx.send(());
                     }),
                 )
                 .await?;
@@ -450,7 +450,7 @@ impl ServiceAdapter for ServiceAdapterImpl {
                         let is_last_callback = {
                             let mut callback_container = callback_container.lock().await;
                             let (ref mut callbacks, ref _latest_message) = *callback_container;
-                            let _ = callbacks
+                            let _: (NewMessageCallback, CancellationCallback) = callbacks
                                 .remove(&subscription_id)
                                 .expect("Subscription with the specified ID should exist");
                             callbacks.is_empty()

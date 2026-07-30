@@ -298,8 +298,9 @@ mod tests {
             let tmp_dir = tempdir().unwrap();
             let mut tracker = MetricsConfigsTracker::new(false, tmp_dir.path().to_owned());
 
-            // Ignore if error is returned
-            let _  = tracker.parse_metrics_config(Path::new(path));
+            // This parameterized test runs across both valid and invalid paths; ignore the Result
+            // so we can assert the final tracker UUID state for both success and error cases.
+            let _: Result<(), SimulatorError> = tracker.parse_metrics_config(Path::new(path));
 
             let result = tracker.get_metrics_config_uuids().into_iter().collect::<Vec<_>>();
             assert_that!(result, matcher);

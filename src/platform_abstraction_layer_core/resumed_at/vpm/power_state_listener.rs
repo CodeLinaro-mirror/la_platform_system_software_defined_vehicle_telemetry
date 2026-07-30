@@ -54,9 +54,8 @@ impl IPowerStateReportListenerAsyncServer for PowerStateListener {
                 // super quick, but let's get the timestamp here just in case).
                 let now = get_monotonic_time_since_boot();
 
-                // If sending the value fails, then the receiving side was closed, which we can
-                // safely ignore.
-                let _ = self.resumed_at_tx.send(Some(now));
+                // Sending fails only if the receiving side was closed; safely ignore the error.
+                let _: Result<(), _> = self.resumed_at_tx.send(Some(now));
             }
             _ => {}
         }

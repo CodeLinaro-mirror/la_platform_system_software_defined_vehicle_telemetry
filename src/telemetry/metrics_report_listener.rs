@@ -320,7 +320,7 @@ pub(crate) mod tests {
 
         // Remove the first-in report
         let uuid = &report_uuids[0];
-        let _ = report_listener.get_metrics_report(uuid).unwrap();
+        report_listener.get_metrics_report(uuid).unwrap();
 
         // Add two new reports with the last one overflowing the limit
         for i in 0..2 {

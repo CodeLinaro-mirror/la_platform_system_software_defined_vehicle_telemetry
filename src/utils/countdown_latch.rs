@@ -189,8 +189,8 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(10)).await;
         latch.count_down(Level(42)).await;
 
-        let _ = waiter1.await;
-        let _ = waiter2.await;
+        waiter1.await.unwrap();
+        waiter2.await.unwrap();
     }
 
     #[sdv_telemetry_test_utils::timeout]

@@ -219,11 +219,12 @@ mod tests {
         #[tokio::test]
         parameterized_async_args_references,
         |arg: &[&std::time::Duration]| async move {
-            let _ = format!("{arg:?}");
+            // Exercise formatting without using the formatted string.
+            let _: String = format!("{arg:?}");
             sleep(Duration::from_millis(1)).await;
-            let _ = format!("{arg:?}");
+            let _: String = format!("{arg:?}");
             sleep(Duration::from_millis(1)).await;
-            let _ = format!("{arg:?}");
+            let _: String = format!("{arg:?}");
         },
         zero: (&[&std::time::Duration::ZERO],),
     );

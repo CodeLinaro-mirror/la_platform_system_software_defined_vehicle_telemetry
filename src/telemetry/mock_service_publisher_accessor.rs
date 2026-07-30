@@ -325,7 +325,7 @@ impl ServicePublisherSubscription for MockServicePublisherSubscription {
         let mut data = data_reference.lock();
         data.num_unsubscribe_calls += 1;
 
-        let _ = data
+        let _: NewMessageCallback = data
             .new_message_callbacks
             .remove(&(self.service_name, self.sub_sampling_interval))
             .unwrap();

@@ -200,7 +200,8 @@ impl Activatable<TriggerSubscriber, Arc<NodeEvaluationContext>> for ConditionalT
                         // order of tokio tasks execution
                         let evaluation_result =
                             self_clone.selector_expression.evaluate(Arc::clone(&context));
-                        let _ = sender_clone.send((
+                        // Sending fails only if the event processor was dropped (i.e., when the trigger is deactivated); ignore the error.
+                        let _: Result<(), _> = sender_clone.send((
                             evaluation_result,
                             context,
                             compute_order,
@@ -896,7 +897,8 @@ mod tests {
             ))).boxed());
             parent_trigger.fire().await;
 
-            let _ = timeout(Duration::from_millis(100), callback_listener.wait_for_callback_fired()).await;
+            // Wait up to 100ms for the callback to fire; whether it completes or times out, we verify the count below.
+            let _: Result<_, _> = timeout(Duration::from_millis(100), callback_listener.wait_for_callback_fired()).await;
 
             assert_eq!(callback_listener.get_fired_count(), fired_count);
         },

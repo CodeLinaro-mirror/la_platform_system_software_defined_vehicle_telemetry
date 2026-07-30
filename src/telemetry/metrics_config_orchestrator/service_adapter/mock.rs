@@ -67,7 +67,8 @@ impl ServiceAdapter for MockServiceAdapter {
         self.num_get_message_provider_calls.fetch_add(1, Ordering::AcqRel);
 
         let sender = self.message_provider_returned_sender.lock();
-        let _ = sender.send(());
+        // Sending fails only if the receiver was dropped; ignore the error.
+        let _: Result<(), _> = sender.send(());
 
         if let Some(error) = self.next_error.lock().take() {
             return Err(ServicePublisherAccessorError::MetadataParsingFailed(error));
@@ -115,7 +116,8 @@ impl ServiceAdapter for MockServiceAdapter {
         if let Some(sender) = maybe_sender {
             self.new_message_callback.lock().await.replace(new_message_callback);
             self.cancellation_callback.lock().replace(cancellation_callback);
-            let _ = sender.send(());
+            // Sending fails only if the receiver was dropped; ignore the error.
+            let _: Result<(), _> = sender.send(());
             Ok(Some(ServiceSubscription {
                 subscription_type: ServiceSubscriptionType::Shared {
                     service_name: String::default(),

@@ -59,7 +59,8 @@ impl Publisher {
     pub(crate) fn publish(&self, message: &[u8]) {
         *self.latest_message.lock() = Some(message.to_owned());
         for subscriber in self.subscribers.lock().values() {
-            let _ = subscriber.sendData(message);
+            // Sending fails only if the subscriber has disconnected or died; ignore individual subscriber errors.
+            let _: Result<(), binder::Status> = subscriber.sendData(message);
         }
     }
 
