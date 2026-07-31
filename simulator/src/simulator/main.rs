@@ -111,7 +111,6 @@ mod tests {
         MetricsConfig {
             uuid: "2834f669-e4c2-4d28-8dd7-3717fceff706".to_owned(),
             version: 1,
-            descriptor_protos: vec![Int32Value::descriptor().file_descriptor_proto().to_owned()],
             expression_nodes: vec![Node {
                 node_type: Some(Node_type::FieldLeafNode(FieldLeafNode {
                     source_name: "publisher".to_owned(),
@@ -218,7 +217,12 @@ mod tests {
             make_publisher_config(
                 make_data_generator(
                     &[
-                        CsvRow::no_delay(Int32Value { value: 1, ..Default::default() }),
+                        // An initial delay is needed for SDV Comms DataTunnel so that the subscriber
+                        // has time to connect before the first message is published (see b/473988762).
+                        CsvRow::delayed(
+                            Duration::from_millis(200),
+                            Int32Value { value: 1, ..Default::default() },
+                        ),
                         CsvRow::no_delay(Int32Value { value: 2, ..Default::default() }),
                         CsvRow::no_delay(Int32Value { value: 3, ..Default::default() }),
                     ],
