@@ -971,6 +971,13 @@ async fn telemetry_service_vector_aggregation_with_fqin() {
 #[sdv_telemetry_test_utils::timeout(30_000)]
 #[tokio::test]
 async fn telemetry_service_topic_based_subscription_success() {
+    if !sdv_telemetry_flags::topic_support_enabled() {
+        eprintln!(
+            "Skipping telemetry_service_topic_based_subscription_success: \
+             com.android.sdv.telemetry.flags.topic_support_enabled flag is disabled on this target."
+        );
+        return;
+    }
     setup_once();
 
     const TOPIC_NAME: &str = "my-topic";
@@ -992,6 +999,38 @@ async fn telemetry_service_topic_based_subscription_success() {
     .unwrap();
 
     run_vector_aggregation_test(publisher, format!("pubsub:{unit_type}[{TOPIC_NAME}]")).await;
+}
+
+#[sdv_telemetry_test_utils::timeout(30_000)]
+#[tokio::test]
+async fn telemetry_service_topic_based_subscription_flag_disabled_fails() {
+    if sdv_telemetry_flags::topic_support_enabled() {
+        eprintln!(
+            "Skipping telemetry_service_topic_based_subscription_flag_disabled_fails: \
+             com.android.sdv.telemetry.flags.topic_support_enabled flag is enabled on this target."
+        );
+        return;
+    }
+    setup_once();
+
+    const TOPIC_NAME: &str = "my-topic";
+
+    let ctx = make_context().await;
+    let unit_type = make_unique_unit_type();
+    let res = create_publisher(
+        ctx,
+        &unit_type,
+        "default",
+        Some(TOPIC_NAME.to_owned()),
+        MessageMetadata {
+            file_descriptors: vec![test_message::file_descriptor().proto().clone()],
+            message_full_name: format!(".{}", TestMessage::descriptor().full_name()),
+            ..Default::default()
+        },
+    )
+    .await;
+
+    assert!(res.is_err());
 }
 
 #[sdv_telemetry_test_utils::timeout(100_000)]
