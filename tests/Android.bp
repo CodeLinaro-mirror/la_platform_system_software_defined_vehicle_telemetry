@@ -67,6 +67,7 @@ rust_test {
         "libsdv_status_rs",
         "libsdv_telemetry_comms_stack_wrapper",
         "libsdv_telemetry_comms_utils",
+        "libsdv_telemetry_flags",
         "libsdv_telemetry_proto_rust",
         "libsdv_telemetry_rust_wrapper",
         "libsdv_telemetry_sample_middleware_proto",

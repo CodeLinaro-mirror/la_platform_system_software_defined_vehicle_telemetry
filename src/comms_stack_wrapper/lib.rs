@@ -44,6 +44,9 @@ pub(crate) fn is_matching_unit(
     unit_name_to_match: &str,
     source_type: Option<&SdvSourceType>,
 ) -> bool {
+    if !sdv_telemetry_flags::topic_support_enabled() {
+        return service_unit.get_unit_identifier().get_unit_name() == unit_name_to_match;
+    }
     match (source_type, service_unit.get_unit_metadata()) {
         (Some(SdvSourceType::PubSub), UnitMetadata::Publisher(pub_meta)) => {
             pub_meta.get_topic() == unit_name_to_match

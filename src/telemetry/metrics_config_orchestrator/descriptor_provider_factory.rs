@@ -294,6 +294,7 @@ mod tests {
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn test_validate_config_with_topic_success() {
+        sdv_telemetry_flags::set_topic_support_enabled(true);
         let mut publisher = SourceProto::new();
         PUBLISHER_1.clone_into(&mut publisher.name);
         publisher.mut_data_source().source_identifier =
