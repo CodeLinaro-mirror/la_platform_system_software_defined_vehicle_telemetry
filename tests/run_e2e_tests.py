@@ -43,7 +43,7 @@ import uuid
 import xml.etree.ElementTree as ET
 
 from run_e2e_test_utils.colors import CYAN, GREEN, NC, RED, YELLOW
-from run_e2e_test_utils.metadata import TestMetadata
+from run_e2e_test_utils.metadata import TestMetadata, TestMetadataSet
 from run_e2e_test_utils.mount import diff_paths, get_unnamespaced_path
 
 
@@ -174,11 +174,15 @@ class TestResults:
     def any_failed(self) -> bool:
         return any(not result.success for result in self.__results)
 
-    def get_failed_tests(self) -> List[TestMetadata]:
-        return [result.test for result in self.__results if not result.success]
+    def get_failed_tests(self) -> TestMetadataSet:
+        return TestMetadataSet.from_list(
+            [result.test for result in self.__results if not result.success]
+        )
 
-    def get_success_tests(self) -> List[TestMetadata]:
-        return [result.test for result in self.__results if result.success]
+    def get_success_tests(self) -> TestMetadataSet:
+        return TestMetadataSet.from_list(
+            [result.test for result in self.__results if result.success]
+        )
 
     def get_invocation_summaries(self) -> List[str]:
         return [
@@ -558,7 +562,7 @@ def run_test_with_atest(
 def run_test_batch(
     *,
     device_count: int,
-    tests: List[TestMetadata],
+    tests: TestMetadataSet,
     test_runner: TestRunner,
     cvd_config_dir: Path,
     catbox_binary: Path,
@@ -640,7 +644,7 @@ def run_test_batch(
 
 def run_all_tests(
     *,
-    tests: List[TestMetadata],
+    tests: TestMetadataSet,
     test_runner: TestRunner,
     cvd_config_dir: Path,
     catbox_dir: Path,
@@ -659,7 +663,7 @@ def run_all_tests(
     # Categorize tests by device count
     get_batch_key = attrgetter("device_count")
     test_batches = {
-        device_count: list(tests)
+        device_count: TestMetadataSet.from_list(list(tests))
         for device_count, tests in groupby(
             sorted(tests, key=get_batch_key),
             key=get_batch_key,
@@ -711,10 +715,12 @@ def run_all_tests(
 
 def get_all_tests(
     sdv_catbox_config_dir: Path,
-) -> List[TestMetadata]:
-    """Parses all telemetry XML configs in sdv_catbox_config_dir and returns test metadata objects."""
+) -> TestMetadataSet:
+    """Parses all telemetry XML configs in sdv_catbox_config_dir and returns a TestMetadataSet."""
     xml_paths = sorted(sdv_catbox_config_dir.glob("sdv-*-telemetry-*.xml"))
-    return [TestMetadata.from_catbox_config(p) for p in xml_paths]
+    return TestMetadataSet.from_list(
+        [TestMetadata.from_catbox_config(p) for p in xml_paths]
+    )
 
 
 def parse_args() -> argparse.Namespace:
@@ -744,8 +750,8 @@ def parse_args() -> argparse.Namespace:
         "test_names",
         nargs="*",
         help=(
-            "Specific test names to run. If not provided, all Telemetry tests"
-            " are run."
+            "Specific test names to run (in catbox or atest format). If not"
+            " provided, all Telemetry tests are run."
         ),
     )
 
@@ -807,14 +813,7 @@ def main() -> None:
 
         tests = get_all_tests(sdv_catbox_config_dir)
         if args.test_names:
-            valid_names = {test.catbox_name for test in tests}
-            invalid_names = set(args.test_names) - valid_names
-            if invalid_names:
-                raise ValueError(f"Unknown test names: {invalid_names}")
-
-            tests = [
-                test for test in tests if test.catbox_name in args.test_names
-            ]
+            tests = tests.filter_by_names(args.test_names)
 
         run_all_tests(
             tests=tests,

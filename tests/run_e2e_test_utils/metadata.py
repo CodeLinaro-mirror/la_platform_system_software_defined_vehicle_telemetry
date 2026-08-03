@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Dict, Iterator, List
 import xml.etree.ElementTree as ET
 
 
@@ -78,3 +79,57 @@ class TestMetadata:
             catbox_name=catbox_name,
             device_count=device_count,
         )
+
+
+@dataclass(frozen=True)
+class TestMetadataSet:
+    """An immutable set of TestMetadata objects with O(1) lookup by Catbox or Atest name."""
+
+    tests: List[TestMetadata]
+    _catbox_map: Dict[str, TestMetadata]
+    _atest_map: Dict[str, TestMetadata]
+
+    @staticmethod
+    def from_list(tests: List[TestMetadata]) -> TestMetadataSet:
+        """Creates a TestMetadataSet from a list of TestMetadata objects, asserting unique Catbox and Atest names."""
+        catbox_map: Dict[str, TestMetadata] = {}
+        atest_map: Dict[str, TestMetadata] = {}
+
+        for test in tests:
+            if test.catbox_name in catbox_map or test.catbox_name in atest_map:
+                raise ValueError(
+                    f"Duplicate test name detected: '{test.catbox_name}'"
+                )
+            if test.atest_name in atest_map or test.atest_name in catbox_map:
+                raise ValueError(
+                    f"Duplicate test name detected: '{test.atest_name}'"
+                )
+            catbox_map[test.catbox_name] = test
+            atest_map[test.atest_name] = test
+
+        return TestMetadataSet(
+            tests=tests,
+            _catbox_map=catbox_map,
+            _atest_map=atest_map,
+        )
+
+    def filter_by_names(self, test_names: List[str]) -> TestMetadataSet:
+        """Filters this set to match test_names (in Catbox or Atest format)."""
+        tests = []
+        for test_name in test_names:
+            test = self._catbox_map.get(test_name) or self._atest_map.get(
+                test_name
+            )
+            if not test:
+                raise Exception(
+                    f"Unknown test name '{test_name}'. Run 'run_e2e_tests.py"
+                    " list' to view all available telemetry test names."
+                )
+            tests.append(test)
+        return TestMetadataSet.from_list(tests)
+
+    def __iter__(self) -> Iterator[TestMetadata]:
+        return iter(self.tests)
+
+    def __len__(self) -> int:
+        return len(self.tests)
