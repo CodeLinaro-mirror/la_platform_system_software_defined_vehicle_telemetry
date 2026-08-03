@@ -42,8 +42,13 @@ from typing import Dict, List, Optional, Tuple
 import uuid
 import xml.etree.ElementTree as ET
 
-from run_e2e_test_utils.colors import CYAN, GREEN, NC, RED, YELLOW
-from run_e2e_test_utils.metadata import TestMetadata, TestMetadataSet
+from run_e2e_test_utils.colors import CYAN, DIM, GREEN, NC, RED, YELLOW
+from run_e2e_test_utils.metadata import (
+    TestMetadata,
+    TestMetadataSet,
+    format_atest_name,
+    format_catbox_name,
+)
 from run_e2e_test_utils.mount import diff_paths, get_unnamespaced_path
 
 
@@ -828,8 +833,29 @@ def main() -> None:
         return
     elif args.sub_command == "list":
         tests = get_all_tests(sdv_catbox_config_dir)
+
+        atest_header = "Atest Name"
+        catbox_header = "Catbox Name"
+
+        max_atest_len = max(
+            [len(atest_header)] + [len(t.atest_name) for t in tests]
+        )
+        max_catbox_len = max(
+            [len(catbox_header)] + [len(t.catbox_name) for t in tests]
+        )
+
+        print(
+            f"{atest_header.center(max_atest_len)} "
+            f" {catbox_header.center(max_catbox_len)}"
+        )
+        print(f"{'-' * max_atest_len}  {'-' * max_catbox_len}")
+
         for test in tests:
-            print(test.catbox_name)
+            atest_pad = " " * (max_atest_len - len(test.atest_name))
+            print(
+                f"{format_atest_name(test.atest_name)}{atest_pad} "
+                f" {format_catbox_name(test.catbox_name)}"
+            )
         return
 
 

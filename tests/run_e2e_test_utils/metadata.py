@@ -16,8 +16,33 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import re
 from typing import Dict, Iterator, List
 import xml.etree.ElementTree as ET
+
+from run_e2e_test_utils.colors import DIM, NC
+
+
+def format_atest_name(atest_name: str) -> str:
+    """Formats an atest test name with dimmed prefix and suffix."""
+    atest_match = re.match(r"^(Sdv.*?Telemetry)(.*?)(Test)$", atest_name)
+    if atest_match:
+        return (
+            f"{DIM}{atest_match.group(1)}{NC}{atest_match.group(2)}"
+            f"{DIM}{atest_match.group(3)}{NC}"
+        )
+    return atest_name
+
+
+def format_catbox_name(catbox_name: str) -> str:
+    """Formats a catbox test name with dimmed prefix and suffix."""
+    catbox_match = re.match(r"^(sdv-.*?telemetry-)(.*?)(-test)$", catbox_name)
+    if catbox_match:
+        return (
+            f"{DIM}{catbox_match.group(1)}{NC}{catbox_match.group(2)}"
+            f"{DIM}{catbox_match.group(3)}{NC}"
+        )
+    return catbox_name
 
 
 @dataclass(frozen=True)
