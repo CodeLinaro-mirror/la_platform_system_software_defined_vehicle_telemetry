@@ -13,14 +13,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from __future__ import annotations
+
 import argparse
 import base64
 from contextlib import contextmanager
+from dataclasses import dataclass
 from enum import Enum
 import fcntl
 from functools import lru_cache
 import getpass
+from itertools import groupby
 import json
+from operator import attrgetter
 import os
 from pathlib import Path
 import pty
@@ -38,6 +43,7 @@ import uuid
 import xml.etree.ElementTree as ET
 
 from run_e2e_test_utils.colors import CYAN, GREEN, NC, RED, YELLOW
+from run_e2e_test_utils.metadata import TestMetadata
 from run_e2e_test_utils.mount import diff_paths, get_unnamespaced_path
 
 
@@ -147,14 +153,11 @@ def check_podcvd_setup() -> None:
         sys.exit(1)
 
 
+@dataclass(frozen=True)
 class TestResult:
-
-    def __init__(
-        self, test_name: str, success: bool, invocation_summary: Optional[str]
-    ):
-        self.test_name = test_name
-        self.success = success
-        self.invocation_summary = invocation_summary
+    test: TestMetadata
+    success: bool
+    invocation_summary: Optional[str]
 
 
 class TestResults:
@@ -165,19 +168,17 @@ class TestResults:
     def set(self, result: TestResult) -> None:
         self.__results.append(result)
 
-    def extend(self, other: "TestResults") -> None:
+    def extend(self, other: TestResults) -> None:
         self.__results.extend(other.__results)
 
     def any_failed(self) -> bool:
         return any(not result.success for result in self.__results)
 
-    def get_failed_test_names(self) -> List[str]:
-        return [
-            result.test_name for result in self.__results if not result.success
-        ]
+    def get_failed_tests(self) -> List[TestMetadata]:
+        return [result.test for result in self.__results if not result.success]
 
-    def get_success_test_names(self) -> List[str]:
-        return [result.test_name for result in self.__results if result.success]
+    def get_success_tests(self) -> List[TestMetadata]:
+        return [result.test for result in self.__results if result.success]
 
     def get_invocation_summaries(self) -> List[str]:
         return [
@@ -329,10 +330,10 @@ def print_summary(results: TestResults) -> None:
     """Prints a summary of all test runs."""
     print_large("Test Run Summary", color=CYAN)
 
-    for test_name in results.get_success_test_names():
-        print(f"- {test_name} {GREEN}SUCCESS{NC}")
-    for test_name in results.get_failed_test_names():
-        print(f"- {test_name} {RED}FAILURE{NC}")
+    for test in results.get_success_tests():
+        print(f"- {test.display_name} {GREEN}SUCCESS{NC}")
+    for test in results.get_failed_tests():
+        print(f"- {test.display_name} {RED}FAILURE{NC}")
 
     print()
     for invocation_summary in results.get_invocation_summaries():
@@ -557,7 +558,7 @@ def run_test_with_atest(
 def run_test_batch(
     *,
     device_count: int,
-    test_names: List[str],
+    tests: List[TestMetadata],
     test_runner: TestRunner,
     cvd_config_dir: Path,
     catbox_binary: Path,
@@ -569,7 +570,7 @@ def run_test_batch(
     """Runs a batch of tests that require the same number of devices."""
     results = TestResults()
 
-    if not test_names:
+    if not tests:
         return results
 
     adb_serials = setup_devices(
@@ -579,8 +580,8 @@ def run_test_batch(
         device_manager=device_manager,
     )
 
-    for test_num, test_name in enumerate(test_names):
-        print_large(f"Running test: {test_name}")
+    for test_num, test in enumerate(tests):
+        print_large(f"Running test: {test.display_name}")
 
         success = False
         test_log_dir: Optional[Path] = None
@@ -589,7 +590,7 @@ def run_test_batch(
             if test_runner == TestRunner.CATBOX:
                 success, test_log_dir, invocation_summary = (
                     run_test_with_catbox(
-                        test_name=test_name,
+                        test_name=test.catbox_name,
                         device_count=device_count,
                         adb_serials=adb_serials,
                         catbox_binary=catbox_binary,
@@ -598,11 +599,8 @@ def run_test_batch(
                     )
                 )
             elif test_runner == TestRunner.ATEST:
-                atest_test_name = get_atest_name_for_test(
-                    test_name, sdv_catbox_config_dir
-                )
                 success, test_log_dir = run_test_with_atest(
-                    atest_test_name=atest_test_name,
+                    atest_test_name=test.atest_name,
                     device_count=device_count,
                     adb_serials=adb_serials,
                     is_ivi=is_ivi,
@@ -610,17 +608,25 @@ def run_test_batch(
         except subprocess.CalledProcessError:
             success = False
 
-        msg = f"Test {'succeeded' if success else 'failed'}: {test_name}"
+        msg = (
+            f"Test {'succeeded' if success else 'failed'}: {test.display_name}"
+        )
         if test_log_dir is not None:
             msg += "\nDetailed test run information:"
             msg += f"\n- Logs: {test_log_dir}"
         print_large(msg, color=GREEN if success else RED)
 
-        results.set(TestResult(test_name, success, invocation_summary))
+        results.set(
+            TestResult(
+                test=test,
+                success=success,
+                invocation_summary=invocation_summary,
+            )
+        )
 
         if not success:
             # Reset devices for the next test if this one failed
-            if test_num < len(test_names) - 1:
+            if test_num < len(tests) - 1:
                 print("Resetting devices due to test failure...")
                 adb_serials = setup_devices(
                     cvd_config_dir=cvd_config_dir,
@@ -632,58 +638,9 @@ def run_test_batch(
     return results
 
 
-def get_device_count_for_test(
-    test_name: str, sdv_catbox_config_dir: Path
-) -> int:
-    """Parses the test's XML config to determine the required device count."""
-    config_path = sdv_catbox_config_dir / f"{test_name}.xml"
-    if not config_path.exists():
-        raise Exception(
-            f"Unable to determine device count for test '{test_name}': config"
-            f" path {config_path} does not exist."
-        )
-
-    tree = ET.parse(config_path)
-    template = tree.find(".//template-include[@name='device-config']")
-    if template is None:
-        raise Exception(
-            f"Unable to determine device count for test '{test_name}':"
-            " unexpected XML structure."
-        )
-
-    device_config = template.get("default", "")
-    if "one-device" in device_config:
-        return 1
-    if "two-devices" in device_config:
-        return 2
-    if "three-devices" in device_config:
-        return 3
-
-    raise Exception(
-        f"Unable to determine device count for test '{test_name}': unsupported"
-        f" device config '{device_config}'."
-    )
-
-
-def get_atest_name_for_test(test_name: str, sdv_catbox_config_dir: Path) -> str:
-    """Parses the test's XML config to determine test's atest name."""
-    config_path = sdv_catbox_config_dir / f"{test_name}.xml"
-    if config_path.exists():
-        tree = ET.parse(config_path)
-        # We actually parse the value of mobly-host:mobly-par-file-name which is
-        # in fact the atest name
-        option = tree.find(".//option[@name='mobly-host:mobly-par-file-name']")
-        if option is not None:
-            atest_name = option.get("value")
-            if atest_name:
-                return atest_name
-
-    raise Exception(f"Unable to determine atest name for test: {test_name}")
-
-
 def run_all_tests(
     *,
-    test_names: List[str],
+    tests: List[TestMetadata],
     test_runner: TestRunner,
     cvd_config_dir: Path,
     catbox_dir: Path,
@@ -700,18 +657,20 @@ def run_all_tests(
     all_results = TestResults()
 
     # Categorize tests by device count
-    test_batches: Dict[int, List[str]] = {}
-    for test_name in test_names:
-        device_count = get_device_count_for_test(
-            test_name, sdv_catbox_config_dir
+    get_batch_key = attrgetter("device_count")
+    test_batches = {
+        device_count: list(tests)
+        for device_count, tests in groupby(
+            sorted(tests, key=get_batch_key),
+            key=get_batch_key,
         )
-        test_batches.setdefault(device_count, []).append(test_name)
+    }
 
     # Run tests
-    for device_count, test_names in test_batches.items():
+    for device_count, tests in test_batches.items():
         batch_results = run_test_batch(
             device_count=device_count,
-            test_names=test_names,
+            tests=tests,
             test_runner=test_runner,
             cvd_config_dir=cvd_config_dir,
             catbox_binary=catbox_binary,
@@ -736,7 +695,7 @@ def run_all_tests(
             if reply == "y":
                 print_large("Rerunning failed tests...")
                 run_all_tests(
-                    test_names=all_results.get_failed_test_names(),
+                    tests=all_results.get_failed_tests(),
                     test_runner=test_runner,
                     cvd_config_dir=cvd_config_dir,
                     catbox_dir=catbox_dir,
@@ -750,10 +709,12 @@ def run_all_tests(
             print("Skipping rerun prompt.")
 
 
-def get_all_test_names(sdv_catbox_config_dir: Path) -> List[str]:
-    return sorted(
-        [p.stem for p in sdv_catbox_config_dir.glob("sdv-*-telemetry-*.xml")]
-    )
+def get_all_tests(
+    sdv_catbox_config_dir: Path,
+) -> List[TestMetadata]:
+    """Parses all telemetry XML configs in sdv_catbox_config_dir and returns test metadata objects."""
+    xml_paths = sorted(sdv_catbox_config_dir.glob("sdv-*-telemetry-*.xml"))
+    return [TestMetadata.from_catbox_config(p) for p in xml_paths]
 
 
 def parse_args() -> argparse.Namespace:
@@ -844,14 +805,19 @@ def main() -> None:
                     color=YELLOW,
                 )
 
+        tests = get_all_tests(sdv_catbox_config_dir)
         if args.test_names:
-            test_names: List[str] = args.test_names
-        else:
-            # Find all telemetry test configs and extract their basenames
-            test_names = get_all_test_names(sdv_catbox_config_dir)
+            valid_names = {test.catbox_name for test in tests}
+            invalid_names = set(args.test_names) - valid_names
+            if invalid_names:
+                raise ValueError(f"Unknown test names: {invalid_names}")
+
+            tests = [
+                test for test in tests if test.catbox_name in args.test_names
+            ]
 
         run_all_tests(
-            test_names=test_names,
+            tests=tests,
             test_runner=args.test_runner,
             cvd_config_dir=cvd_config_dir,
             catbox_dir=catbox_dir,
@@ -862,9 +828,9 @@ def main() -> None:
         )
         return
     elif args.sub_command == "list":
-        test_names = get_all_test_names(sdv_catbox_config_dir)
-        for test_name in test_names:
-            print(test_name)
+        tests = get_all_tests(sdv_catbox_config_dir)
+        for test in tests:
+            print(test.catbox_name)
         return
 
 
