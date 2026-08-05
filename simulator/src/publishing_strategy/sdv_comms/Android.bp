@@ -55,7 +55,6 @@ rust_defaults {
         // keep-sorted end
     ],
     product_available: true,
-    vendor_available: true,
 }
 
 rust_library {

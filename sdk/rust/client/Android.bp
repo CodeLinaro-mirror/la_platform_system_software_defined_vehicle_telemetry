@@ -61,7 +61,6 @@ rust_library {
     defaults: ["libsdv_telemetry_sdk_client_rust_defaults"],
     crate_name: "sdv_telemetry_rust_wrapper",
     product_available: true,
-    vendor_available: true,
 }
 
 rust_test {

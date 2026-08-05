@@ -42,7 +42,6 @@ rust_defaults {
         "libtokio",
         // keep-sorted end
     ],
-    vendor: true,
 }
 
 rust_defaults {

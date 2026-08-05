@@ -21,7 +21,6 @@ package {
 java_defaults {
     name: "libsdv_telemetry_sdk_configurable_publisher_registry_java_defaults",
     sdk_version: "system_current",
-    vendor: true,
 }
 
 // **WARNING**: This part of the SDK is currently considered experimental. We

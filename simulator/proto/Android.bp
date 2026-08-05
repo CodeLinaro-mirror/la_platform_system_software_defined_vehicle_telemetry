@@ -34,7 +34,6 @@ rust_protobuf {
     ],
     protos: [":sdv_telemetry_simulator_proto_srcs"],
     source_stem: "sdv_telemetry_simulator_proto_source",
-    vendor_available: true,
 }
 
 python_library_host {
