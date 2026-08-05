@@ -372,7 +372,7 @@ impl NodeFactoryImpl {
                 field_assignments: field_assignment_protos,
                 special_fields: _,
             })) => {
-                if !sdv_telemetry_flags::message_builder_node_enabled() {
+                if !sdv_telemetry_flags::message_builder_node_enabled2() {
                     return Err(NodeError {
                         index,
                         err: NodeEvaluationError::NodeTypeNotSupported,
@@ -711,7 +711,7 @@ mod tests {
     use googletest::matchers::some;
     use googletest::matchers::unordered_elements_are;
     use protobuf::{EnumOrUnknown, MessageFull};
-    use sdv_telemetry_flags::set_array_subscript_enabled;
+    use sdv_telemetry_flags::set_array_subscript_enabled2;
     use sdv_telemetry_proto_rust::expression::combination_node::{
         ArithmeticOperator, LogicalOperator, Operator as OperatorProto, RelationalOperator,
         RoundingOperator,
@@ -1596,7 +1596,7 @@ mod tests {
 
     #[test]
     fn validate_field_leaf_node_expression_node_flag_disabled() {
-        set_array_subscript_enabled(false);
+        set_array_subscript_enabled2(false);
         let node_factory = NodeFactoryImpl {};
         let context = make_validate_context();
 
@@ -2045,7 +2045,7 @@ mod tests {
 
     #[test]
     fn create_nodes_message_builder_node_success() {
-        sdv_telemetry_flags::set_message_builder_node_enabled(true);
+        sdv_telemetry_flags::set_message_builder_node_enabled2(true);
 
         let proto_nodes = vec![
             constant_proto(NodeValueProto::BoolValue(true)),
@@ -2117,7 +2117,7 @@ mod tests {
 
     #[test]
     fn create_nodes_message_builder_node_flag_disabled_fails() {
-        sdv_telemetry_flags::set_message_builder_node_enabled(false);
+        sdv_telemetry_flags::set_message_builder_node_enabled2(false);
 
         let proto_nodes =
             vec![message_builder_proto(Some("google.sdv.telemetry.test.TestMessage"), vec![])];
@@ -2137,7 +2137,7 @@ mod tests {
         create_nodes_message_builder_node_field_assignment_fails,
 
         |child_node_proto: NodeProto, field_name: &str, index: Option<u32>, matcher| {
-            sdv_telemetry_flags::set_message_builder_node_enabled(true);
+            sdv_telemetry_flags::set_message_builder_node_enabled2(true);
 
             let proto_nodes = vec![
                 child_node_proto,
@@ -2225,7 +2225,7 @@ mod tests {
         create_nodes_message_builder_node_invalid_proto_fails,
 
         |message_type: Option<&str>, field_assignments: Vec<FieldAssignmentProto>, matcher| {
-            sdv_telemetry_flags::set_message_builder_node_enabled(true);
+            sdv_telemetry_flags::set_message_builder_node_enabled2(true);
 
             let proto_nodes = vec![message_builder_proto(message_type, field_assignments)];
 
@@ -2281,7 +2281,7 @@ mod tests {
 
     #[test]
     fn validate_nodes_message_builder_node_unknown_child_type_success() {
-        sdv_telemetry_flags::set_message_builder_node_enabled(true);
+        sdv_telemetry_flags::set_message_builder_node_enabled2(true);
 
         let proto_nodes = vec![
             NodeProto {
@@ -2314,7 +2314,7 @@ mod tests {
 
     #[test]
     fn create_nodes_message_builder_node_unknown_child_type_success() {
-        sdv_telemetry_flags::set_message_builder_node_enabled(true);
+        sdv_telemetry_flags::set_message_builder_node_enabled2(true);
 
         let proto_nodes = vec![
             NodeProto {
@@ -2371,7 +2371,7 @@ mod tests {
 
     #[test]
     fn create_nodes_message_builder_node_duplicate_field_fails() {
-        sdv_telemetry_flags::set_message_builder_node_enabled(true);
+        sdv_telemetry_flags::set_message_builder_node_enabled2(true);
 
         // Node 0: Constant Leaf (int 42)
         // Node 1: MessageBuilder for TestMessage assigning int_field -> Node 0, and int_field -> Node 0 again.
@@ -2414,7 +2414,7 @@ mod tests {
 
     #[test]
     fn create_nodes_field_leaf_with_expression_node_success() -> Result<(), NodeError> {
-        set_array_subscript_enabled(true);
+        set_array_subscript_enabled2(true);
         let node_factory = NodeFactoryImpl {};
         let context = make_create_context();
 

@@ -131,7 +131,7 @@ fn make_metrics_config() -> MetricsConfigProto {
 #[googletest::test]
 #[tokio::test]
 async fn message_builder_nodes_construct_complex_messages_in_report() {
-    sdv_telemetry_flags::set_message_builder_node_enabled(true);
+    sdv_telemetry_flags::set_message_builder_node_enabled2(true);
 
     let mut service_publisher_accessor = MockServicePublisherAccessor::new();
     service_publisher_accessor
@@ -312,7 +312,7 @@ fn create_service_publisher_accessor_for_array_aggregation() -> MockServicePubli
 #[googletest::test]
 #[tokio::test]
 async fn message_builder_nodes_array_aggregation_approach_1() {
-    sdv_telemetry_flags::set_message_builder_node_enabled(true);
+    sdv_telemetry_flags::set_message_builder_node_enabled2(true);
 
     let (manager, mut metrics_report_rx, _status_rx, _temp_dirs) =
         super::create_manager(vec![Arc::new(
@@ -413,7 +413,7 @@ async fn message_builder_nodes_array_aggregation_approach_1() {
 #[googletest::test]
 #[tokio::test]
 async fn message_builder_nodes_array_aggregation_approach_2() {
-    sdv_telemetry_flags::set_message_builder_node_enabled(true);
+    sdv_telemetry_flags::set_message_builder_node_enabled2(true);
 
     let (manager, mut metrics_report_rx, _status_rx, _temp_dirs) =
         super::create_manager(vec![Arc::new(
