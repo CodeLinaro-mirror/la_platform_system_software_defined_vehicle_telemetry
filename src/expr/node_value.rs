@@ -16,7 +16,7 @@
 //! Should be able to hold all the values in a ConstantLeafNode protobuf
 //! message, as well as all the values that a FieldLeafNode can select.
 
-use sdv_telemetry_flags::array_subscript_enabled;
+use sdv_telemetry_flags::array_subscript_enabled2;
 use sdv_telemetry_proto_rust::expression::ConstantLeafNode as ConstantLeafNodeProto;
 use sdv_telemetry_proto_rust::expression::combination_node::ArithmeticOperator;
 use sdv_telemetry_proto_rust::expression::combination_node::ListOperator;
@@ -392,7 +392,7 @@ impl NodeValue {
                 self_cow.handle_unary(|value| value.handle_rounding(&op))
             }
             OperatorProto::ListOperator(op) => {
-                if !array_subscript_enabled() {
+                if !array_subscript_enabled2() {
                     return Err(NodeEvaluationError::UnknownOperator { op: format!("{op:?}") });
                 }
                 // None occurs when message is missing or incomplete, and None propagates up.
@@ -1386,7 +1386,7 @@ mod tests {
         operate_sync_list,
 
         |operator, a: NodeValue, b: NodeValue, matcher| {
-            sdv_telemetry_flags::set_array_subscript_enabled(true);
+            sdv_telemetry_flags::set_array_subscript_enabled2(true);
             assert_that!(
                 a.operate_sync(operator, || &b),
                 matcher,

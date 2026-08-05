@@ -19,7 +19,7 @@ use protobuf::reflect::MessageDescriptor;
 use protobuf::reflect::RuntimeFieldType;
 use protobuf::reflect::RuntimeType;
 use protobuf::well_known_types::any::Any;
-use sdv_telemetry_flags::array_subscript_enabled;
+use sdv_telemetry_flags::array_subscript_enabled2;
 use sdv_telemetry_proto_rust::expression::ConstantLeafNode;
 use sdv_telemetry_proto_rust::expression::FieldLeafNode;
 use sdv_telemetry_proto_rust::expression::FunctionLeafNode;
@@ -240,7 +240,7 @@ impl FieldLeafNodeExtension for FieldLeafNode {
     ) -> Result<Option<NodeValueType>, NodeEvaluationError> {
         let maybe_descriptor = self
             .expression_node_index
-            .filter(|_| array_subscript_enabled())
+            .filter(|_| array_subscript_enabled2())
             .map(|index| resolve_expression_descriptor(index, node_value_types))
             .unwrap_or_else(|| {
                 descriptor_provider
@@ -556,7 +556,7 @@ impl OperatorProtoExtension for OperatorProto {
                 }
             }
             OperatorProto::ListOperator(op) => {
-                if !array_subscript_enabled() {
+                if !array_subscript_enabled2() {
                     return Err(NodeEvaluationError::UnknownOperator { op: format!("{self:?}") });
                 }
                 match op.enum_value().map_err(|i| NodeEvaluationError::UnknownOperator {
@@ -659,7 +659,7 @@ mod tests {
     use protobuf::well_known_types::wrappers::BoolValue;
     use protobuf::well_known_types::wrappers::FloatValue;
     use protobuf::well_known_types::wrappers::Int32Value;
-    use sdv_telemetry_flags::set_array_subscript_enabled;
+    use sdv_telemetry_flags::set_array_subscript_enabled2;
     use sdv_telemetry_proto_rust::expression::combination_node::RoundingOperator;
     use sdv_telemetry_test_proto::test_message::TestMessage;
     use sdv_telemetry_test_proto_bool_value::test_bool_value_1::BoolValue as TestBoolValue1;
@@ -937,7 +937,7 @@ mod tests {
         operator_proto_get_node_value_type,
 
         |op: OperatorProto, left: Option<NodeValueType>, right: Option<NodeValueType>, matcher| {
-            set_array_subscript_enabled(true);
+            set_array_subscript_enabled2(true);
             let node_value_types = [left, right];
             let right_index = if op.is_unary_operator() { None } else { Some (1) };
             assert_that!(
@@ -1033,11 +1033,11 @@ mod tests {
         operator_proto_get_node_value_type_flag_disabled,
 
         |op: OperatorProto, left: Option<NodeValueType>, right: Option<NodeValueType>, matcher| {
-            set_array_subscript_enabled(false);
+            set_array_subscript_enabled2(false);
             let node_value_types = [left, right];
             let right_index = if op.is_unary_operator() { None } else { Some (1) };
             let res = op.get_node_value_type(&node_value_types, 0, right_index);
-            set_array_subscript_enabled(true); // Restore
+            set_array_subscript_enabled2(true); // Restore
             assert_that!(res, matcher);
         },
 
