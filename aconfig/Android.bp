@@ -22,6 +22,10 @@ aconfig_declarations {
     package: "com.android.sdv.telemetry.flags",
     container: "system",
     srcs: ["flags.aconfig"],
+    visibility: [
+        "//platform_testing/tests/sdv/e2e_tests/telemetry:__subpackages__",
+        "//system/software_defined_vehicle/telemetry:__subpackages__",
+    ],
 }
 
 // Aconfig Codegen Library
