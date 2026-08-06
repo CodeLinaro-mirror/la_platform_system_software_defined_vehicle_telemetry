@@ -37,7 +37,6 @@ rust_defaults {
     ],
     ld_flags: ["-Wl,--no-as-needed"],
     product_available: true,
-    vendor_available: true,
 }
 
 rust_library {

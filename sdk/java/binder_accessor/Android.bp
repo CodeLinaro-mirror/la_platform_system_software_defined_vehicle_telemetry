@@ -22,7 +22,6 @@ cc_library {
     name: "libsdv_telemetry_sdk_binder_accessor_java_jni",
     visibility: ["//visibility:public"],
     srcs: ["binder_accessor.cpp"],
-    vendor_available: true,
     shared_libs: [
         // keep-sorted start
         "libbinder_ndk",
