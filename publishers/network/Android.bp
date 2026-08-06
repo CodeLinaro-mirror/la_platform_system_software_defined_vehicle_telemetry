@@ -1,0 +1,67 @@
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package {
+    default_team: "trendy_team_connectivity_telemetry",
+    default_applicable_licenses: ["Android-Apache-2.0"],
+    default_visibility: ["//visibility:private"],
+}
+
+genrule {
+    name: "sdv_telemetry_network_publisher_schema_gen",
+    tools: ["sdv_telemetry_sdk_descriptor_generator_java"],
+    srcs: ["proto/NetworkTelemetryPublisher.proto"],
+    out: ["NetworkTelemetryPublisherSchema.java"],
+    cmd: "$(location sdv_telemetry_sdk_descriptor_generator_java) " +
+        "--proto_file $(in) " +
+        "--proto_path $$(dirname $(in)) " +
+        "--output_file $(out) " +
+        "--output_package google.sdv.telemetry.networkpublisher " +
+        "--output_class NetworkTelemetryPublisherSchema " +
+        "--message_full_name google.sdv.telemetry.networkpublisher.NetworkTelemetryData",
+}
+
+java_library {
+    name: "sdv_telemetry_network_publisher_schema",
+    srcs: [":sdv_telemetry_network_publisher_schema_gen"],
+    sdk_version: "system_current",
+}
+
+android_app {
+    name: "sdv_telemetry_network_publisher",
+    visibility: ["//device/google/sdv"],
+    sdk_version: "system_current",
+    srcs: [
+        "src/**/*.kt",
+        "proto/**/*.proto",
+    ],
+    manifest: "AndroidManifest.xml",
+    static_libs: [
+        // keep-sorted start
+        "libprotobuf-java-lite",
+        "libsdv_telemetry_sdk_configurable_publisher_registry_java",
+        "sdv_telemetry_network_publisher_schema",
+        // keep-sorted end
+    ],
+    proto: {
+        type: "lite",
+    },
+    optimize: {
+        enabled: false,
+    },
+    privileged: true,
+    jni_libs: ["libsdv_telemetry_sdk_binder_accessor_java_jni"],
+    use_embedded_native_libs: true,
+    jni_uses_platform_apis: true,
+}
