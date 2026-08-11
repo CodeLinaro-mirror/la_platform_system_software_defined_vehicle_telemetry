@@ -17,6 +17,7 @@ use sdv_telemetry_proto_rust::metrics_configuration::source::Source_type as Sour
 use sdv_telemetry_proto_rust::metrics_configuration::{MetricsConfig, MetricsReport};
 use sdv_telemetry_rust_wrapper::TelemetryServiceHolder;
 use sdv_telemetry_utils::proto_reader;
+use std::ffi::OsStr;
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
@@ -81,10 +82,9 @@ impl MetricsConfigsTracker {
             MetricsConfigInfo::new(file_name, serialized_config, file_descriptors);
 
         for report_config in &config.metrics_report_configs {
-            let report_log_path = self.output_directory.join(format!(
-                "{}_all_reports_for_{}.txt",
-                config.uuid,
-                report_config.name.to_ascii_lowercase()
+            let report_log_path = self.output_directory.join(sanitize_file_name(
+                &format!("{}_all_reports_for_{}", config.uuid, report_config.name.to_lowercase()),
+                "txt",
             ));
             create_report_log(&report_log_path, file_name, &config.uuid, &report_config.name)?;
             config_info.report_configs.insert(
@@ -241,12 +241,15 @@ impl MetricsConfigsTracker {
         let (report_config, message_descriptor) = metrics_config.get_report_config_info(&report)?;
 
         if let Some(report_file_names) = &mut report_config.report_file_names {
-            let output_file_name = format!(
-                "{}_{}_{}_{}.pb",
-                report.metrics_config_uuid,
-                report.report_config_name,
-                report.report_number,
-                report.report_uuid,
+            let output_file_name = sanitize_file_name(
+                &format!(
+                    "{}_{}_{}_{}",
+                    report.metrics_config_uuid,
+                    report.report_config_name,
+                    report.report_number,
+                    report.report_uuid,
+                ),
+                "pb",
             );
             let output_file_path = reports_directory.join(&output_file_name);
             write_report_to_file(&output_file_path, &report)?;
@@ -281,14 +284,90 @@ fn create_readable_report(
     Ok(report_log_entry(report.report_number, &date_time, reason, &report_content))
 }
 
+fn sanitize_file_name(stem: &str, extension: &str) -> String {
+    let mut name = format!("{stem}.{extension}");
+
+    name = name.replace(
+        [
+            // A NUL byte seems bad.
+            '\0',
+            // The following are forbidden characters on Windows. Let's be nice and replace them
+            // even though it is not technically needed on Android.
+            '/', '\\', ':', '*', '?', '"', '<', '>', '|',
+        ],
+        "_",
+    );
+
+    // Only replace dots if the entire filename is just `.` or `..` - we want to allow filenames
+    // such as `foo.bar` or `foo..bar....baz`.
+    if name == "." || name == ".." {
+        name = name.replace('.', "_");
+    }
+
+    // These are just to be extra safe - the code above can never produce names that would fail
+    // these assertions, but these are here in case the code above gets incorrectly refactored in
+    // the future.
+    assert!(!name.is_empty());
+    assert_eq!(Path::new(&name).file_name(), Some(OsStr::new(&name)));
+
+    name
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     use googletest::assert_that;
+    use googletest::expect_that;
     use googletest::matchers::container_eq;
+    use googletest::matchers::eq;
     use sdv_telemetry_test_utils::parameterized_test;
     use tempfile::tempdir;
+
+    #[googletest::test]
+    #[test]
+    fn test_sanitize_file_name() {
+        // --- 1. Standard valid inputs ---
+        expect_that!(sanitize_file_name("valid-uuid-1234", "txt"), eq("valid-uuid-1234.txt"));
+        expect_that!(sanitize_file_name("report_config_1", "csv"), eq("report_config_1.csv"));
+        expect_that!(sanitize_file_name("åøß", "pdf"), eq("åøß.pdf"));
+
+        // If a user passes an extension that already has a dot, they get two dots.
+        // This is safe and explicitly allowed by your logic.
+        expect_that!(sanitize_file_name("foo", ".bar"), eq("foo..bar"));
+
+        // --- 2. Forbidden character replacements ---
+        // Includes Windows forbidden characters + NUL byte
+        expect_that!(sanitize_file_name("foo\0bar", "txt"), eq("foo_bar.txt"));
+        expect_that!(sanitize_file_name("dir/file", "txt"), eq("dir_file.txt"));
+        expect_that!(sanitize_file_name("foo\\bar", "txt"), eq("foo_bar.txt"));
+        expect_that!(sanitize_file_name("a:b*c?d\"e<f>g|h", "txt"), eq("a_b_c_d_e_f_g_h.txt"));
+
+        // Forbidden characters in the extension
+        expect_that!(sanitize_file_name("file", "t/x/t"), eq("file.t_x_t"));
+
+        // --- 3. Path traversal attempts ---
+        // Slashes get replaced by '_', neutralizing the traversal
+        expect_that!(sanitize_file_name("../path_traversal", "ext"), eq(".._path_traversal.ext"));
+        expect_that!(sanitize_file_name("path_traversal", "../ext"), eq("path_traversal..._ext"));
+        expect_that!(sanitize_file_name("foo/../bar", "txt"), eq("foo_.._bar.txt"));
+
+        // Starting with ".." is fine as long as there are no slashes
+        expect_that!(sanitize_file_name("..", "txt"), eq("...txt"));
+
+        // --- 4. Pure dot edge cases ---
+        // "" + "" -> "." -> caught by the exact match and replaced
+        expect_that!(sanitize_file_name("", ""), eq("_"));
+
+        // "." + "" -> ".." -> caught by the exact match and replaced
+        expect_that!(sanitize_file_name(".", ""), eq("__"));
+
+        // "" + "." -> ".." -> caught by the exact match and replaced
+        expect_that!(sanitize_file_name("", "."), eq("__"));
+
+        // "." + "." -> "..." -> not an exact match for "." or "..", so it is allowed
+        expect_that!(sanitize_file_name(".", "."), eq("..."));
+    }
 
     parameterized_test!(
         #[test]
