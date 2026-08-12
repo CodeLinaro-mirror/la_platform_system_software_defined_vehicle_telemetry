@@ -34,13 +34,11 @@ Java_com_android_sdv_telemetry_sdk_binder_1accessor_BinderAccessor_getService(JN
 
     jobject jbinder = nullptr;
 
-    // Java does not have vendor variants. It's only safe to pass a service when
-    // 'vendor: true' if it is @VintfStability.
-    if (AServiceManager_isDeclared(name)) {
-        ndk::SpAIBinder binder = ndk::SpAIBinder(AServiceManager_waitForService(name));
+    ndk::SpAIBinder binder = ndk::SpAIBinder(AServiceManager_waitForService(name));
+    if (binder.get() != nullptr) {
         jbinder = AIBinder_toJavaBinder(env, binder.get());
     } else {
-        ALOGI("not declared");
+        ALOGI("Service not available: %s", name);
     }
 
     env->ReleaseStringUTFChars(str, name);
