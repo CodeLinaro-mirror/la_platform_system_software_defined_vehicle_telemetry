@@ -19,7 +19,7 @@ mod rpc;
 
 use anyhow::bail;
 use protobuf::descriptor::FileDescriptorProto;
-use rand::{Rng, rng};
+use rand::{Rng, prelude::*, rng};
 use sdv_comms::{ContextRef, sd::UnitType};
 use sdv_proto_reflection_rs::message_metadata::MessageMetadata;
 use sdv_telemetry_comms_utils::ServiceName;
@@ -102,7 +102,7 @@ fn prepare_registration_args(
 }
 
 fn random_unit_name(rng: &mut (impl Rng + ?Sized)) -> String {
-    format!("random-{:016x}", rng.r#gen::<u64>())
+    format!("random-{:016x}", rng.random::<u64>())
 }
 
 #[cfg(test)]
@@ -118,11 +118,11 @@ mod tests {
     use mockall::mock;
     use protobuf::MessageFull;
     use protobuf::well_known_types::empty::Empty;
-    use rand::prelude::*;
+    use rand::TryRng;
     use sdv_comms::sd::{ServiceDiscoveryManager, ServiceUnitDefinition, UnitRegistrationArgs};
     use sdv_telemetry_test_utils::match_unwrap;
     use sdv_telemetry_test_utils::{downcast_ref, parameterized_test};
-    use std::str::FromStr;
+    use std::{convert::Infallible, str::FromStr};
 
     pub(crate) async fn make_context() -> ContextRef {
         use sdv_comms::id::ServiceFqin;
@@ -276,10 +276,12 @@ mod tests {
     mock! {
         Rng {}
 
-        impl RngCore for Rng {
-            fn next_u32(&mut self) -> u32;
-            fn next_u64(&mut self) -> u64;
-            fn fill_bytes(&mut self, dst: &mut [u8]);
+        impl TryRng for Rng {
+            type Error = Infallible;
+
+            fn try_next_u32(&mut self) -> Result<u32, Infallible>;
+            fn try_next_u64(&mut self) -> Result<u64, Infallible>;
+            fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Infallible>;
         }
     }
 
@@ -287,7 +289,7 @@ mod tests {
         #[googletest::test]
         random_unit_name_is_valid,
 
-        |rng: &mut dyn RngCore, unit_name_matcher| {
+        |rng: &mut dyn rand::Rng, unit_name_matcher| {
             let unit_name = random_unit_name(rng);
 
             // We use `UnitRegistrationArgs::set_unit_name` as a means to validate the unit name, as
@@ -304,7 +306,7 @@ mod tests {
         random: (&mut rng(), starts_with("random-")),
         // These tests are here because the unit name format has certain requirements, like max
         // length and allowed characters. As such, this test tries to generate the edge cases.
-        max: (&mut {let mut mock = MockRng::new(); mock.expect_next_u64().once().return_const(u64::MAX); mock}, eq("random-ffffffffffffffff")),
-        min: (&mut {let mut mock = MockRng::new(); mock.expect_next_u64().once().return_const(u64::MIN); mock}, eq("random-0000000000000000")),
+        max: (&mut {let mut mock = MockRng::new(); mock.expect_try_next_u64().once().return_const(Ok(u64::MAX)); mock}, eq("random-ffffffffffffffff")),
+        min: (&mut {let mut mock = MockRng::new(); mock.expect_try_next_u64().once().return_const(Ok(u64::MIN)); mock}, eq("random-0000000000000000")),
     }
 }
