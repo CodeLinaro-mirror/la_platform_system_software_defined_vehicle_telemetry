@@ -16,12 +16,12 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="google.sdv.telemetry.networkpublisher">
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
     <application
-        android:persistent="true"
-        android:exported="true">
+        android:persistent="true">
         <service
             android:name=".NetworkPublisherService"
-            android:exported="false">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
             </intent-filter>

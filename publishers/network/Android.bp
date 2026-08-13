@@ -21,15 +21,15 @@ package {
 genrule {
     name: "sdv_telemetry_network_publisher_schema_gen",
     tools: ["sdv_telemetry_sdk_descriptor_generator_java"],
-    srcs: ["proto/NetworkTelemetryPublisher.proto"],
-    out: ["NetworkTelemetryPublisherSchema.java"],
+    srcs: ["proto/NetworkTelemetryData.proto"],
+    out: ["NetworkTelemetryDataSchema.java"],
     cmd: "$(location sdv_telemetry_sdk_descriptor_generator_java) " +
         "--proto_file $(in) " +
         "--proto_path $$(dirname $(in)) " +
         "--output_file $(out) " +
         "--output_package google.sdv.telemetry.networkpublisher " +
-        "--output_class NetworkTelemetryPublisherSchema " +
-        "--message_full_name google.sdv.telemetry.networkpublisher.NetworkTelemetryData",
+        "--output_class NetworkTelemetryDataSchema " +
+        "--message_full_name google.sdv.telemetry.networkpublisher.NetworkPublisherReport",
 }
 
 java_library {
@@ -38,10 +38,17 @@ java_library {
     sdk_version: "system_current",
 }
 
+prebuilt_etc {
+    name: "privapp_allowlist_google.sdv.telemetry.networkpublisher",
+    sub_dir: "permissions",
+    src: "google.sdv.telemetry.networkpublisher.xml",
+    filename_from_src: true,
+}
+
 android_app {
     name: "sdv_telemetry_network_publisher",
     visibility: ["//device/google/sdv"],
-    sdk_version: "system_current",
+    platform_apis: true,
     srcs: [
         "src/**/*.kt",
         "proto/**/*.proto",
@@ -54,6 +61,10 @@ android_app {
         "sdv_telemetry_network_publisher_schema",
         // keep-sorted end
     ],
+    libs: [
+        "framework-connectivity.stubs.module_lib",
+        "framework-connectivity-t.stubs.module_lib",
+    ],
     proto: {
         type: "lite",
     },
@@ -61,7 +72,7 @@ android_app {
         enabled: false,
     },
     privileged: true,
+    required: ["privapp_allowlist_google.sdv.telemetry.networkpublisher"],
     jni_libs: ["libsdv_telemetry_sdk_binder_accessor_java_jni"],
     use_embedded_native_libs: true,
-    jni_uses_platform_apis: true,
 }
