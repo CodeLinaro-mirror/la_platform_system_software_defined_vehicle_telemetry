@@ -21,7 +21,7 @@ mod msg_dyn_matcher;
 
 use log::trace;
 use parking_lot::Mutex;
-use rand::{Rng, distr::Alphanumeric, rng};
+use rand::{distr::Alphanumeric, prelude::*, rng};
 use sdv_telemetry_test_proto::test_message::{TestEnum, TestMessage, TestNestedMessage};
 use std::any::type_name;
 use std::fmt;
