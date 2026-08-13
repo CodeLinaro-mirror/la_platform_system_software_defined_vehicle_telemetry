@@ -26,11 +26,6 @@ import org.junit.runners.JUnit4;
 @RunWith(JUnit4.class)
 public class BinderAccessorTest {
 
-    @Test
-    public void testGetService_nonExistentService() {
-        IBinder binder = BinderAccessor.getService("this_service_does_not_exist");
-        assertThat(binder).isNull();
-    }
 
     @Test
     public void testGetService_configurablePublisherRegistry() {

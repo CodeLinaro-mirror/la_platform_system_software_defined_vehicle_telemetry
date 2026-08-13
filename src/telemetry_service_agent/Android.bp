@@ -53,12 +53,6 @@ rust_defaults {
         "libasync_trait",
         // keep-sorted end
     ],
-    vintf_fragment_modules: [
-        // keep-sorted start
-        "google.sdv.telemetry-service.xml",
-        "google.sdv.telemetry.configurable_publisher-service.xml",
-        // keep-sorted end
-    ],
 }
 
 rust_binary {
