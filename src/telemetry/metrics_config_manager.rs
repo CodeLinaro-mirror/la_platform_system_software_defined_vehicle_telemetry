@@ -21,10 +21,12 @@ use log::trace;
 use log::{error, info};
 use parking_lot::Mutex;
 use protobuf::Message;
+use sdv_telemetry_internal_proto_rust::metrics_config_metadata::MetricsConfigMetadata as MetricsConfigMetadataProto;
 use sdv_telemetry_proto_rust::metrics_configuration::MetricsConfig;
 use sdv_telemetry_utils::file_io_utils;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs::{self};
 use std::marker::{Send, Sync};
 use std::mem;
@@ -159,6 +161,152 @@ struct MetricsConfigMetadata {
     owner_uid: Option<u32>,
 }
 
+const METADATA_FILE_EXTENSION: &str = "meta";
+
+/// Encapsulates disk operations for a metrics configuration and its metadata file.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct MetricsConfigDiskEntry {
+    config_path: PathBuf,
+    meta_path: PathBuf,
+}
+
+impl MetricsConfigDiskEntry {
+    fn new(dir: &Path, uuid: &MetricsConfigUuid) -> Self {
+        let config_path = dir.join(uuid.to_string());
+        let meta_path = config_path.with_extension(METADATA_FILE_EXTENSION);
+        Self { config_path, meta_path }
+    }
+
+    /// Checks if the given path has the metadata file extension.
+    fn is_metadata_path(path: &Path) -> bool {
+        path.extension() == Some(OsStr::new(METADATA_FILE_EXTENSION))
+    }
+
+    /// Creates a disk entry from either a config file path or a metadata file path.
+    fn from_path(path: PathBuf) -> Self {
+        if Self::is_metadata_path(&path) {
+            let config_path = path.with_extension("");
+            let meta_path = path;
+            Self { config_path, meta_path }
+        } else {
+            let meta_path = path.with_extension(METADATA_FILE_EXTENSION);
+            let config_path = path;
+            Self { config_path, meta_path }
+        }
+    }
+
+    fn config_path(&self) -> &Path {
+        &self.config_path
+    }
+
+    fn meta_path(&self) -> &Path {
+        &self.meta_path
+    }
+
+    async fn read_proto<M: Message>(path: &Path) -> Result<M, MetricsConfigManagerError> {
+        if !path.is_file() {
+            return Err(MetricsConfigManagerError::DiskNonFileEntryFound);
+        }
+        let bytes = file_io_utils::read_from_file(path)
+            .await
+            .map_err(|error| MetricsConfigManagerError::FileIOError { error })?;
+        M::parse_from_bytes(&bytes)
+            .map_err(|error| MetricsConfigManagerError::ConfigParseError { error })
+    }
+
+    /// Reads and parses the metrics config from disk.
+    async fn read_config(&self) -> Result<MetricsConfig, MetricsConfigManagerError> {
+        Self::read_proto(self.config_path()).await
+    }
+
+    /// Reads and parses the metadata file from disk.
+    async fn read_metadata(&self) -> Result<MetricsConfigMetadataProto, MetricsConfigManagerError> {
+        Self::read_proto(self.meta_path()).await
+    }
+
+    async fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), MetricsConfigManagerError> {
+        if let Err(e) = file_io_utils::write_to_file(path, bytes).await {
+            error!("An error occurred while writing to file {}: {e}", path.display());
+            if path.is_file() {
+                file_io_utils::remove_file(path)
+                    .await
+                    .unwrap_or_else(|e| error!("An error occurred in removing corrupt file: {e}"));
+            }
+            return Err(MetricsConfigManagerError::ConfigWriteError { error: e });
+        }
+        Ok(())
+    }
+
+    /// Writes the metrics config bytes to disk. On failure, cleans up any corrupt config file.
+    async fn write_config(&self, metrics_config: &[u8]) -> Result<(), MetricsConfigManagerError> {
+        Self::write_bytes(self.config_path(), metrics_config).await
+    }
+
+    /// Writes the metadata bytes to disk. On failure, cleans up any corrupt metadata file.
+    async fn write_metadata(&self, metadata: &[u8]) -> Result<(), MetricsConfigManagerError> {
+        Self::write_bytes(self.meta_path(), metadata).await
+    }
+
+    /// Moves (renames) both the config file and metadata file (if present) to the target entry.
+    async fn move_to(&self, target: &MetricsConfigDiskEntry) {
+        file_io_utils::rename_file(self.config_path(), target.config_path()).await.unwrap_or_else(
+            |e| {
+                error!(
+                    "An error occurred in renaming config to {}: {e}",
+                    target.config_path().display()
+                )
+            },
+        );
+        if self.meta_path().is_file() {
+            file_io_utils::rename_file(self.meta_path(), target.meta_path()).await.unwrap_or_else(
+                |e| {
+                    error!(
+                        "An error occurred in renaming metadata to {}: {e}",
+                        target.meta_path().display()
+                    )
+                },
+            );
+        }
+    }
+
+    /// Removes both the config file and the metadata file (if present).
+    /// Returns an error if removing either file fails.
+    async fn remove_files(&self) -> Result<(), MetricsConfigManagerError> {
+        file_io_utils::remove_file(self.config_path())
+            .await
+            .map_err(|e| MetricsConfigManagerError::ConfigRemoveError { error: e })?;
+
+        if self.meta_path().is_file() {
+            file_io_utils::remove_file(self.meta_path())
+                .await
+                .map_err(|e| MetricsConfigManagerError::ConfigRemoveError { error: e })?;
+        }
+        Ok(())
+    }
+
+    async fn remove_corrupt_path(path: &Path) {
+        if path.is_dir() {
+            file_io_utils::remove_dir(path).await.unwrap_or_else(|e| {
+                error!("An error occurred while removing invalid entry {}: {e}", path.display())
+            });
+        } else if path.is_file() {
+            file_io_utils::remove_file(path).await.unwrap_or_else(|e| {
+                error!("An error occurred in removing corrupt file {}: {e}", path.display())
+            });
+        }
+    }
+
+    /// Removes corrupt config file or directory if it exists, logging errors without failing.
+    async fn remove_corrupt_config(&self) {
+        Self::remove_corrupt_path(self.config_path()).await;
+    }
+
+    /// Removes corrupt metadata file or directory if it exists, logging errors without failing.
+    async fn remove_corrupt_metadata(&self) {
+        Self::remove_corrupt_path(self.meta_path()).await;
+    }
+}
+
 pub(super) struct MetricsConfigManagerImpl {
     active_dir_path: PathBuf,
     inactive_dir_path: PathBuf,
@@ -218,34 +366,26 @@ impl MetricsConfigManagerImpl {
 
     async fn process_config_entry(
         &self,
-        path: &Path,
+        entry: &MetricsConfigDiskEntry,
         activate_config: bool,
-    ) -> Result<(MetricsConfigUuid, usize), MetricsConfigManagerError> {
-        if !path.is_file() {
-            return Err(MetricsConfigManagerError::DiskNonFileEntryFound);
-        }
-
-        let bytes = file_io_utils::read_from_file(path)
-            .await
-            .map_err(|error| MetricsConfigManagerError::FileIOError { error })?;
-
-        // bytes now contains the contents of the file
-        let config = MetricsConfig::parse_from_bytes(&bytes)
-            .map_err(|error| MetricsConfigManagerError::ConfigParseError { error })?;
+    ) -> Result<(MetricsConfigUuid, usize, Option<u32>), MetricsConfigManagerError> {
+        let config = entry.read_config().await?;
 
         let uuid = MetricsConfigUuid::from_str(&config.uuid).map_err(|_| {
             MetricsConfigManagerError::InvalidConfigUuid { uuid: config.uuid.clone() }
         })?;
 
-        if Some(uuid.to_os_string().as_os_str()) != path.file_name() {
+        if Some(uuid.to_os_string().as_os_str()) != entry.config_path().file_name() {
             return Err(MetricsConfigManagerError::DiskMismatchingUuid);
         }
 
+        let owner_uid = entry.read_metadata().await.ok().and_then(|meta| meta.owner_uid);
+
         if activate_config {
-            self.metrics_config_orchestrator.initialize_config(&config, None).await?;
+            self.metrics_config_orchestrator.initialize_config(&config, owner_uid).await?;
         }
 
-        Ok((uuid, bytes.len()))
+        Ok((uuid, config.compute_size() as usize, owner_uid))
     }
 
     async fn process_configs_directory(
@@ -270,20 +410,50 @@ impl MetricsConfigManagerImpl {
             return (0, 0);
         }
 
+        // Collect all unique entries (metrics config + metadata pairs) from the directory.
+        let entries_set = fs::read_dir(dir_path)
+            .unwrap()
+            .map(|entry| MetricsConfigDiskEntry::from_path(entry.unwrap().path()))
+            .collect::<HashSet<_>>();
+
         let mut configs_count = 0;
         let mut configs_size = 0;
-        for entry in fs::read_dir(dir_path).unwrap() {
-            let path = entry.unwrap().path();
-            match self.process_config_entry(&path, is_active_dir).await {
-                Ok((uuid, size)) => {
-                    let mut metric_config_map = self.metrics_configs_store.lock();
-                    metric_config_map.insert(uuid, MetricsConfigMetadata { size, owner_uid: None });
-                    configs_size += size;
-                    configs_count += 1;
+        for entry in entries_set {
+            if entry.config_path().exists() {
+                match self.process_config_entry(&entry, is_active_dir).await {
+                    Ok((uuid, size, owner_uid)) => {
+                        let mut metric_config_map = self.metrics_configs_store.lock();
+                        metric_config_map.insert(uuid, MetricsConfigMetadata { size, owner_uid });
+                        configs_size += size;
+                        configs_count += 1;
+                    }
+                    Err(err) => {
+                        let (code, err_msg) = err.into_error_code_and_message();
+                        let err_msg = format!(
+                            "Failed to process metrics config entry {}: {err_msg}",
+                            entry.config_path().display()
+                        );
+                        Self::send_error(status_reporter, code, &err_msg, entry.config_path());
+                        if code != StatusCodes::FILE_IO_ERROR {
+                            // Unless there was a file I/O error when reading the file, remove it
+                            // as it's corrupt, and remove the metadata file.
+                            entry.remove_corrupt_config().await;
+                            entry.remove_corrupt_metadata().await;
+                        }
+                    }
                 }
-                Err(err) => {
-                    Self::handle_invalid_entry(status_reporter, err, &path).await;
-                }
+            } else {
+                // Only the metadata file exists, but not the metrics config.
+                Self::send_error(
+                    status_reporter,
+                    StatusCodes::METRICS_CONFIG_CORRUPTED,
+                    &format!(
+                        "Metadata file found without a corresponding metrics configuration file: {}",
+                        entry.meta_path().display()
+                    ),
+                    entry.meta_path(),
+                );
+                entry.remove_corrupt_metadata().await;
             }
         }
 
@@ -301,40 +471,6 @@ impl MetricsConfigManagerImpl {
             path: path.to_string_lossy().to_string(),
         });
         status_reporter.report(status_code, error_message.to_owned(), details);
-    }
-
-    async fn handle_invalid_entry(
-        status_reporter: &StatusReporter,
-        error: MetricsConfigManagerError,
-        entry_path: &Path,
-    ) {
-        let (status_code, error_message) = error.into_error_code_and_message();
-        let error_message = format!(
-            "Failed to process metrics config entry {}: {error_message}",
-            entry_path.display()
-        );
-        Self::send_error(status_reporter, status_code, &error_message, entry_path);
-
-        if status_code == StatusCodes::FILE_IO_ERROR {
-            // We will remove an invalid entry unless there was a file I/O error when reading it.
-            return;
-        }
-
-        if entry_path.is_dir() {
-            file_io_utils::remove_dir(entry_path).await.unwrap_or_else(|e| {
-                error!(
-                    "An error occurred while removing invalid entry {}: {e}",
-                    entry_path.display()
-                )
-            });
-        } else {
-            file_io_utils::remove_file(entry_path).await.unwrap_or_else(|e| {
-                error!(
-                    "An error occurred while removing invalid entry {}: {e}",
-                    entry_path.display()
-                )
-            });
-        }
     }
 }
 
@@ -368,7 +504,7 @@ impl MetricsConfigManager for MetricsConfigManagerImpl {
         // Validate the metrics config and report any errors to client
         self.metrics_config_orchestrator.validate_config(&config).await?;
 
-        let path = self.inactive_dir_path.join(uuid.to_string());
+        let entry = MetricsConfigDiskEntry::new(&self.inactive_dir_path, &uuid);
 
         match self.metrics_configs_store.lock().entry(uuid) {
             Entry::Occupied(_) => {
@@ -382,15 +518,21 @@ impl MetricsConfigManager for MetricsConfigManagerImpl {
             }
         }
 
-        if let Err(e) = file_io_utils::write_to_file(&path, metrics_config).await {
-            error!("An error occurred while writing to file: {e}");
-            if path.is_file() {
-                file_io_utils::remove_file(&path).await.unwrap_or_else(|e| {
-                    error!("An error occurred in removing corrupt config: {e}")
-                });
-            }
+        if let Err(e) = entry.write_config(metrics_config).await {
             self.metrics_configs_store.lock().remove(&uuid);
-            return Err(MetricsConfigManagerError::ConfigWriteError { error: e });
+            return Err(e);
+        }
+
+        let metadata =
+            MetricsConfigMetadataProto { owner_uid: Some(owner_uid), ..Default::default() };
+        match metadata.write_to_bytes() {
+            Ok(bytes) => {
+                // Don't fail the metrics config if only writing metadata to disk failed
+                let _: Result<(), MetricsConfigManagerError> = entry.write_metadata(&bytes).await;
+            }
+            Err(e) => {
+                error!("An error occurred while serializing metadata: {e}");
+            }
         }
 
         // self.cur_persistent_config_store_size needs to be updated during each API call that
@@ -416,12 +558,13 @@ impl MetricsConfigManager for MetricsConfigManagerImpl {
         };
 
         info!("activate_metrics_config: {uuid}");
-        let path = self.inactive_dir_path.join(uuid.to_string());
-        if !path.is_file() {
+        let old_entry = MetricsConfigDiskEntry::new(&self.inactive_dir_path, &uuid);
+        let new_entry = MetricsConfigDiskEntry::new(&self.active_dir_path, &uuid);
+        if !old_entry.config_path().is_file() {
             return Err(MetricsConfigManagerError::InvalidConfigUuid { uuid: uuid.to_string() });
         }
 
-        let bytes = file_io_utils::read_from_file(&path)
+        let bytes = file_io_utils::read_from_file(old_entry.config_path())
             .await
             .map_err(|e| MetricsConfigManagerError::ConfigReadError { error: e })?;
 
@@ -444,16 +587,12 @@ impl MetricsConfigManager for MetricsConfigManagerImpl {
         {
             Ok(()) => {
                 info!("Successfully initialized config {uuid}");
-                let new_path = self.active_dir_path.join(uuid.to_string());
-                file_io_utils::rename_file(&path, &new_path).await.unwrap_or_else(|e| {
-                    error!("An error occurred in renaming config to {}: {e}", new_path.display())
-                });
+                old_entry.move_to(&new_entry).await;
             }
             Err(e) => {
                 error!("Error {e} in initializing config {uuid}");
-                file_io_utils::remove_file(&path).await.unwrap_or_else(|e| {
-                    error!("An error occurred in removing corrupt config: {e}")
-                });
+                old_entry.remove_corrupt_config().await;
+                old_entry.remove_corrupt_metadata().await;
                 return Err(MetricsConfigManagerError::ConfigOrchestratorError { error: e });
             }
         }
@@ -482,13 +621,11 @@ impl MetricsConfigManager for MetricsConfigManagerImpl {
             .await
             .map_err(|_| MetricsConfigManagerError::InvalidConfigUuid { uuid: uuid.to_string() })?;
 
-        let old_path = self.active_dir_path.join(uuid.to_string());
-        let new_path = self.inactive_dir_path.join(uuid.to_string());
+        let old_entry = MetricsConfigDiskEntry::new(&self.active_dir_path, &uuid);
+        let new_entry = MetricsConfigDiskEntry::new(&self.inactive_dir_path, &uuid);
 
         // TODO: b/299329266: Handle file io errors gracefully
-        file_io_utils::rename_file(&old_path, &new_path)
-            .await
-            .unwrap_or_else(|e| error!("An error occurred in renaming config: {e}"));
+        old_entry.move_to(&new_entry).await;
 
         Ok(())
     }
@@ -515,20 +652,18 @@ impl MetricsConfigManager for MetricsConfigManagerImpl {
             })?
         };
 
-        let path = match self.metrics_config_orchestrator.finish_config(&uuid).await {
-            Ok(()) => self.active_dir_path.join(uuid.to_string()),
+        let entry = match self.metrics_config_orchestrator.finish_config(&uuid).await {
+            Ok(()) => MetricsConfigDiskEntry::new(&self.active_dir_path, &uuid),
             Err(ConfigOrchestratorError::MetricsConfigNotFound { .. }) => {
                 info!("UUID {uuid} doesn't exist or is inactive");
-                self.inactive_dir_path.join(uuid.to_string())
+                MetricsConfigDiskEntry::new(&self.inactive_dir_path, &uuid)
             }
             Err(err) => {
                 return Err(MetricsConfigManagerError::ConfigOrchestratorError { error: err });
             }
         };
 
-        file_io_utils::remove_file(&path)
-            .await
-            .map_err(|e| MetricsConfigManagerError::ConfigRemoveError { error: e })?;
+        entry.remove_files().await?;
 
         self.cur_persistent_config_store_size.fetch_sub(config_size, Ordering::AcqRel);
 
@@ -645,6 +780,7 @@ mod tests {
 
     struct MockMetricsConfigOrchestratorImpl {
         num_initialize_config_calls: Arc<Mutex<i32>>,
+        owner_uid: Arc<Mutex<Option<Option<u32>>>>,
         num_finish_config_calls: Arc<Mutex<i32>>,
         num_validate_config_calls: Arc<Mutex<i32>>,
         num_get_active_config_calls: Arc<Mutex<i32>>,
@@ -657,6 +793,7 @@ mod tests {
         fn new() -> Self {
             Self {
                 num_initialize_config_calls: Arc::new(Mutex::new(0)),
+                owner_uid: Arc::new(Mutex::new(None)),
                 num_finish_config_calls: Arc::new(Mutex::new(0)),
                 num_validate_config_calls: Arc::new(Mutex::new(0)),
                 num_get_active_config_calls: Arc::new(Mutex::new(0)),
@@ -671,9 +808,10 @@ mod tests {
         async fn initialize_config(
             &self,
             config: &MetricsConfigProto,
-            _owner_uid: Option<u32>,
+            owner_uid: Option<u32>,
         ) -> Result<(), ConfigOrchestratorError> {
             *self.num_initialize_config_calls.lock() += 1;
+            *self.owner_uid.lock() = Some(owner_uid);
 
             if let Some(err) = self.next_error.lock().take() {
                 return Err(err);
@@ -784,6 +922,10 @@ mod tests {
         pub fn get_num_get_active_config_calls(&self) -> i32 {
             *self.metrics_config_orchestrator.num_get_active_config_calls.lock()
         }
+
+        pub fn get_owner_uid(&self) -> Option<Option<u32>> {
+            *self.metrics_config_orchestrator.owner_uid.lock()
+        }
     }
 
     fn create_serialized_config(uuid: &str) -> Vec<u8> {
@@ -794,34 +936,109 @@ mod tests {
         config.write_to_bytes().unwrap()
     }
 
-    #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
-    async fn read_active_config_from_disk_success() {
-        let root_dir = Builder::new().tempdir().unwrap();
-        let active_dir_path = root_dir.path().join(ACTIVE_CONFIGS_DATA_DIR);
-        let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
-        file_io_utils::create_dir(&active_dir_path).await.unwrap_or_else(|e| {
-            panic!(
-                "An error occurred in creating active config directory: {active_dir_path:?} {e}"
-            );
-        });
-
-        let file_path = active_dir_path.join(UUID.to_string());
-        let serialized_config = create_serialized_config(&UUID.to_string());
-        file_io_utils::write_to_file(&file_path, &serialized_config).await.unwrap_or_else(|e| {
-            panic!("An error occurred in writing serialized config: {file_path:?} {e}")
-        });
-
-        let test_environment = TestEnvironment::new(
-            &active_dir_path,
-            &inactive_dir_path,
-            MAX_PERSISTENT_CONFIGURATION_SIZE_MB,
-        )
-        .await;
-
-        assert_eq!(test_environment.get_num_initialize_config_calls(), 1);
-        assert!(file_path.exists());
+    fn create_serialized_metadata(owner_uid: Option<u32>) -> Vec<u8> {
+        let mut meta = MetricsConfigMetadataProto::new();
+        meta.owner_uid = owner_uid;
+        meta.write_to_bytes().unwrap()
     }
+
+    parameterized_test!(
+        #[sdv_telemetry_test_utils::timeout]
+        #[tokio::test]
+        read_valid_config_from_disk,
+
+        |is_active: bool, metadata_bytes: Option<Vec<u8>>, expected_owner_uid: Option<u32>| async move {
+            let root_dir = Builder::new().tempdir().unwrap();
+            let active_dir_path = root_dir.path().join(ACTIVE_CONFIGS_DATA_DIR);
+            let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
+            let target_dir = if is_active { &active_dir_path } else { &inactive_dir_path };
+
+            file_io_utils::create_dir(target_dir).await.unwrap_or_else(|e| {
+                panic!("An error occurred in creating config directory: {target_dir:?} {e}");
+            });
+
+            let entry = MetricsConfigDiskEntry::new(target_dir, &UUID);
+            let serialized_config = create_serialized_config(&UUID.to_string());
+            file_io_utils::write_to_file(entry.config_path(), &serialized_config).await.unwrap_or_else(|e| {
+                panic!("An error occurred in writing serialized config: {:?} {e}", entry.config_path())
+            });
+
+            if let Some(ref bytes) = metadata_bytes {
+                file_io_utils::write_to_file(entry.meta_path(), bytes).await.unwrap_or_else(|e| {
+                    panic!("An error occurred in writing metadata: {:?} {e}", entry.meta_path())
+                });
+            }
+
+            let test_environment = TestEnvironment::new(
+                &active_dir_path,
+                &inactive_dir_path,
+                MAX_PERSISTENT_CONFIGURATION_SIZE_MB,
+            )
+            .await;
+
+            assert!(entry.config_path().is_file());
+            assert_eq!(entry.meta_path().exists(), metadata_bytes.is_some());
+
+            let (expected_active, expected_inactive, expected_init_calls, expected_owner_uid) =
+                if is_active {
+                    (vec![*UUID], vec![], 1, Some(expected_owner_uid))
+                } else {
+                    (vec![], vec![*UUID], 0, None)
+                };
+
+            assert_that!(
+                test_environment.manager.get_active_metrics_config_uuids().await,
+                container_eq(expected_active)
+            );
+            assert_that!(
+                test_environment.manager.get_inactive_metrics_config_uuids().await,
+                container_eq(expected_inactive)
+            );
+            assert_eq!(test_environment.get_num_initialize_config_calls(), expected_init_calls);
+            assert_eq!(test_environment.get_owner_uid(), expected_owner_uid);
+        },
+
+        active_with_valid_metadata: (
+            true,
+            Some(create_serialized_metadata(Some(1000))),
+            Some(1000),
+        ),
+        active_with_valid_metadata_without_owner_uid: (
+            true,
+            Some(create_serialized_metadata(None)),
+            None,
+        ),
+        active_missing_metadata: (
+            true,
+            None,
+            None,
+        ),
+        active_corrupted_metadata: (
+            true,
+            Some(vec![0xFF, 0xFF, 0xFF, 0xFF]),
+            None,
+        ),
+        inactive_with_valid_metadata: (
+            false,
+            Some(create_serialized_metadata(Some(1000))),
+            Some(1000),
+        ),
+        inactive_with_valid_metadata_without_owner_uid: (
+            false,
+            Some(create_serialized_metadata(None)),
+            None,
+        ),
+        inactive_missing_metadata: (
+            false,
+            None,
+            None,
+        ),
+        inactive_corrupted_metadata: (
+            false,
+            Some(vec![0xFF, 0xFF, 0xFF, 0xFF]),
+            None,
+        ),
+    );
 
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
@@ -835,11 +1052,25 @@ mod tests {
             );
         });
 
-        let file_path = active_dir_path.join(UUID.to_string());
+        let entry = MetricsConfigDiskEntry::new(&active_dir_path, &UUID);
         let serialized_config = create_serialized_config(&UUID.to_string());
-        file_io_utils::write_to_file(&file_path, &serialized_config).await.unwrap_or_else(|e| {
-            panic!("An error occurred in writing serialized config: {file_path:?} {e}")
-        });
+        let serialized_meta = create_serialized_metadata(Some(1000));
+        file_io_utils::write_to_file(entry.config_path(), &serialized_config).await.unwrap_or_else(
+            |e| {
+                panic!(
+                    "An error occurred in writing serialized config: {:?} {e}",
+                    entry.config_path()
+                )
+            },
+        );
+        file_io_utils::write_to_file(entry.meta_path(), &serialized_meta).await.unwrap_or_else(
+            |e| {
+                panic!(
+                    "An error occurred in writing serialized metadata: {:?} {e}",
+                    entry.meta_path()
+                )
+            },
+        );
 
         let orchestrator = Arc::new(MockMetricsConfigOrchestratorImpl::new());
         orchestrator.next_error.lock().replace(ConfigOrchestratorError::CycledSourcesTriggers);
@@ -857,7 +1088,8 @@ mod tests {
         let status = test_environment.error_receiver.await;
         assert_eq!(status.code, StatusCodes::ADD_METRICS_CONFIG_FAILED);
         // Config which can't be activated is removed
-        assert!(!file_path.exists());
+        assert!(!entry.config_path().exists());
+        assert!(!entry.meta_path().exists());
     }
 
     parameterized_test!(
@@ -871,8 +1103,8 @@ mod tests {
             let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
             create_dir_all(&active_dir_path).unwrap();
 
-            let config_path = active_dir_path.join(UUID.to_os_string());
-            create_config(config_path.clone());
+            let entry = MetricsConfigDiskEntry::new(&active_dir_path, &UUID);
+            create_config(entry.config_path().to_path_buf());
 
             let test_environment = TestEnvironment::new(
                 &active_dir_path,
@@ -889,7 +1121,8 @@ mod tests {
                 }));
             }
             assert_eq!(test_environment.get_num_initialize_config_calls(), 0);
-            assert!(!config_path.exists());
+            assert!(!entry.config_path().exists());
+            assert!(!entry.meta_path().exists());
         },
 
         directory: (
@@ -910,7 +1143,9 @@ mod tests {
                 let mut config = config.write_to_bytes().unwrap();
                 let mut rng = rand::rng();
                 config.shuffle(&mut rng);
-                File::create(&path).unwrap().write_all(&config).unwrap();
+                let entry = MetricsConfigDiskEntry::from_path(path);
+                File::create(entry.config_path()).unwrap().write_all(&config).unwrap();
+                File::create(entry.meta_path()).unwrap().write_all(&create_serialized_metadata(Some(1000))).unwrap();
             }),
             Some(StatusCodes::METRICS_CONFIG_PARSE_ERROR),
         ),
@@ -921,7 +1156,9 @@ mod tests {
                     ..Default::default()
                 };
                 let config = config.write_to_bytes().unwrap();
-                File::create(&path).unwrap().write_all(&config).unwrap();
+                let entry = MetricsConfigDiskEntry::from_path(path);
+                File::create(entry.config_path()).unwrap().write_all(&config).unwrap();
+                File::create(entry.meta_path()).unwrap().write_all(&create_serialized_metadata(Some(1000))).unwrap();
             }),
             Some(StatusCodes::METRICS_CONFIG_INVALID_CONFIG_UUID),
         ),
@@ -932,40 +1169,23 @@ mod tests {
                     ..Default::default()
                 };
                 let config = config.write_to_bytes().unwrap();
-                File::create(&path).unwrap().write_all(&config).unwrap();
+                let entry = MetricsConfigDiskEntry::from_path(path);
+                File::create(entry.config_path()).unwrap().write_all(&config).unwrap();
+                File::create(entry.meta_path()).unwrap().write_all(&create_serialized_metadata(Some(1000))).unwrap();
+            }),
+            Some(StatusCodes::METRICS_CONFIG_CORRUPTED),
+        ),
+        orphan_meta: (
+            Box::new(|path| {
+                let entry = MetricsConfigDiskEntry::from_path(path);
+                File::create(entry.meta_path())
+                    .unwrap()
+                    .write_all(&create_serialized_metadata(Some(1000)))
+                    .unwrap();
             }),
             Some(StatusCodes::METRICS_CONFIG_CORRUPTED),
         ),
     );
-
-    #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
-    async fn read_inactive_config_from_disk_success() {
-        let root_dir = Builder::new().tempdir().unwrap();
-        let active_dir_path = root_dir.path().join(ACTIVE_CONFIGS_DATA_DIR);
-        let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
-        file_io_utils::create_dir(&inactive_dir_path).await.unwrap_or_else(|e| {
-            panic!(
-                "An error occurred in creating inactive config directory: {active_dir_path:?} {e}"
-            );
-        });
-
-        let file_path = inactive_dir_path.join(UUID.to_string());
-        let serialized_config = create_serialized_config(&UUID.to_string());
-        file_io_utils::write_to_file(&file_path, &serialized_config).await.unwrap_or_else(|e| {
-            panic!("An error occurred in writing serialized config: {file_path:?} {e}")
-        });
-
-        let test_environment = TestEnvironment::new(
-            &active_dir_path,
-            &inactive_dir_path,
-            MAX_PERSISTENT_CONFIGURATION_SIZE_MB,
-        )
-        .await;
-
-        assert_eq!(test_environment.get_num_initialize_config_calls(), 0);
-        assert!(file_path.exists());
-    }
 
     parameterized_test!(
         #[sdv_telemetry_test_utils::timeout]
@@ -978,8 +1198,8 @@ mod tests {
             let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
             create_dir_all(&inactive_dir_path).unwrap();
 
-            let config_path = inactive_dir_path.join(UUID.to_os_string());
-            create_config(config_path.clone());
+            let entry = MetricsConfigDiskEntry::new(&inactive_dir_path, &UUID);
+            create_config(entry.config_path().to_path_buf());
 
             let test_environment = TestEnvironment::new(
                 &active_dir_path,
@@ -996,7 +1216,8 @@ mod tests {
                 }));
             }
             assert_eq!(test_environment.get_num_initialize_config_calls(), 0);
-            assert!(!config_path.exists());
+            assert!(!entry.config_path().exists());
+            assert!(!entry.meta_path().exists());
         },
 
         directory: (
@@ -1017,7 +1238,9 @@ mod tests {
                 let mut config = config.write_to_bytes().unwrap();
                 let mut rng = rand::rng();
                 config.shuffle(&mut rng);
-                File::create(&path).unwrap().write_all(&config).unwrap();
+                let entry = MetricsConfigDiskEntry::from_path(path);
+                File::create(entry.config_path()).unwrap().write_all(&config).unwrap();
+                File::create(entry.meta_path()).unwrap().write_all(&create_serialized_metadata(Some(1000))).unwrap();
             }),
             Some(StatusCodes::METRICS_CONFIG_PARSE_ERROR),
         ),
@@ -1028,7 +1251,9 @@ mod tests {
                     ..Default::default()
                 };
                 let config = config.write_to_bytes().unwrap();
-                File::create(&path).unwrap().write_all(&config).unwrap();
+                let entry = MetricsConfigDiskEntry::from_path(path);
+                File::create(entry.config_path()).unwrap().write_all(&config).unwrap();
+                File::create(entry.meta_path()).unwrap().write_all(&create_serialized_metadata(Some(1000))).unwrap();
             }),
             Some(StatusCodes::METRICS_CONFIG_INVALID_CONFIG_UUID),
         ),
@@ -1039,7 +1264,19 @@ mod tests {
                     ..Default::default()
                 };
                 let config = config.write_to_bytes().unwrap();
-                File::create(&path).unwrap().write_all(&config).unwrap();
+                let entry = MetricsConfigDiskEntry::from_path(path);
+                File::create(entry.config_path()).unwrap().write_all(&config).unwrap();
+                File::create(entry.meta_path()).unwrap().write_all(&create_serialized_metadata(Some(1000))).unwrap();
+            }),
+            Some(StatusCodes::METRICS_CONFIG_CORRUPTED),
+        ),
+        orphan_meta: (
+            Box::new(|path| {
+                let entry = MetricsConfigDiskEntry::from_path(path);
+                File::create(entry.meta_path())
+                    .unwrap()
+                    .write_all(&create_serialized_metadata(Some(1000)))
+                    .unwrap();
             }),
             Some(StatusCodes::METRICS_CONFIG_CORRUPTED),
         ),
@@ -1247,6 +1484,33 @@ mod tests {
         assert!(config_path.exists());
     }
 
+    #[sdv_telemetry_test_utils::timeout(2_000)]
+    #[tokio::test]
+    async fn add_metrics_config_write_metadata_file_fails_still_succeeds() {
+        let root_dir = Builder::new().tempdir().unwrap();
+        let active_dir_path = root_dir.path().join(ACTIVE_CONFIGS_DATA_DIR);
+        let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
+
+        let test_environment = TestEnvironment::new(
+            &active_dir_path,
+            &inactive_dir_path,
+            MAX_PERSISTENT_CONFIGURATION_SIZE_MB,
+        )
+        .await;
+
+        let entry = MetricsConfigDiskEntry::new(&inactive_dir_path, &UUID);
+        // Create a directory on a path corresponding to the metadata file so write_to_file fails
+        file_io_utils::create_dir(entry.meta_path()).await.unwrap_or_else(|e| {
+            panic!("An error occurred in creating a directory over {:?}: {e}", entry.meta_path());
+        });
+
+        let serialized_config = create_serialized_config(&UUID.to_string());
+        let result = test_environment.manager.add_metrics_config(&serialized_config, 0).await;
+
+        assert_that!(result, ok(eq(&*UUID)));
+        assert!(entry.config_path().is_file());
+    }
+
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn activate_metrics_config_initialize_configs_calls_received() {
@@ -1254,8 +1518,8 @@ mod tests {
         let active_dir_path = root_dir.path().join(ACTIVE_CONFIGS_DATA_DIR);
         let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
 
-        let old_file_path = inactive_dir_path.join(UUID.to_string());
-        let new_file_path = active_dir_path.join(UUID.to_string());
+        let old_entry = MetricsConfigDiskEntry::new(&inactive_dir_path, &UUID);
+        let new_entry = MetricsConfigDiskEntry::new(&active_dir_path, &UUID);
 
         let test_environment = TestEnvironment::new(
             &active_dir_path,
@@ -1266,46 +1530,67 @@ mod tests {
 
         let serialized_config = create_serialized_config(&UUID.to_string());
         test_environment.manager.add_metrics_config(&serialized_config, 0).await.unwrap();
-        assert!(old_file_path.is_file());
+        assert!(old_entry.config_path().is_file());
+        assert!(old_entry.meta_path().is_file());
         assert_eq!(1, test_environment.get_num_validate_config_calls());
 
         let res = test_environment.manager.activate_metrics_config(&UUID.to_string()).await;
         assert_that!(res, ok(()));
-        assert!(new_file_path.is_file());
+        assert!(new_entry.config_path().is_file());
+        assert!(new_entry.meta_path().is_file());
+        assert!(!old_entry.meta_path().exists());
         assert_eq!(1, test_environment.get_num_initialize_config_calls());
     }
 
-    #[sdv_telemetry_test_utils::timeout]
-    #[tokio::test]
-    async fn activate_metrics_config_initialize_config_fail() {
-        let root_dir = Builder::new().tempdir().unwrap();
-        let active_dir_path = root_dir.path().join(ACTIVE_CONFIGS_DATA_DIR);
-        let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
-        let old_file_path = inactive_dir_path.join(UUID.to_string());
+    parameterized_test!(
+        #[sdv_telemetry_test_utils::timeout]
+        #[tokio::test]
+        activate_metrics_config_initialize_config_fail,
 
-        let test_environment = TestEnvironment::new(
-            &active_dir_path,
-            &inactive_dir_path,
-            MAX_PERSISTENT_CONFIGURATION_SIZE_MB,
-        )
-        .await;
+        |has_metadata: bool| async move {
+            let root_dir = Builder::new().tempdir().unwrap();
+            let active_dir_path = root_dir.path().join(ACTIVE_CONFIGS_DATA_DIR);
+            let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
+            file_io_utils::create_dir(&inactive_dir_path).await.unwrap_or_else(|e| {
+                panic!(
+                    "An error occurred in creating inactive config directory: {inactive_dir_path:?} {e}"
+                );
+            });
 
-        let serialized_config = create_serialized_config(&UUID.to_string());
-        test_environment.manager.add_metrics_config(&serialized_config, 0).await.unwrap();
-        assert!(old_file_path.is_file());
-        assert_eq!(1, test_environment.get_num_validate_config_calls());
+            let old_entry = MetricsConfigDiskEntry::new(&inactive_dir_path, &UUID);
+            let serialized_config = create_serialized_config(&UUID.to_string());
+            file_io_utils::write_to_file(old_entry.config_path(), &serialized_config).await.unwrap();
+            if has_metadata {
+                file_io_utils::write_to_file(old_entry.meta_path(), &create_serialized_metadata(Some(1000))).await.unwrap();
+            }
 
-        test_environment
-            .metrics_config_orchestrator
-            .next_error
-            .lock()
-            .replace(ConfigOrchestratorError::DuplicateMetricsConfigUuid { uuid: *UUID });
+            let test_environment = TestEnvironment::new(
+                &active_dir_path,
+                &inactive_dir_path,
+                MAX_PERSISTENT_CONFIGURATION_SIZE_MB,
+            )
+            .await;
 
-        let err =
-            test_environment.manager.activate_metrics_config(&UUID.to_string()).await.unwrap_err();
-        assert_matches!(&err, MetricsConfigManagerError::ConfigOrchestratorError { .. });
-        assert_eq!(1, test_environment.get_num_initialize_config_calls());
-    }
+            assert!(old_entry.config_path().is_file());
+            assert_eq!(old_entry.meta_path().is_file(), has_metadata);
+
+            test_environment
+                .metrics_config_orchestrator
+                .next_error
+                .lock()
+                .replace(ConfigOrchestratorError::DuplicateMetricsConfigUuid { uuid: *UUID });
+
+            let err =
+                test_environment.manager.activate_metrics_config(&UUID.to_string()).await.unwrap_err();
+            assert_matches!(&err, MetricsConfigManagerError::ConfigOrchestratorError { .. });
+            assert!(!old_entry.config_path().is_file());
+            assert!(!old_entry.meta_path().exists());
+            assert_eq!(1, test_environment.get_num_initialize_config_calls());
+        },
+
+        with_metadata: (true),
+        without_metadata: (false),
+    );
 
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
@@ -1338,8 +1623,8 @@ mod tests {
         let active_dir_path = root_dir.path().join(ACTIVE_CONFIGS_DATA_DIR);
         let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
 
-        let old_file_path = inactive_dir_path.join(UUID.to_string());
-        let new_file_path = active_dir_path.join(UUID.to_string());
+        let old_entry = MetricsConfigDiskEntry::new(&inactive_dir_path, &UUID);
+        let new_entry = MetricsConfigDiskEntry::new(&active_dir_path, &UUID);
 
         let test_environment = TestEnvironment::new(
             &active_dir_path,
@@ -1350,16 +1635,58 @@ mod tests {
 
         let serialized_config = create_serialized_config(&UUID.to_string());
         test_environment.manager.add_metrics_config(&serialized_config, 0).await.unwrap();
-        assert!(old_file_path.is_file());
+        assert!(old_entry.config_path().is_file());
+        assert!(old_entry.meta_path().is_file());
         assert_eq!(1, test_environment.get_num_validate_config_calls());
 
         test_environment.manager.activate_metrics_config(&UUID.to_string()).await.unwrap();
-        assert!(new_file_path.is_file());
+        assert!(new_entry.config_path().is_file());
+        assert!(new_entry.meta_path().is_file());
         assert_eq!(1, test_environment.get_num_initialize_config_calls());
 
         let res = test_environment.manager.deactivate_metrics_config(&UUID.to_string()).await;
         assert_that!(res, ok(()));
-        assert!(old_file_path.is_file());
+        assert!(old_entry.config_path().is_file());
+        assert!(old_entry.meta_path().is_file());
+        assert!(!new_entry.meta_path().exists());
+        assert_eq!(1, test_environment.get_num_finish_config_calls());
+    }
+
+    #[sdv_telemetry_test_utils::timeout]
+    #[tokio::test]
+    async fn activate_and_deactivate_metrics_config_without_metadata_success() {
+        let root_dir = Builder::new().tempdir().unwrap();
+        let active_dir_path = root_dir.path().join(ACTIVE_CONFIGS_DATA_DIR);
+        let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
+
+        file_io_utils::create_dir(&inactive_dir_path).await.unwrap_or_else(|e| {
+            panic!(
+                "An error occurred in creating inactive config directory: {inactive_dir_path:?} {e}"
+            );
+        });
+
+        let old_entry = MetricsConfigDiskEntry::new(&inactive_dir_path, &UUID);
+        let new_entry = MetricsConfigDiskEntry::new(&active_dir_path, &UUID);
+        let serialized_config = create_serialized_config(&UUID.to_string());
+        file_io_utils::write_to_file(old_entry.config_path(), &serialized_config).await.unwrap();
+
+        let test_environment = TestEnvironment::new(
+            &active_dir_path,
+            &inactive_dir_path,
+            MAX_PERSISTENT_CONFIGURATION_SIZE_MB,
+        )
+        .await;
+
+        let res = test_environment.manager.activate_metrics_config(&UUID.to_string()).await;
+        assert_that!(res, ok(()));
+        assert!(new_entry.config_path().is_file());
+        assert!(!new_entry.meta_path().exists());
+        assert_eq!(1, test_environment.get_num_initialize_config_calls());
+
+        let res = test_environment.manager.deactivate_metrics_config(&UUID.to_string()).await;
+        assert_that!(res, ok(()));
+        assert!(old_entry.config_path().is_file());
+        assert!(!old_entry.meta_path().exists());
         assert_eq!(1, test_environment.get_num_finish_config_calls());
     }
 
@@ -1369,8 +1696,8 @@ mod tests {
         let root_dir = Builder::new().tempdir().unwrap();
         let active_dir_path = root_dir.path().join(ACTIVE_CONFIGS_DATA_DIR);
         let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
-        let old_file_path = inactive_dir_path.join(UUID.to_string());
-        let new_file_path = active_dir_path.join(UUID.to_string());
+        let old_entry = MetricsConfigDiskEntry::new(&inactive_dir_path, &UUID);
+        let new_entry = MetricsConfigDiskEntry::new(&active_dir_path, &UUID);
 
         let test_environment = TestEnvironment::new(
             &active_dir_path,
@@ -1381,11 +1708,13 @@ mod tests {
 
         let serialized_config = create_serialized_config(&UUID.to_string());
         test_environment.manager.add_metrics_config(&serialized_config, 0).await.unwrap();
-        assert!(old_file_path.is_file());
+        assert!(old_entry.config_path().is_file());
+        assert!(old_entry.meta_path().is_file());
         assert_eq!(1, test_environment.get_num_validate_config_calls());
 
         test_environment.manager.activate_metrics_config(&UUID.to_string()).await.unwrap();
-        assert!(new_file_path.is_file());
+        assert!(new_entry.config_path().is_file());
+        assert!(new_entry.meta_path().is_file());
         assert_eq!(1, test_environment.get_num_initialize_config_calls());
 
         test_environment
@@ -1401,7 +1730,8 @@ mod tests {
             .unwrap_err();
         assert_matches!(&err, MetricsConfigManagerError::InvalidConfigUuid { .. });
 
-        assert!(new_file_path.is_file());
+        assert!(new_entry.config_path().is_file());
+        assert!(new_entry.meta_path().is_file());
         assert_eq!(1, test_environment.get_num_finish_config_calls());
     }
 
@@ -1411,8 +1741,8 @@ mod tests {
         let root_dir = Builder::new().tempdir().unwrap();
         let active_dir_path = root_dir.path().join(ACTIVE_CONFIGS_DATA_DIR);
         let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
-        let old_file_path = inactive_dir_path.join(UUID.to_string());
-        let new_file_path = active_dir_path.join(UUID.to_string());
+        let old_entry = MetricsConfigDiskEntry::new(&inactive_dir_path, &UUID);
+        let new_entry = MetricsConfigDiskEntry::new(&active_dir_path, &UUID);
 
         let test_environment = TestEnvironment::new(
             &active_dir_path,
@@ -1423,44 +1753,66 @@ mod tests {
 
         let serialized_config = create_serialized_config(&UUID.to_string());
         test_environment.manager.add_metrics_config(&serialized_config, 0).await.unwrap();
-        assert!(old_file_path.is_file());
+        assert!(old_entry.config_path().is_file());
+        assert!(old_entry.meta_path().is_file());
         assert_eq!(1, test_environment.get_num_validate_config_calls());
 
         test_environment.manager.activate_metrics_config(&UUID.to_string()).await.unwrap();
-        assert!(new_file_path.is_file());
+        assert!(new_entry.config_path().is_file());
+        assert!(new_entry.meta_path().is_file());
         assert_eq!(1, test_environment.get_num_initialize_config_calls());
 
         let res = test_environment.manager.remove_metrics_config(&UUID.to_string()).await;
         assert_eq!(1, test_environment.get_num_finish_config_calls());
         assert_that!(res, ok(()));
-        assert!(!old_file_path.is_file());
-        assert!(!new_file_path.is_file());
+        assert!(!old_entry.config_path().is_file());
+        assert!(!old_entry.meta_path().exists());
+        assert!(!new_entry.config_path().is_file());
+        assert!(!new_entry.meta_path().exists());
     }
 
-    #[sdv_telemetry_test_utils::timeout(2_000)]
-    #[tokio::test]
-    async fn remove_inactive_metrics_config_success() {
-        let root_dir = Builder::new().tempdir().unwrap();
-        let active_dir_path = root_dir.path().join(ACTIVE_CONFIGS_DATA_DIR);
-        let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
-        let file_path = inactive_dir_path.join(UUID.to_string());
+    parameterized_test!(
+        #[sdv_telemetry_test_utils::timeout(2_000)]
+        #[tokio::test]
+        remove_inactive_metrics_config_success,
 
-        let test_environment = TestEnvironment::new(
-            &active_dir_path,
-            &inactive_dir_path,
-            MAX_PERSISTENT_CONFIGURATION_SIZE_MB,
-        )
-        .await;
+        |has_metadata: bool| async move {
+            let root_dir = Builder::new().tempdir().unwrap();
+            let active_dir_path = root_dir.path().join(ACTIVE_CONFIGS_DATA_DIR);
+            let inactive_dir_path = root_dir.path().join(INACTIVE_CONFIGS_DATA_DIR);
+            file_io_utils::create_dir(&inactive_dir_path).await.unwrap_or_else(|e| {
+                panic!(
+                    "An error occurred in creating inactive config directory: {inactive_dir_path:?} {e}"
+                );
+            });
 
-        let serialized_config = create_serialized_config(&UUID.to_string());
-        test_environment.manager.add_metrics_config(&serialized_config, 0).await.unwrap();
-        assert!(file_path.is_file());
-        assert_eq!(test_environment.get_num_validate_config_calls(), 1);
+            let entry = MetricsConfigDiskEntry::new(&inactive_dir_path, &UUID);
+            let serialized_config = create_serialized_config(&UUID.to_string());
+            file_io_utils::write_to_file(entry.config_path(), &serialized_config).await.unwrap();
+            if has_metadata {
+                file_io_utils::write_to_file(entry.meta_path(), &create_serialized_metadata(Some(1000))).await.unwrap();
+            }
 
-        test_environment.manager.remove_metrics_config(&UUID.to_string()).await.unwrap();
-        assert!(!file_path.is_file());
-        assert_eq!(test_environment.get_num_finish_config_calls(), 1);
-    }
+            let test_environment = TestEnvironment::new(
+                &active_dir_path,
+                &inactive_dir_path,
+                MAX_PERSISTENT_CONFIGURATION_SIZE_MB,
+            )
+            .await;
+
+            assert!(entry.config_path().is_file());
+            assert_eq!(entry.meta_path().is_file(), has_metadata);
+
+            let res = test_environment.manager.remove_metrics_config(&UUID.to_string()).await;
+            assert_that!(res, ok(()));
+            assert!(!entry.config_path().exists());
+            assert!(!entry.meta_path().exists());
+            assert_eq!(test_environment.get_num_finish_config_calls(), 1);
+        },
+
+        with_metadata: (true),
+        without_metadata: (false),
+    );
 
     #[sdv_telemetry_test_utils::timeout(2_000)]
     #[tokio::test]
