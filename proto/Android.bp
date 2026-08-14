@@ -24,6 +24,12 @@ filegroup {
     srcs: ["metrics_configuration/*.proto"],
 }
 
+filegroup {
+    name: "sdv_telemetry_internal_proto_srcs",
+    visibility: ["//system/software_defined_vehicle/telemetry:__subpackages__"],
+    srcs: ["internal/*.proto"],
+}
+
 cc_library {
     name: "libsdv_telemetry_proto_cpp",
     visibility: ["//system/software_defined_vehicle/telemetry/sdk/rust/client/internal:__subpackages__"],
@@ -69,6 +75,19 @@ rust_protobuf {
     ],
     source_stem: "sdv_telemetry_proto_rust_source",
     product_available: true,
+    min_sdk_version: "35",
+}
+
+rust_protobuf {
+    name: "libsdv_telemetry_internal_proto_rust",
+    visibility: ["//system/software_defined_vehicle/telemetry:__subpackages__"],
+    crate_name: "sdv_telemetry_internal_proto_rust",
+    protos: [":sdv_telemetry_internal_proto_srcs"],
+    proto_flags: [
+        "-I external/protobuf/src",
+        "-I .",
+    ],
+    source_stem: "sdv_telemetry_internal_proto_rust_source",
     min_sdk_version: "35",
 }
 
