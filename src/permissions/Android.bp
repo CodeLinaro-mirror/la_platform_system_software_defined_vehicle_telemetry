@@ -34,6 +34,7 @@ rust_defaults {
         "libanyhow",
         "libbinder_rs",
         "liblog_rust",
+        "libmockall",
         "libparking_lot",
         // keep-sorted end
     ],

@@ -21,6 +21,7 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 
 /// Trait for verifying Android permissions.
+#[mockall::automock]
 pub trait PermissionChecker: Send + Sync {
     /// Checks if the application with the given UID holds the specified permission.
     fn check_by_uid(&self, permission: &str, uid: u32) -> bool;
@@ -36,6 +37,12 @@ const PERMISSION_SERVICE_NAME: &str = "permission";
 /// A PermissionChecker implementation communicating with the IPermissionController service.
 pub struct PermissionCheckerImpl {
     permission_service: Arc<Mutex<Option<PermissionService>>>,
+}
+
+impl std::fmt::Debug for PermissionCheckerImpl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PermissionCheckerImpl").finish_non_exhaustive()
+    }
 }
 
 impl Default for PermissionCheckerImpl {
