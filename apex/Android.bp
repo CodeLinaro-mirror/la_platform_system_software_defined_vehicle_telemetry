@@ -21,6 +21,9 @@ apex {
     package_name: "com.google.sdv.telemetry",
     key: "com.android.sdv.samples.key",
     file_contexts: "file_contexts",
+    apps: [
+        "SdvTelemetryPermissionStub",
+    ],
     prebuilts: [
         // SDV Manifest - used by SBR
         "com.android.sdv.telemetry.manifest",
@@ -33,6 +36,22 @@ apex {
     product_specific: true,
     min_sdk_version: "35",
     updatable: true,
+}
+
+android_app {
+    name: "SdvTelemetryPermissionStub",
+    manifest: "permission_stub/AndroidManifest.xml",
+    sdk_version: "system_current",
+    min_sdk_version: "35",
+    updatable: true,
+    privileged: true,
+    flags_packages: [
+        "sdv_telemetry_flags",
+    ],
+    apex_available: [
+        "//apex_available:platform",
+        "com.google.sdv.telemetry",
+    ],
 }
 
 // SDV manifest file.
