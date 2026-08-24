@@ -17,6 +17,7 @@
 package google.sdv.telemetry.networkpublisher
 
 import android.app.Service
+import android.app.usage.NetworkStatsManager
 import android.content.Intent
 import android.os.IBinder
 import android.os.RemoteException
@@ -35,7 +36,8 @@ class NetworkPublisherService : Service() {
         super.onCreate()
         Log.i(TAG, "Starting NetworkPublisherService")
 
-        publisher = NetworkPublisher(metadata)
+        val networkStatsManager = getSystemService(NetworkStatsManager::class.java)
+        publisher = NetworkPublisher(metadata, networkStatsManager)
 
         try {
             val registry = Registry()
@@ -73,8 +75,8 @@ class NetworkPublisherService : Service() {
         private val metadata =
             PublisherMetadata(
                 PUBLISHER_NAME,
-                NetworkTelemetryPublisherSchema.getFileDescriptorSet(),
-                NetworkTelemetryPublisherSchema.getMessageFullName(),
+                NetworkTelemetryDataSchema.getFileDescriptorSet(),
+                NetworkTelemetryDataSchema.getMessageFullName(),
                 /* supportsOnDemandFetching= */ true
             )
     }
