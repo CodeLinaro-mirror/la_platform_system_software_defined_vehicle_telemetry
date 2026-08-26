@@ -45,6 +45,7 @@ use protobuf::Message;
 use sdv_telemetry_platform_abstraction_layer::PlatformAbstractionLayer;
 use sdv_telemetry_service_publisher_accessor::ServicePublisherAccessor;
 use std::borrow::Cow;
+use std::ffi::CString;
 use std::ops::Deref;
 use std::path::Path;
 use std::sync::Arc;
@@ -61,6 +62,8 @@ use crate::status_reporter::StatusReporter;
 const ACTIVE_CONFIGS_DATA_DIR: &str = "telemetry/active_configs";
 const INACTIVE_CONFIGS_DATA_DIR: &str = "telemetry/inactive_configs";
 
+const TELEMETRY_PERMISSION: &str = "com.android.sdv.telemetry.permission.USE_SDV_TELEMETRY_SERVICE";
+
 /// This struct is defined to implement ITelemetryService AIDL interface.
 pub struct SdvTelemetryService {
     data: Arc<SdvTelemetryServiceData>,
@@ -74,6 +77,8 @@ struct SdvTelemetryServiceData {
     metrics_report_listener: Arc<MetricsReportListener>,
     /// Listener of status events
     status_listener: Arc<dyn StatusListener>,
+    /// Platform abstraction layer
+    pal: Arc<dyn PlatformAbstractionLayer>,
 }
 
 impl binder::Interface for SdvTelemetryService {
@@ -121,7 +126,7 @@ impl SdvTelemetryService {
 
         let orchestrator_factory = Box::new(MetricsConfigOrchestratorFactoryImpl::new(
             service_publisher_manager,
-            pal,
+            Arc::clone(&pal),
             move |report| report_listener.on_report_ready(report),
             Arc::clone(&status_reporter),
             Arc::clone(&dump_manager),
@@ -142,8 +147,21 @@ impl SdvTelemetryService {
                 metrics_config_manager: config_manager,
                 metrics_report_listener: report_listener_clone,
                 status_listener,
+                pal,
             }),
             dump_manager,
+        }
+    }
+
+    fn enforce_telemetry_permission(&self) -> binder::Result<()> {
+        let uid = binder::ThreadState::get_calling_uid();
+        if self.data.pal.check_permission_by_uid(TELEMETRY_PERMISSION, uid) {
+            Ok(())
+        } else {
+            Err(binder::Status::new_exception(
+                binder::ExceptionCode::SECURITY,
+                Some(&CString::from(c"Caller does not hold USE_SDV_TELEMETRY_SERVICE permission")),
+            ))
         }
     }
 }
@@ -156,6 +174,8 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
         api_call_id: i32,
         metrics_config: &[u8],
     ) -> binder::Result<()> {
+        self.enforce_telemetry_permission()?;
+
         let metrics_config = metrics_config.to_owned();
         let data_reference = Arc::downgrade(&self.data);
         let owner_uid = binder::ThreadState::get_calling_uid();
@@ -188,6 +208,8 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
         api_call_id: i32,
         metrics_config_uuid: &str,
     ) -> binder::Result<()> {
+        self.enforce_telemetry_permission()?;
+
         let metrics_config_uuid = metrics_config_uuid.to_owned();
         let data_reference = Arc::downgrade(&self.data);
         tokio::spawn(async move {
@@ -217,6 +239,8 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
         api_call_id: i32,
         metrics_config_uuid: &str,
     ) -> binder::Result<()> {
+        self.enforce_telemetry_permission()?;
+
         let metrics_config_uuid = metrics_config_uuid.to_owned();
         let data_reference = Arc::downgrade(&self.data);
         tokio::spawn(async move {
@@ -246,6 +270,8 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
         api_call_id: i32,
         metrics_config_uuid: &str,
     ) -> binder::Result<()> {
+        self.enforce_telemetry_permission()?;
+
         let metrics_config_uuid = metrics_config_uuid.to_owned();
         let data_reference = Arc::downgrade(&self.data);
         tokio::spawn(async move {
@@ -271,6 +297,8 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
 
     #[instrument(skip(self))]
     async fn removeAllMetricsConfigs(&self, api_call_id: i32) -> binder::Result<()> {
+        self.enforce_telemetry_permission()?;
+
         let data_reference = Arc::downgrade(&self.data);
         tokio::spawn(async move {
             // Remove all metrics config and report any errors to client
@@ -301,6 +329,8 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
         &self,
         config_list_listener: &binder::Strong<dyn ITelemetryConfigListListener>,
     ) -> binder::Result<()> {
+        self.enforce_telemetry_permission()?;
+
         info!("getActiveMetricsConfigUuids");
 
         let config_list_listener = config_list_listener.clone();
@@ -325,6 +355,8 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
         &self,
         config_list_listener: &binder::Strong<dyn ITelemetryConfigListListener>,
     ) -> binder::Result<()> {
+        self.enforce_telemetry_permission()?;
+
         info!("getInactiveMetricsConfigUuids");
 
         let config_list_listener = config_list_listener.clone();
@@ -350,6 +382,8 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
         api_call_id: i32,
         listener: &binder::Strong<dyn ITelemetryReportReadyListener>,
     ) -> binder::Result<()> {
+        self.enforce_telemetry_permission()?;
+
         info!("registerReportReadyListener");
 
         let listener = listener.clone();
@@ -380,6 +414,8 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
         &self,
         new_listener: &binder::Strong<dyn ITelemetryApiStatusListener>,
     ) -> binder::Result<()> {
+        self.enforce_telemetry_permission()?;
+
         Arc::clone(&self.data.status_listener).set_api_status_listener(new_listener)
     }
 
@@ -389,6 +425,8 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
         api_call_id: i32,
         new_listener: &binder::Strong<dyn ITelemetryMiscStatusListener>,
     ) -> binder::Result<()> {
+        self.enforce_telemetry_permission()?;
+
         let new_listener = new_listener.clone();
         let data_reference = Arc::downgrade(&self.data);
         tokio::spawn(async move {
@@ -422,6 +460,8 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
         report_uuid: &str,
         report_listener: &binder::Strong<dyn ITelemetryReportListener>,
     ) -> binder::Result<()> {
+        self.enforce_telemetry_permission()?;
+
         info!("getMetricsReport: {}", report_uuid);
 
         let report_uuid = report_uuid.to_owned();
@@ -462,6 +502,8 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
         &self,
         report_listener: &binder::Strong<dyn ITelemetryReadyReportsInfoListener>,
     ) -> binder::Result<()> {
+        self.enforce_telemetry_permission()?;
+
         info!("getReadyReportsInfo");
 
         let report_listener = report_listener.clone();
@@ -484,6 +526,8 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
 
     #[instrument(skip(self))]
     async fn unregisterReportReadyListener(&self) -> binder::Result<()> {
+        self.enforce_telemetry_permission()?;
+
         info!("unregisterReportReadyListener");
         self.data.metrics_report_listener.clear_report_ready_listener();
         Ok(())
@@ -491,6 +535,8 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
 
     #[instrument(skip(self))]
     async fn unregisterApiStatusListener(&self) -> binder::Result<()> {
+        self.enforce_telemetry_permission()?;
+
         info!("unregisterApiStatusListener");
         self.data.status_listener.clear_api_status_listener();
         Ok(())
@@ -498,6 +544,8 @@ impl ITelemetryServiceAsyncServer for SdvTelemetryService {
 
     #[instrument(skip(self))]
     async fn unregisterMiscStatusListener(&self) -> binder::Result<()> {
+        self.enforce_telemetry_permission()?;
+
         info!("unregisterMiscStatusListener");
         self.data.status_listener.clear_misc_status_listener();
         Ok(())
@@ -519,15 +567,23 @@ mod tests {
         MetricsReportInfo::MetricsReportInfo,
         status::TelemetryServiceStatus::TelemetryServiceStatus,
     };
+    use googletest::expect_that;
+    use googletest::matchers::eq;
+    use googletest::matchers::err;
+    use googletest::matchers::ok;
     use parking_lot::Mutex;
     use protobuf::Message;
-    use sdv_telemetry_platform_abstraction_layer::new_stub_pal;
+    use sdv_telemetry_platform_abstraction_layer::MockPal;
     use sdv_telemetry_proto_rust::metrics_configuration::MetricsConfig;
     use sdv_telemetry_proto_rust::metrics_configuration::MetricsReport;
+    use sdv_telemetry_test_utils::parameterized_test;
     use sdv_telemetry_utils::collection_extension::HashMapExtension;
     use std::collections::HashMap;
     use std::future::Future;
-    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::pin::Pin;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::AtomicI32;
+    use std::sync::atomic::Ordering;
     use tokio::sync::oneshot;
 
     use crate::metrics_config_manager::mock::MockMetricsConfigManager;
@@ -837,6 +893,7 @@ mod tests {
         num_remove_all_config_calls: Arc<Mutex<i32>>,
         num_get_active_config_calls: Arc<Mutex<i32>>,
         num_get_inactive_config_calls: Arc<Mutex<i32>>,
+        permission_granted: Arc<AtomicBool>,
     }
 
     impl TestEnvironment {
@@ -850,11 +907,21 @@ mod tests {
             let num_get_active_config_calls = Arc::new(Mutex::new(0));
             let num_get_inactive_config_calls = Arc::new(Mutex::new(0));
 
+            let permission_granted = Arc::new(AtomicBool::new(true));
+            let permission_granted_clone = Arc::clone(&permission_granted);
+
+            let mut mock_pal = MockPal::new();
+            mock_pal.expect_get_resumed_at().return_const(None);
+            mock_pal
+                .expect_check_permission_by_uid()
+                .returning(move |_, _| permission_granted_clone.load(Ordering::SeqCst));
+            let pal = Arc::new(mock_pal);
+
             let mut service = SdvTelemetryService::new(
                 dir_path.as_str(),
                 MAX_PERSISTENT_CONFIGURATION_SIZE_MB,
                 Arc::new(MockServicePublisherAccessor::new()),
-                new_stub_pal(),
+                Arc::clone(&pal) as Arc<dyn PlatformAbstractionLayer>,
                 Arc::new(sdv_debug_utils::DebugManager::new("Test Dump Manager")),
             )
             .await;
@@ -875,6 +942,7 @@ mod tests {
                 ),
                 metrics_report_listener: create_default_metrics_report_listener().into(),
                 status_listener: Arc::<MockStatusListener>::clone(&status_listener),
+                pal,
             });
 
             TestEnvironment {
@@ -891,7 +959,12 @@ mod tests {
                 num_remove_all_config_calls: Arc::clone(&num_remove_all_config_calls),
                 num_get_active_config_calls: Arc::clone(&num_get_active_config_calls),
                 num_get_inactive_config_calls: Arc::clone(&num_get_inactive_config_calls),
+                permission_granted,
             }
+        }
+
+        fn set_permission_granted(&self, granted: bool) {
+            self.permission_granted.store(granted, Ordering::SeqCst);
         }
 
         fn get_num_add_metrics_config_calls(&self) -> i32 {
@@ -1586,4 +1659,150 @@ mod tests {
                 .is_empty()
         );
     }
+
+    type ApiCall<'b> = Box<
+        dyn for<'a> Fn(
+                &'a SdvTelemetryService,
+            ) -> Pin<Box<dyn Future<Output = binder::Result<()>> + 'a>>
+            + 'b,
+    >;
+
+    parameterized_test!(
+        #[sdv_telemetry_test_utils::timeout]
+        #[googletest::test]
+        #[tokio::test]
+        test_api_permissions,
+
+        |test_name: &str, call_api: ApiCall<'_>| async move {
+            let test_environment = TestEnvironment::new(test_name.to_owned()).await;
+
+            test_environment.set_permission_granted(false);
+            let result = call_api(&test_environment.service).await;
+            expect_that!(
+                result.as_ref().map_err(|status| status.exception_code()),
+                err(eq(binder::ExceptionCode::SECURITY))
+            );
+
+            test_environment.set_permission_granted(true);
+            let result = call_api(&test_environment.service).await;
+            expect_that!(result, ok(eq(&())));
+        },
+
+        add_metrics_config: (
+            "add_metrics_config",
+            Box::new(|s| Box::pin(s.addMetricsConfig(1, &[]))),
+        ),
+        activate_metrics_config: (
+            "activate_metrics_config",
+            Box::new(|s| Box::pin(s.activateMetricsConfig(1, "uuid"))),
+        ),
+        deactivate_metrics_config: (
+            "deactivate_metrics_config",
+            Box::new(|s| Box::pin(s.deactivateMetricsConfig(1, "uuid"))),
+        ),
+        remove_metrics_config: (
+            "remove_metrics_config",
+            Box::new(|s| Box::pin(s.removeMetricsConfig(1, "uuid"))),
+        ),
+        remove_all_metrics_configs: (
+            "remove_all_metrics_configs",
+            Box::new(|s| Box::pin(s.removeAllMetricsConfigs(1))),
+        ),
+        get_active_metrics_config_uuids: (
+            "get_active_metrics_config_uuids",
+            Box::new(|s| {
+                Box::pin(async move {
+                    let listener = BnTelemetryConfigListListener::new_binder(
+                        MockTelemetryConfigListListener::new(),
+                        BinderFeatures::default(),
+                    );
+                    s.getActiveMetricsConfigUuids(&listener).await
+                })
+            }),
+        ),
+        get_inactive_metrics_config_uuids: (
+            "get_inactive_metrics_config_uuids",
+            Box::new(|s| {
+                Box::pin(async move {
+                    let listener = BnTelemetryConfigListListener::new_binder(
+                        MockTelemetryConfigListListener::new(),
+                        BinderFeatures::default(),
+                    );
+                    s.getInactiveMetricsConfigUuids(&listener).await
+                })
+            }),
+        ),
+        register_report_ready_listener: (
+            "register_report_ready_listener",
+            Box::new(|s| {
+                Box::pin(async move {
+                    let listener = BnTelemetryReportReadyListener::new_binder(
+                        MockTelemetryReportReadyListener::new(),
+                        BinderFeatures::default(),
+                    );
+                    s.registerReportReadyListener(1, &listener).await
+                })
+            }),
+        ),
+        register_api_status_listener: (
+            "register_api_status_listener",
+            Box::new(|s| {
+                Box::pin(async move {
+                    let listener = BnTelemetryApiStatusListener::new_binder(
+                        MockTelemetryApiStatusListener {},
+                        BinderFeatures::default(),
+                    );
+                    s.registerApiStatusListener(&listener).await
+                })
+            }),
+        ),
+        register_misc_status_listener: (
+            "register_misc_status_listener",
+            Box::new(|s| {
+                Box::pin(async move {
+                    let listener = BnTelemetryMiscStatusListener::new_binder(
+                        MockTelemetryMiscStatusListener {},
+                        BinderFeatures::default(),
+                    );
+                    s.registerMiscStatusListener(1, &listener).await
+                })
+            }),
+        ),
+        get_metrics_report: (
+            "get_metrics_report",
+            Box::new(|s| {
+                Box::pin(async move {
+                    let listener = BnTelemetryReportListener::new_binder(
+                        MockTelemetryReportListener::new(),
+                        BinderFeatures::default(),
+                    );
+                    s.getMetricsReport("uuid", &listener).await
+                })
+            }),
+        ),
+        get_ready_reports_info: (
+            "get_ready_reports_info",
+            Box::new(|s| {
+                Box::pin(async move {
+                    let listener = BnTelemetryReadyReportsInfoListener::new_binder(
+                        MockTelemetryReadyReportsInfoListener::new(),
+                        BinderFeatures::default(),
+                    );
+                    s.getReadyReportsInfo(&listener).await
+                })
+            }),
+        ),
+        unregister_report_ready_listener: (
+            "unregister_report_ready_listener",
+            Box::new(|s| Box::pin(s.unregisterReportReadyListener())),
+        ),
+        unregister_api_status_listener: (
+            "unregister_api_status_listener",
+            Box::new(|s| Box::pin(s.unregisterApiStatusListener())),
+        ),
+        unregister_misc_status_listener: (
+            "unregister_misc_status_listener",
+            Box::new(|s| Box::pin(s.unregisterMiscStatusListener())),
+        ),
+    );
 }

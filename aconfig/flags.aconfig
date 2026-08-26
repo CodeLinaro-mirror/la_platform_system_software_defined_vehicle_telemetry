@@ -48,3 +48,10 @@ flag {
     description: "Support VHAL vehicle properties as a data source in Telemetry"
     bug: "537243385"
 }
+
+flag {
+    name: "telemetry_permission_enabled"
+    namespace: "car_sdv"
+    description: "Support for the new permission to use Telemetry"
+    bug: "537243385"
+}

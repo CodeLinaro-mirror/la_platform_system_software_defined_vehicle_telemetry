@@ -31,6 +31,11 @@ impl PlatformAbstractionLayer for CorePal {
     fn get_resumed_at(&self) -> ResumedAt {
         self.resumed_at_tracker.get_resumed_at()
     }
+
+    fn check_permission_by_uid(&self, _permission: &str, _uid: u32) -> bool {
+        // Android framework permissions are not supported on core
+        true
+    }
 }
 
 impl Default for CorePal {

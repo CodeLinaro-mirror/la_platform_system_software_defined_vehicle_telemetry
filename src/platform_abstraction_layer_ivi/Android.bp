@@ -31,6 +31,8 @@ rust_defaults {
     rustlibs: [
         // keep-sorted start
         "liblog_rust",
+        "libsdv_telemetry_flags",
+        "libsdv_telemetry_permissions",
         "libsdv_telemetry_platform_abstraction_layer",
         "libsdv_telemetry_time_wrapper",
         // keep-sorted end
