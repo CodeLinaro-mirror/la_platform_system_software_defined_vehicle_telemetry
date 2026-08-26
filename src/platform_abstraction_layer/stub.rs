@@ -24,6 +24,7 @@ use crate::{MockPal, PlatformAbstractionLayer};
 pub fn new_stub_pal() -> Arc<dyn PlatformAbstractionLayer> {
     let mut mock = MockPal::new();
     mock.expect_get_resumed_at().return_const(None);
+    mock.expect_check_permission_by_uid().return_const(true);
     Arc::new(mock)
 }
 
@@ -38,5 +39,7 @@ mod tests {
         // Ensure `get_resumed_at` can be called multiple times and not just once.
         assert_eq!(pal.get_resumed_at(), None);
         assert_eq!(pal.get_resumed_at(), None);
+
+        assert!(pal.check_permission_by_uid("test.permission", 1000));
     }
 }

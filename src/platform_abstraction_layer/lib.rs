@@ -33,4 +33,7 @@ pub trait PlatformAbstractionLayer: Send + Sync + Debug {
     /// monotonic time since boot to represent the timestamp. If the OS hasn't slept since booting,
     /// returns `None`.
     fn get_resumed_at(&self) -> Option<Microseconds>;
+
+    /// Checks if the application with the given UID holds the specified permission.
+    fn check_permission_by_uid(&self, permission: &str, uid: u32) -> bool;
 }

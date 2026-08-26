@@ -117,6 +117,9 @@
   "sdv_ivi_tests_presubmit": [
     // keep-sorted start block=yes
     {
+      "name": "sdv_ivi_telemetry_unit_permission_checker_test"
+    },
+    {
       "name": "sdv_ivi_telemetry_unit_platform_abstraction_layer_ivi_test"
     },
     {
