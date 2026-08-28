@@ -45,15 +45,13 @@ prebuilt_etc {
     filename_from_src: true,
 }
 
-android_app {
-    name: "sdv_telemetry_network_publisher",
-    visibility: ["//device/google/sdv"],
+java_defaults {
+    name: "sdv_telemetry_network_publisher_defaults",
     platform_apis: true,
     srcs: [
         "src/**/*.kt",
         "proto/**/*.proto",
     ],
-    manifest: "AndroidManifest.xml",
     static_libs: [
         // keep-sorted start
         "libprotobuf-java-lite",
@@ -62,17 +60,62 @@ android_app {
         // keep-sorted end
     ],
     libs: [
-        "framework-connectivity.stubs.module_lib",
+        // keep-sorted start
         "framework-connectivity-t.stubs.module_lib",
+        "framework-connectivity.stubs.module_lib",
+        // keep-sorted end
     ],
     proto: {
         type: "lite",
     },
+    privileged: true,
+    jni_libs: [
+        "libsdv_telemetry_sdk_binder_accessor_java_jni",
+    ],
+    use_embedded_native_libs: true,
+}
+
+android_app {
+    name: "sdv_telemetry_network_publisher",
+    defaults: ["sdv_telemetry_network_publisher_defaults"],
+    visibility: ["//device/google/sdv"],
+    manifest: "AndroidManifest.xml",
     optimize: {
         enabled: false,
     },
-    privileged: true,
     required: ["privapp_allowlist_google.sdv.telemetry.networkpublisher"],
-    jni_libs: ["libsdv_telemetry_sdk_binder_accessor_java_jni"],
-    use_embedded_native_libs: true,
+}
+
+android_test {
+    name: "sdv_ivi_telemetry_unit_network_publisher_test",
+    defaults: ["sdv_telemetry_network_publisher_defaults"],
+    srcs: [
+        "tests/src/**/*.kt",
+    ],
+    manifest: "tests/AndroidManifest.xml",
+    test_config: "tests/AndroidTest.xml",
+    static_libs: [
+        // keep-sorted start
+        "androidx.core_core",
+        "androidx.test.ext.junit",
+        "androidx.test.runner",
+        "mockito-core",
+        "mockito-target-inline",
+        "truth",
+        // keep-sorted end
+    ],
+    test_options: {
+        unit_test: true,
+    },
+    test_suites: [
+        // keep-sorted start
+        "automotive-sdv-tests",
+        "general-tests",
+        // keep-sorted end
+    ],
+    jni_libs: [
+        // keep-sorted start
+        "libdexmakerjvmtiagent",
+        // keep-sorted end
+    ],
 }
