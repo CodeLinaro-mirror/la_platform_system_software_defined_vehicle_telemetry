@@ -48,6 +48,7 @@ rust_defaults {
         "liblogger",
         "libparking_lot",
         "libprotobuf",
+        "libsdv_telemetry_flags",
         "libtokio",
         "libtokio_stream",
         "libvehicle_hal_property_protos",

@@ -24,8 +24,8 @@ use vehicle_hal_property_protos::VehiclePropValue;
 use vehicle_hal_property_protos::VehiclePropertyStatus;
 
 /// An array of file descriptors for well known protobuf types.
-static WELL_KNOWN_FILE_DESCRIPTORS: LazyLock<[FileDescriptor; 13]> = LazyLock::new(|| {
-    [
+static WELL_KNOWN_FILE_DESCRIPTORS: LazyLock<Vec<FileDescriptor>> = LazyLock::new(|| {
+    let mut file_descriptors = vec![
         protobuf::descriptor::file_descriptor().to_owned(),
         well_known_types::any::file_descriptor().to_owned(),
         well_known_types::api::file_descriptor().to_owned(),
@@ -37,9 +37,14 @@ static WELL_KNOWN_FILE_DESCRIPTORS: LazyLock<[FileDescriptor; 13]> = LazyLock::n
         well_known_types::timestamp::file_descriptor().to_owned(),
         well_known_types::type_::file_descriptor().to_owned(),
         well_known_types::wrappers::file_descriptor().to_owned(),
-        VehiclePropValue::file_descriptor().to_owned(),
-        VehiclePropertyStatus::file_descriptor().to_owned(),
-    ]
+    ];
+    if sdv_telemetry_flags::vehicle_properties_enabled() {
+        file_descriptors.extend([
+            VehiclePropValue::file_descriptor().to_owned(),
+            VehiclePropertyStatus::file_descriptor().to_owned(),
+        ]);
+    }
+    file_descriptors
 });
 
 /// `FileDescriptorsAndWkts` (File Descriptors And Well Known Types) is a collection of
@@ -129,7 +134,7 @@ mod tests {
 
     use googletest::expect_that;
     use googletest::matchers::{
-        anything, contains, contains_substring, eq, err, len, none, ok, pat, pointwise,
+        anything, contains, contains_substring, eq, err, len, none, not, ok, pat, pointwise,
         result_of_ref, some,
     };
     use protobuf::MessageFull;
@@ -143,12 +148,20 @@ mod tests {
     use sdv_telemetry_test_utils::parameterized_test;
 
     #[googletest::test]
-    fn well_known_types_has_expected_length() {
+    fn well_known_types_has_expected_length_when_vhal_flag_enabled() {
+        sdv_telemetry_flags::set_vehicle_properties_enabled(true);
         expect_that!(WELL_KNOWN_FILE_DESCRIPTORS.as_slice(), len(eq(13)));
     }
 
     #[googletest::test]
-    fn well_known_file_descriptors_contains_vehicle_property_status() {
+    fn well_known_types_has_expected_length_when_vhal_flag_disabled() {
+        sdv_telemetry_flags::set_vehicle_properties_enabled(false);
+        expect_that!(WELL_KNOWN_FILE_DESCRIPTORS.as_slice(), len(eq(11)));
+    }
+
+    #[googletest::test]
+    fn well_known_file_descriptors_contains_vehicle_property_status_when_vhal_flag_enabled() {
+        sdv_telemetry_flags::set_vehicle_properties_enabled(true);
         expect_that!(
             WELL_KNOWN_FILE_DESCRIPTORS.as_slice(),
             contains(result_of_ref!(
@@ -157,6 +170,21 @@ mod tests {
                 ),
                 some(anything())
             ))
+        );
+    }
+
+    #[googletest::test]
+    fn well_known_file_descriptors_does_not_contain_vehicle_property_status_when_vhal_flag_disabled()
+     {
+        sdv_telemetry_flags::set_vehicle_properties_enabled(false);
+        expect_that!(
+            WELL_KNOWN_FILE_DESCRIPTORS.as_slice(),
+            not(contains(result_of_ref!(
+                |fd: &FileDescriptor| fd.enum_by_full_name(
+                    ".android.hardware.automotive.vehicle.proto.VehiclePropertyStatus"
+                ),
+                some(anything())
+            )))
         );
     }
 
@@ -194,6 +222,7 @@ mod tests {
 
     #[googletest::test]
     fn try_from_with_well_known_types_are_filtered_and_succeeds() {
+        sdv_telemetry_flags::set_vehicle_properties_enabled(true);
         let mut file_descriptor_protos =
             WELL_KNOWN_FILE_DESCRIPTORS.iter().map(|fd| fd.proto().to_owned()).collect::<Vec<_>>();
         file_descriptor_protos.push(TestMessage::descriptor().file_descriptor().proto().to_owned());
@@ -234,6 +263,7 @@ mod tests {
         find_message_by_full_name,
 
         |file_descriptors: &[FileDescriptor], full_name, expected_full_name: Option<String>| {
+            sdv_telemetry_flags::set_vehicle_properties_enabled(true);
             let file_descriptors = FileDescriptorsAndWkts { file_descriptors: file_descriptors.to_owned() };
             let message_descriptor = file_descriptors.find_message_by_full_name(full_name);
 
@@ -289,6 +319,16 @@ mod tests {
             Some(VehiclePropValue::VehiclePropValue::descriptor().full_name().to_owned())
         ),
     );
+
+    #[googletest::test]
+    fn find_message_by_full_name_vehicle_prop_value_when_vhal_flag_disabled() {
+        sdv_telemetry_flags::set_vehicle_properties_enabled(false);
+        let file_descriptors = FileDescriptorsAndWkts { file_descriptors: vec![] };
+        let message_descriptor = file_descriptors.find_message_by_full_name(
+            ".android.hardware.automotive.vehicle.proto.VehiclePropValue",
+        );
+        expect_that!(message_descriptor, none());
+    }
 
     parameterized_test!(
         #[googletest::test]

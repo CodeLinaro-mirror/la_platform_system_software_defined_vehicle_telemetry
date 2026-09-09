@@ -2842,6 +2842,7 @@ mod tests {
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn initialize_config_with_known_protobuf_type_success() {
+        sdv_telemetry_flags::set_vehicle_properties_enabled(true);
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
         let config = create_valid_config_with_known_protobuf_type();
 
@@ -3741,6 +3742,7 @@ mod tests {
     #[sdv_telemetry_test_utils::timeout]
     #[tokio::test]
     async fn validate_config_with_known_protobuf_type_success() {
+        sdv_telemetry_flags::set_vehicle_properties_enabled(true);
         let orchestrator = MockedMetricsConfigOrchestratorImpl::new_mocked();
         let config = create_valid_config_with_known_protobuf_type();
 
